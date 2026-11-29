@@ -11,14 +11,12 @@ namespace Emenda.Domain.Services;
 ///   (<see cref="CoordinateFrame"/>) and map to continuous pixel coordinates and back without
 ///   intermediate rounding.
 /// - The EXIF orientation 1-8 of the submitted image describes how the stored pixels must be
-///   transformed for upright display. <see cref="ToDisplayFrame"/> applies exactly that
-///   transform once; <see cref="FromDisplayFrame"/> is its exact inverse, so mapping to the
-///   display frame and back never applies a rotation twice.
+///   transformed for upright display; <see cref="StoredToDisplayPoint"/> applies that transform
+///   once when a stored point is mapped for display.
 /// - The snapshot's independent <c>imageRotations</c> list is source metadata only. Student's
 ///   rotation operation rewrites image pixels and leaves the list unchanged, so it is not an
-///   unapplied rotation and is never composed into the display transform;
-///   <see cref="PreserveSnapshotRotations"/> exists to carry it with its original order and
-///   length, and no transform in this module reads it.
+///   unapplied rotation and is never composed into the display transform; no transform in this
+///   module reads it.
 /// </summary>
 public static class LayoutGeometry
 {
