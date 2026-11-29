@@ -133,8 +133,6 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         {
             using var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
                 AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
-            Assert.Empty(await service.ListObjectsAsync(prefix).WaitAsync(stop.Token));
-
             var inventory = await service.ListExtractionObjectsAsync(jobId).WaitAsync(stop.Token);
 
             Assert.Equal(key, Assert.Single(inventory).ObjectPath);

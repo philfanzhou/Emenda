@@ -34,30 +34,6 @@ public static class GuardedImageDecoder
         return new DecodedImage(bytes);
     }
 
-    public static async Task<DecodedImage> LoadAsync(Stream stream, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        // Normalize all inputs into one immutable byte buffer. Validation and native
-        // decoding must see exactly the same bytes, including nonzero TIFF origins.
-        var start = stream.CanSeek ? stream.Position : (long?)null;
-        using var buffer = new MemoryStream();
-        var completed = false;
-        try
-        {
-            await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-            buffer.Position = 0;
-            ValidateBigTiff(buffer, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            var image = new DecodedImage(buffer.ToArray());
-            completed = true;
-            return image;
-        }
-        finally
-        {
-            if (start.HasValue && (start.Value != 0 || !completed)) stream.Position = start.Value;
-        }
-    }
-
     internal static void ValidateBigTiff(Stream stream, CancellationToken cancellationToken = default)
     {
         var start = stream.Position;

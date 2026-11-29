@@ -32,23 +32,6 @@ public class LocalFileOssService : IOssService
         return await UploadAsync(stream, fileName, contentType, bucket, folder);
     }
 
-    public async Task<List<string>> UploadManyAsync(IEnumerable<(Stream stream, string fileName, string contentType)> files, OssBucket bucket = OssBucket.Uploads, string? folder = null)
-    {
-        var paths = new List<string>();
-        var index = 0;
-        foreach (var (stream, fileName, contentType) in files)
-        {
-            var objectPath = GenerateObjectPath($"{index}_{fileName}", bucket, folder);
-            var fullPath = GetFullPath(objectPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-            using var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write);
-            await stream.CopyToAsync(fs);
-            paths.Add(objectPath);
-            index++;
-        }
-        return paths;
-    }
-
     public Task<Stream> DownloadAsync(string objectPath)
     {
         var fullPath = GetFullPath(objectPath);
@@ -58,14 +41,7 @@ public class LocalFileOssService : IOssService
         return Task.FromResult<Stream>(stream);
     }
 
-    public async Task<List<Stream>> DownloadManyAsync(IEnumerable<string> objectPaths)
-    {
-        var streams = new List<Stream>();
-        foreach (var path in objectPaths)
-            streams.Add(await DownloadAsync(path));
-        return streams;
-    }
-
+    /// <summary>Test arrangement only; <see cref="IOssService"/> has no copy operation.</summary>
     public async Task CopyObjectAsync(string sourcePath, string destPath)
     {
         var sourceFullPath = GetFullPath(sourcePath);
@@ -91,21 +67,6 @@ public class LocalFileOssService : IOssService
             return Task.FromResult(false);
         File.Delete(fullPath);
         return Task.FromResult(true);
-    }
-
-    public Task<int> DeleteManyAsync(IEnumerable<string> objectPaths)
-    {
-        var count = 0;
-        foreach (var path in objectPaths)
-        {
-            var fullPath = GetFullPath(path);
-            if (File.Exists(fullPath))
-            {
-                File.Delete(fullPath);
-                count++;
-            }
-        }
-        return Task.FromResult(count);
     }
 
     public Task<bool> DeleteIfExistsAsync(string objectPath)
@@ -136,17 +97,12 @@ public class LocalFileOssService : IOssService
         return Task.FromResult(fullPath);
     }
 
-    public Task<List<string>> GetPresignedUrlsAsync(IEnumerable<string> objectPaths, int expirySeconds = 3600)
-    {
-        return Task.FromResult(objectPaths.Select(p => GetFullPath(p)).ToList());
-    }
-
     public Task<bool> CheckConnectivityAsync()
     {
         return Task.FromResult(Directory.Exists(_rootPath));
     }
 
-    public Task<List<OssObjectInfo>> ListObjectsAsync(string? prefix = null)
+    private Task<List<OssObjectInfo>> ListObjectsAsync(string? prefix = null)
     {
         var searchDir = _rootPath;
 
@@ -189,15 +145,6 @@ public class LocalFileOssService : IOssService
 
     public Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId) =>
         ListObjectsAsync($"mistakes/extractions/{jobId:N}/");
-
-    public Task<List<OssObjectInfo>> ListObjectsWithBucketAsync(OssBucket bucket, string? prefix = null)
-    {
-        var bucketPrefix = BucketToPrefix(bucket);
-        var fullPrefix = string.IsNullOrWhiteSpace(prefix)
-            ? bucketPrefix
-            : $"{bucketPrefix}/{prefix}";
-        return ListObjectsAsync(fullPrefix);
-    }
 
     private string GetFullPath(string objectPath)
     {

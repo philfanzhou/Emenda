@@ -96,16 +96,4 @@ public static class ThumbnailHelper
         }
     }
 
-    /// <summary>
-    /// 删除原图 + 所有尺寸缩略图
-    /// </summary>
-    public static async Task DeleteWithThumbnailsAsync(string objectPath, IOssService ossService)
-    {
-        // 先删原图再删缩略图：并发生成者在上传后复查原图，因此不会留下孤儿缩略图。
-        await ossService.DeleteAsync(objectPath);
-        foreach (var thumbPath in GetAllThumbnailPaths(objectPath))
-        {
-            await ossService.DeleteAsync(thumbPath);
-        }
-    }
 }

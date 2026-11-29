@@ -61,7 +61,7 @@ try
         .WithCredentials(Required("Oss__AccessKey"), Required("Oss__SecretKey"))
         .WithSSL(bool.Parse(Required("Oss__InternalSecure"))).Build();
     var objects = new Dictionary<string, long>(StringComparer.Ordinal);
-    // Use the installed SDK directly: IOssService.ListObjectsAsync currently swallows listing failures.
+    // Use the installed SDK directly: IOssService has no cross-job listing (ListExtractionObjectsAsync is scoped to one job).
     await foreach (var item in s3.ListObjectsEnumAsync(new ListObjectsArgs()
         .WithBucket(Required("Oss__BucketName")).WithPrefix("mistakes/extractions/").WithRecursive(true), deadline.Token))
     {
