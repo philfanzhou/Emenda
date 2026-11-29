@@ -4,7 +4,7 @@ namespace Emenda.Common.Oss;
 
 /// <summary>
 /// The single definition of display variants for every stored mistake image: legacy uploads,
-/// extraction originals/supplements/crops and conversation evidence all use the same sizes,
+/// extraction originals/supplements/crops all use the same sizes,
 /// rendering and object names.
 /// </summary>
 /// <remarks>

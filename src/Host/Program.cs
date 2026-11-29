@@ -102,17 +102,6 @@ builder.Services.AddDbContext<MistakeDbContext>(options =>
 
 builder.Services.AddScoped<IMistakeItemRepository, MistakeItemRepository>();
 builder.Services.AddScoped<IProcessLogRepository, ProcessLogRepository>();
-var conversationOptions = builder.Configuration.GetSection("Emenda:ConversationCollection")
-    .Get<Emenda.Host.Services.Conversation.ConversationCollectionOptions>() ?? new();
-conversationOptions.Validate();
-builder.Services.AddSingleton(conversationOptions);
-builder.Services.AddHttpClient("ConversationCollection", client => client.Timeout = TimeSpan.FromSeconds(60))
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-builder.Services.AddSingleton<Emenda.Host.Services.Conversation.IConversationAuthorization, Emenda.Host.Services.Conversation.ConversationAuthorizationClient>();
-builder.Services.AddScoped<Emenda.Host.Services.Conversation.ConversationCollectionStore>();
-builder.Services.AddScoped<Emenda.Host.Services.Conversation.ConversationAnalysisStore>();
-builder.Services.AddSingleton<Emenda.Host.Services.Conversation.IConversationExportReader, Emenda.Host.Services.Conversation.ConversationExportClient>();
-if (conversationOptions.Enabled) builder.Services.AddHostedService<Emenda.Host.Services.Conversation.ConversationCollectionWorker>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IMistakeDomainService, MistakeDomainService>();
 
@@ -261,7 +250,7 @@ app.UseMiddleware<AdminConsoleSessionMiddleware>();
 app.Use(async (http, next) =>
 {
     if (http.Request.Path.StartsWithSegments("/api"))
-        http.RequestServices.GetRequiredService<MistakeDbContext>().ConversationCallerScope =
+        http.RequestServices.GetRequiredService<MistakeDbContext>().CallerScope =
             http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] as string ?? "";
     try { await next(http); }
     catch (DbUpdateException error) when (!http.Response.HasStarted && error.InnerException is PostgresException
@@ -277,7 +266,6 @@ app.MapMistakeHttpEndpoints();
 app.MapAdminConsole();
 app.MapExtractionEndpoints();
 app.MapMistakeImageEndpoints();
-Emenda.Host.Services.Conversation.ConversationCollectionEndpoints.MapConversationCollectionEndpoints(app);
 app.MapMistakeContractEndpoints();
 // Health endpoints (IKJFIX): anonymous, outside the /api group.
 app.MapMistakeHealthEndpoints();

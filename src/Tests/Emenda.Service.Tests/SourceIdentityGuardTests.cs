@@ -18,7 +18,7 @@ public sealed class SourceIdentityGuardTests
     public async Task ExtractionLinkedItemKeepsStudentAndRegionsAsync(string field)
     {
         using var factory = new StandaloneWebApplicationFactory(null);
-        var id = await SeedAsync(factory, conversation: false);
+        var id = await SeedAsync(factory);
         using var client = factory.Client();
 
         object body = field == "studentId"
@@ -32,26 +32,10 @@ public sealed class SourceIdentityGuardTests
     }
 
     [Fact]
-    public async Task ConversationItemKeepsItsStudentAsync()
+    public async Task NonIdentityFieldsStayEditableAsync()
     {
         using var factory = new StandaloneWebApplicationFactory(null);
-        var id = await SeedAsync(factory, conversation: true);
-        using var client = factory.Client();
-
-        using var response = await client.PutAsJsonAsync($"/api/mistakes/{id}", new { studentId = "other-student" });
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await ErrorKindAsync(response)).Should().Be("conversation_identity");
-        (await ReadAsync(factory, id)).StudentId.Should().Be("owner-student");
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NonIdentityFieldsStayEditableAsync(bool conversation)
-    {
-        using var factory = new StandaloneWebApplicationFactory(null);
-        var id = await SeedAsync(factory, conversation);
+        var id = await SeedAsync(factory);
         using var client = factory.Client();
 
         using var response = await client.PutAsJsonAsync($"/api/mistakes/{id}", new { subject = 3, grade = 8 });
@@ -61,7 +45,7 @@ public sealed class SourceIdentityGuardTests
         (item.Subject, item.Grade, item.StudentId).Should().Be((3, 8, "owner-student"));
     }
 
-    private static async Task<Guid> SeedAsync(StandaloneWebApplicationFactory factory, bool conversation)
+    private static async Task<Guid> SeedAsync(StandaloneWebApplicationFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();
@@ -70,19 +54,15 @@ public sealed class SourceIdentityGuardTests
         var item = new MistakeItemEntity
         {
             Id = id, StudentId = "owner-student", Subject = 2, Grade = 7,
-            SourceUploadId = conversation ? "conversation:source" : $"extract:{jobId:N}",
+            SourceUploadId = $"extract:{jobId:N}",
             SourceRegions = [new SourceRegionEntry { SourceImagePath = "mistakes/extractions/original.png" }],
             ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = DateTimeOffset.UtcNow
         };
-        if (conversation) MistakeSource.SetConversation(item, StandaloneWebApplicationFactory.CallerName, "{}");
         db.MistakeItems.Add(item);
-        if (!conversation)
-        {
-            db.ExtractionJobs.Add(new ExtractionJobEntity { Id = jobId, Caller = "caller:" + StandaloneWebApplicationFactory.CallerName,
-                StudentId = "owner-student", SourceKey = "identity-test", PayloadHash = new string('a', 64),
-                CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
-            db.ExtractionQuestions.Add(new ExtractionQuestionEntity { Id = Guid.NewGuid(), JobId = jobId, ItemId = id, Active = true });
-        }
+        db.ExtractionJobs.Add(new ExtractionJobEntity { Id = jobId, Caller = "caller:" + StandaloneWebApplicationFactory.CallerName,
+            StudentId = "owner-student", SourceKey = "identity-test", PayloadHash = new string('a', 64),
+            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+        db.ExtractionQuestions.Add(new ExtractionQuestionEntity { Id = Guid.NewGuid(), JobId = jobId, ItemId = id, Active = true });
         await db.SaveChangesAsync();
         return id;
     }

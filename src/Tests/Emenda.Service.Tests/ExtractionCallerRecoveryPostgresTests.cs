@@ -38,14 +38,14 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         foreach (var (caller, id) in new[] { ("school", school), ("a+b", escaped), ("ghost", unknown) })
         {
             await using var scoped = database.CreateContext();
-            scoped.ConversationCallerScope = caller;
+            scoped.CallerScope = caller;
             Assert.True(await scoped.MistakeItems.AnyAsync(i => i.Id == id));
             Assert.Null(await CallerAsync(db, id));
         }
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(24, upgraded.FromVersion);
-        Assert.Equal(30, upgraded.ToVersion);
+        Assert.Equal(31, upgraded.ToVersion);
         Assert.Equal("school", await CallerAsync(db, school));
         // A name the database cannot hash exactly is never compared, so the a+b row is not handed to that other caller;
         // it stays NULL and stays visible through the receipt.

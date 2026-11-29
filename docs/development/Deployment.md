@@ -27,7 +27,6 @@ runs in the default `Production` ASP.NET Core environment and keeps the dynamic 
 | Worksheet extraction | `EMENDA_EXTRACTION_ENABLED`; then `EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY` (required), `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` | `Emenda:Extraction:*` ([Automatic extraction](../modules/AutomaticExtraction.md)) |
 | Layout detection | `EMENDA_LAYOUT_ENABLED`; then `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY` (required), `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:*` ([StructaDoc](../Integration/StructaDoc.md)) |
 | Portal student assertions | `EMENDA_STUDENT_ASSERTION_ISSUER`; then `EMENDA_STUDENT_ASSERTION_AUDIENCE`, `EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE` (a PEM file; required), `EMENDA_STUDENT_ASSERTION_CALLER` (default the caller name) | `Emenda:Security:PortalStudentAssertions:0:*` ([Integration](../Integration/README.md)) |
-| Conversation collection | `EMENDA_CONVERSATION_ENABLED`; then `EMENDA_CONVERSATION_TUTOR_URL`, `EMENDA_CONVERSATION_AUTHORIZATION_BASE_URL`, `EMENDA_CONVERSATION_COLLECTION_KEY` (required), `EMENDA_CONVERSATION_CALLER` (default the caller name) | `Emenda:ConversationCollection:*` ([Conversation collection](../Integration/ConversationCollection.md)) |
 
 `start.sh` is the deployment entry point for Emenda; product repositories only call its API and do not start it.
 Each optional capability stays off unless its switch is set, and the script refuses to start when the switch is set
@@ -87,12 +86,18 @@ No identity-provider configuration is needed to use the business API.
 ## Schema upgrades
 
 Startup transactionally creates or upgrades the product schema it owns. The current target
-is schema v19 (`20261122000000_DropManagedSourceTables`), which removes the platform-era
-managed source tables and guard triggers. That upgrade locks those tables and refuses to run
-— leaving the database unchanged — if any of them holds a row; mistakes, practice data, logs,
-extraction and conversation data are untouched. v19 is forward-only: restore a backup
-instead of migrating down. Back up the complete database and credential volume before
-upgrading a deployed instance. See [migration history](../database/migrations.md).
+is schema v31 (`20261203000000_RetireConversationCollection`), which retires AI Tutor
+conversation collection: both collection tables, every conversation mistake and its process
+logs are copied unchanged into `legacy_archive` and removed, together with
+`mistake_item.conversation_active`; extraction and legacy mistakes are untouched. The
+`Emenda:ConversationCollection` settings and `EMENDA_CONVERSATION_*` variables are no longer
+read, and no route reads or signs objects under `mistakes/conversation/`: remove that prefix
+from the bucket once the archive is no longer needed. Schema v19
+(`20261122000000_DropManagedSourceTables`) removed the platform-era managed source tables and
+guard triggers; that upgrade refuses to run — leaving the database unchanged — if any of them
+holds a row. Both are forward-only: restore a backup instead of migrating down. Back up the
+complete database and credential volume before upgrading a deployed instance. See
+[migration history](../database/migrations.md).
 
 Schema v28 drops `product_intake_request` (receipts of the removed `/api/intake/uploads` API)
 and `reanalyze_job` (the removed VL reanalysis); any remaining rows are copied unchanged into
@@ -118,17 +123,15 @@ every historical legacy-schema conversion on PostgreSQL 18.
 
 ## Intake and lifecycle
 
-Mistakes enter through the AI Tutor-backed paths only:
+Mistakes enter through the AI Tutor-backed path only:
 
 - `POST /api/intake/extractions` — asynchronous automatic extraction (StructaDoc layout plus
   AI Tutor recognition and judgement). It defaults off; see
   [Automatic extraction](../modules/AutomaticExtraction.md) for configuration, limits and
   the `emenda-extraction-v4` contract.
-- `/api/mistakes/conversation-collections` — conversation collection, default off; see
-  [Conversation collection](../Integration/ConversationCollection.md).
 
-The removed entry points `POST /api/intake/uploads`, `POST /api/mistakes/upload` and
-`POST /api/mistakes` are no longer mapped.
+The removed entry points `POST /api/intake/uploads`, `POST /api/mistakes/upload`,
+`POST /api/mistakes` and `/api/mistakes/conversation-collections` are no longer mapped.
 
 The lifecycle routes under `/api/mistakes` support review, partial update, deletion,
 process logs and presigned reads. Rejection persists `Rejected` and its process
@@ -146,7 +149,7 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 |---|---|---|
 | `GET /health/live` | Anonymous | Process liveness |
 | `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when layout detection is enabled |
-| `GET /contracts/mistake-http-v10.json` | Anonymous | Lifecycle contract |
+| `GET /contracts/mistake-http-v11.json` | Anonymous | Lifecycle contract |
 | `GET /contracts/emenda-extraction-v4.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |
 

@@ -37,7 +37,6 @@ public class MistakeItemRepository : IMistakeItemRepository
         entity.Subject = model.Subject;
         entity.Grade = model.Grade;
         entity.SourceUploadId = model.SourceUploadId;
-        entity.ConversationActive = model.ConversationActive;
         entity.SourceRegions = MapSourceRegions(model.SourceRegions);
         entity.ReviewStatus = model.ReviewStatus;
         entity.ReviewerId = model.ReviewerId;
@@ -53,17 +52,12 @@ public class MistakeItemRepository : IMistakeItemRepository
     }
 
     /// <summary>
-    /// Source-backed items keep the identity their source assigned: conversation items keep
-    /// their student, source and conversation evidence; extraction items (including
-    /// retained items after job deletion) keep their student, source, question and image
-    /// regions. Corrections go through the extraction revision API.
+    /// Extraction items (including retained items after job deletion) keep the identity their source
+    /// assigned: their student, source, question and image regions. Corrections go through the
+    /// extraction revision API.
     /// </summary>
     private async Task EnsureIdentityAsync(MistakeItemEntity stored, MistakeItemModel proposed, CancellationToken ct)
     {
-        if (stored.SourceKind == MistakeSource.Conversation && (proposed.StudentId != stored.StudentId
-            || proposed.SourceUploadId != stored.SourceUploadId || proposed.SourceCaller != stored.SourceCaller
-            || proposed.SourceDetail != stored.SourceDetail || proposed.ConversationActive != stored.ConversationActive))
-            throw new MistakeConflictException("conversation_identity");
         if ((proposed.StudentId != stored.StudentId || proposed.SourceUploadId != stored.SourceUploadId
              || proposed.QuestionId != stored.QuestionId
              || !SameRegions(MapSourceRegions(proposed.SourceRegions), stored.SourceRegions))
@@ -113,7 +107,8 @@ public class MistakeItemRepository : IMistakeItemRepository
 
         if (subject > 0) query = query.Where(m => m.Subject == subject);
         if (grade > 0) query = query.Where(m => m.Grade == grade);
-        if (reviewStatus == 4) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed || m.ReviewStatus == (int)ReviewStatus.PendingReview && m.ConversationActive && m.SourceKind == MistakeSource.Conversation);
+        // 4 is the learner view, never a stored status: confirmed mistakes.
+        if (reviewStatus == 4) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed);
         else if (reviewStatus > 0) query = query.Where(m => m.ReviewStatus == reviewStatus);
 
         var totalCount = await query.CountAsync();
@@ -135,7 +130,6 @@ public class MistakeItemRepository : IMistakeItemRepository
             Subject = model.Subject,
             Grade = model.Grade,
             SourceUploadId = model.SourceUploadId,
-            ConversationActive = model.ConversationActive,
             SourceRegions = MapSourceRegions(model.SourceRegions),
             ReviewStatus = model.ReviewStatus,
             ReviewerId = model.ReviewerId,
@@ -156,7 +150,6 @@ public class MistakeItemRepository : IMistakeItemRepository
             Subject = entity.Subject,
             Grade = entity.Grade,
             SourceUploadId = entity.SourceUploadId,
-            ConversationActive = entity.ConversationActive,
             SourceRegions = entity.SourceRegions?.Select(r => new SourceRegionModel
             {
                 SourceImagePath = r.SourceImagePath ?? string.Empty,
@@ -199,14 +192,5 @@ public class MistakeItemRepository : IMistakeItemRepository
                 }
                 : null
         }).ToList() ?? new();
-    }
-
-    public async Task<bool> IsConversationObjectReferencedAsync(string objectPath, string caller, CancellationToken ct = default)
-    {
-        return await _dbContext.Database.SqlQuery<bool>($"""
-            SELECT EXISTS(SELECT 1 FROM mistake_item WHERE source_kind='conversation'
-              AND source_caller={caller}
-              AND source_regions @> jsonb_build_array(jsonb_build_object('sourceImagePath', {objectPath}))) AS "Value"
-            """).SingleAsync(ct);
     }
 }

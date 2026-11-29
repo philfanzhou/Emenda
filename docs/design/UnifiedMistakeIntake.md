@@ -2,6 +2,8 @@
 
 状态：阶段 A 已实现（schema v24，v0.1.1-rc.17；v25 修正已删任务的调用方反查，rc.18） · 阶段 B 已实现（契约 mistake-http-v7，v0.1.1-rc.19，无 schema 变更） · Portal 已切到 v7（Ruoyu.Study !360） · 阶段 C 已实现（schema v26，契约 mistake-http-v8）
 
+> 后续：schema v31 / 契约 mistake-http-v11 下线了答疑（对话）采集，`conversation` 来源及其行已归档到 `legacy_archive`。下文中关于答疑来源的内容仅作历史记录。
+
 ## 1. 背景与目标
 
 Emenda 现在有两条错题来源，都由 Ruoyu Portal 发起：

@@ -327,9 +327,9 @@ public sealed class LegacySchemaConvergencePostgresTests
         foreach (var statement in new[] { "UPDATE legacy_archive SET reason='x'", "DELETE FROM legacy_archive", "TRUNCATE legacy_archive" })
             Assert.Contains("legacy_archive_append_only",
                 (await Assert.ThrowsAsync<PostgresException>(() => database.ExecuteAsync(statement))).MessageText);
-        // The latest correction migration is forward-only; no downgrade can reach the archive migration.
+        // The latest migration is forward-only; no downgrade can reach the archive migration.
         var before = await database.SnapshotAsync();
-        Assert.Contains("mistake_practice_retirement_irreversible", (await Assert.ThrowsAsync<PostgresException>(() =>
+        Assert.Contains("conversation_collection_retirement_irreversible", (await Assert.ThrowsAsync<PostgresException>(() =>
             context.GetService<IMigrator>().MigrateAsync(LegacyArchiveSchema.Migration))).MessageText);
         Assert.Equal(before, await database.SnapshotAsync());
         Assert.Equal(3, (await database.ArchiveAsync()).Count);
@@ -405,7 +405,7 @@ public sealed class LegacySchemaConvergencePostgresTests
         Assert.True(await database.ScalarAsync<bool>("SELECT to_regclass('public.mistake_practice') IS NULL"));
         Assert.Equal(oldLogs, await database.ScalarAsync<string>("SELECT jsonb_object_agg(id::text,to_jsonb(p)-'mistake_item_id'-'action'-'student_id')::text FROM process_log p"));
         Assert.True(await database.ScalarAsync<bool>("SELECT bool_and(action=CASE details WHEN 'created' THEN 1 WHEN 'old-action-2' THEN 2 WHEN 'old-action-3' THEN 5 WHEN 'old-action-4' THEN 6 END) FROM process_log"));
-        Assert.True(await database.ScalarAsync<bool>("SELECT bool_and(to_jsonb(i)-'source_kind'-'source_caller'-'content'-'source_detail'-'source_regions'-'source_upload_id'-'reviewer_id'-'reviewed_at'-'root_cause'-'review_status'-'conversation_active'=a.payload-'date'-'type'-'status' AND i.review_status=(a.payload->>'status')::integer AND NOT i.conversation_active) FROM mistake_item i JOIN legacy_archive a ON a.source_key=i.id::text WHERE a.reason='legacy_mistake_converted'"));
+        Assert.True(await database.ScalarAsync<bool>("SELECT bool_and(to_jsonb(i)-'source_kind'-'source_caller'-'content'-'source_detail'-'source_regions'-'source_upload_id'-'reviewer_id'-'reviewed_at'-'root_cause'-'review_status'=a.payload-'date'-'type'-'status' AND i.review_status=(a.payload->>'status')::integer) FROM mistake_item i JOIN legacy_archive a ON a.source_key=i.id::text WHERE a.reason='legacy_mistake_converted'"));
         Assert.Equal(4L, await database.ScalarAsync<long>($"SELECT count(*) FROM process_log WHERE mistake_item_id='{Item2}' AND action IN (1,2,5,6)"));
         Assert.Equal(2, await database.ScalarAsync<int>($"SELECT review_status FROM mistake_item WHERE id='{Item2}'"));
         Assert.Equal("", await database.ScalarAsync<string>($"SELECT source_upload_id FROM mistake_item WHERE id='{Item2}'"));
@@ -414,7 +414,7 @@ public sealed class LegacySchemaConvergencePostgresTests
         Assert.Equal(mixed ? 1L : 0L, await database.ScalarAsync<long>("SELECT count(*) FROM legacy_archive WHERE reason='legacy_mistake_superseded'"));
         Assert.Equal(mixed ? 2L : 0L, await database.ScalarAsync<long>("SELECT count(*) FROM legacy_archive WHERE source_table='mistake_item'"));
         if (mixed)
-            Assert.Equal(existing, await database.ScalarAsync<string>($"SELECT jsonb_object_agg(id::text,to_jsonb(i)-'source_kind'-'source_caller'-'content'-'source_detail'-'root_cause'-'source_regions'-'conversation_active' || jsonb_build_object('review_comment',root_cause))::text FROM mistake_item i WHERE id IN ('{Item1}','{Item3}')"));
+            Assert.Equal(existing, await database.ScalarAsync<string>($"SELECT jsonb_object_agg(id::text,to_jsonb(i)-'source_kind'-'source_caller'-'content'-'source_detail'-'root_cause'-'source_regions' || jsonb_build_object('review_comment',root_cause))::text FROM mistake_item i WHERE id IN ('{Item1}','{Item3}')"));
         await using var read = database.CreateContext();
         var repository = new MistakeItemRepository(read);
         var item = await repository.GetByIdAsync(Item1);

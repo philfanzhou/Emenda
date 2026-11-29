@@ -97,7 +97,7 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         foreach (var field in new[] { "student", "upload", "question", "path", "bounds" })
         {
             await using var db = database.CreateContext();
-            db.ConversationCallerScope = "http-tests";
+            db.CallerScope = "http-tests";
             var repository = new MistakeItemRepository(db);
             var proposed = (await repository.GetByIdAsync(item.Id))!;
             switch (field)
@@ -124,14 +124,14 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         var legacy = new MistakeItemEntity { StudentId = Student, SourceUploadId = "legacy-upload" };
         db.MistakeItems.Add(legacy);
         await db.SaveChangesAsync();
-        db.ConversationCallerScope = "unrelated";
+        db.CallerScope = "unrelated";
         Assert.Null(await repository.GetByIdAsync(item.Id));
         Assert.False(await repository.UpdateAsync(tracked));
         Assert.False(await repository.DeleteAsync(item.Id));
         Assert.False(await repository.ExistsBySourceUploadIdAsync(item.SourceUploadId));
         Assert.NotNull(await repository.GetByIdAsync(legacy.Id));
         Assert.Equal(legacy.Id, Assert.Single(await db.MistakeItems.ToListAsync()).Id);
-        db.ConversationCallerScope = "http-tests";
+        db.CallerScope = "http-tests";
         Assert.NotNull(await repository.GetByIdAsync(item.Id));
     }
 

@@ -33,10 +33,6 @@ public class PageMetaDto
 
 public class MistakeItemDto
 {
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public Emenda.HttpContracts.ConversationQuestionSnapshot? ConversationSource { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    public bool ConversationActive { get; set; }
     public string Id { get; set; } = string.Empty;
     public string StudentId { get; set; } = string.Empty;
     public int Subject { get; set; }
@@ -50,7 +46,7 @@ public class MistakeItemDto
     public string QuestionId { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
-    /// <summary>mistake-http-v7: extraction, conversation or legacy.</summary>
+    /// <summary>mistake-http-v7: extraction or legacy (conversation retired in mistake-http-v11).</summary>
     public string SourceKind { get; set; } = MistakeSourceKinds.Legacy;
     /// <summary>mistake-http-v7: the question in one shape for every source; images match sourceRegions one to one.</summary>
     public MistakeContentDto Content { get; set; } = MistakeContentDto.Empty;
@@ -73,7 +69,7 @@ public sealed record MistakeContentDto(
     public static MistakeContentDto Empty { get; } = new(1, null, null, null, null, null, [], []);
 }
 
-/// <summary>One image of <see cref="MistakeContentDto"/>: role is "question" (the question crop) or "source" (an original kept as evidence).</summary>
+/// <summary>One image of <see cref="MistakeContentDto"/>: role is "question" (the question image to display).</summary>
 public sealed record MistakeContentImageDto(
     string Path,
     string Role,

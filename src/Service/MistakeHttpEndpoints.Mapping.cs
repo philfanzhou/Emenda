@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Emenda.Domain.Models;
-using Emenda.HttpContracts;
 using Emenda.Service.Dtos;
 
 namespace Emenda.Service;
@@ -16,10 +15,6 @@ public static partial class MistakeHttpEndpoints
     {
         var dto = new MistakeItemDto
         {
-            // A conversation's evidence snapshot is its source_detail, byte for byte.
-            ConversationSource = item.SourceKind != MistakeSourceKinds.Conversation || item.SourceDetail == null ? null
-                : JsonSerializer.Deserialize<ConversationQuestionSnapshot>(item.SourceDetail, JsonSerializerOptions.Web),
-            ConversationActive = item.ConversationActive,
             Id = item.Id.ToString(),
             StudentId = item.StudentId ?? string.Empty,
             Subject = item.Subject,
@@ -60,8 +55,8 @@ public static partial class MistakeHttpEndpoints
         return dto;
     }
 
-    // Text exposure (unchanged since mistake-http-v6): conversation text travels with conversationSource, while an
-    // extraction mistake's text is shown only while it is pending review or confirmed.
+    // Text exposure (unchanged since mistake-http-v6): an extraction mistake's text is shown only while it is
+    // pending review or confirmed.
     // Images are always listed; their paths are already public through sourceRegions.
     private static MistakeContentDto MapContent(MistakeItemModel item, ReviewStatus status)
     {
@@ -80,11 +75,10 @@ public static partial class MistakeHttpEndpoints
             ? array.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Object).Select(image =>
             {
                 var path = image.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString()! : string.Empty;
-                var role = image.TryGetProperty("role", out var r) && r.GetString() == "source" ? "source" : "question";
                 int[]? box = image.TryGetProperty("box", out var b) && b.ValueKind == JsonValueKind.Array && b.GetArrayLength() == 4
                     && b.EnumerateArray().All(v => v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out _))
                     ? b.EnumerateArray().Select(v => v.GetInt32()).ToArray() : null;
-                return new MistakeContentImageDto(path, role, box);
+                return new MistakeContentImageDto(path, "question", box);
             }).ToArray()
             : [];
         return new MistakeContentDto(1, Text("statement"), Text("studentAnswer"), Text("referenceAnswer"),

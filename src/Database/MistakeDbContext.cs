@@ -13,13 +13,13 @@ public class MistakeDbContext : DbContext
     }
 
     // Null is reserved for trusted background jobs; HTTP requests set an explicit caller scope.
-    private string? _conversationCallerScope;
-    public string? ConversationCallerScope
+    private string? _callerScope;
+    public string? CallerScope
     {
-        get => _conversationCallerScope;
+        get => _callerScope;
         set
         {
-            _conversationCallerScope = value;
+            _callerScope = value;
             ExtractionCallerOwnerHash = value == null ? null : Convert.ToHexStringLower(
                 SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes("caller:" + value, JsonOptions)));
         }
@@ -29,8 +29,6 @@ public class MistakeDbContext : DbContext
 
     public DbSet<MistakeItemEntity> MistakeItems { get; set; } = null!;
     public DbSet<ProcessLogEntity> ProcessLogs { get; set; } = null!;
-    public DbSet<ConversationCollectionEntity> ConversationCollections => Set<ConversationCollectionEntity>();
-    public DbSet<ConversationMistakeReceiptEntity> ConversationMistakeReceipts => Set<ConversationMistakeReceiptEntity>();
     public DbSet<ExtractionJobEntity> ExtractionJobs => Set<ExtractionJobEntity>();
     public DbSet<ExtractionDeletionEntity> ExtractionDeletions => Set<ExtractionDeletionEntity>();
     public DbSet<ExtractionQuestionEntity> ExtractionQuestions => Set<ExtractionQuestionEntity>();
@@ -60,17 +58,15 @@ public class MistakeDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-        ConversationCollectionModel.Configure(modelBuilder);
-        modelBuilder.Entity<MistakeItemEntity>().Property(e => e.ConversationActive).HasDefaultValue(false);
         // Legacy rows belong to no caller. Every other row is owned by its source_caller; an extraction whose task was
         // deleted before its caller could be resolved (source_caller NULL) still matches its deletion receipt.
-        modelBuilder.Entity<MistakeItemEntity>().HasQueryFilter(e => ConversationCallerScope == null
+        modelBuilder.Entity<MistakeItemEntity>().HasQueryFilter(e => CallerScope == null
             || e.SourceKind == MistakeSource.Legacy
-            || e.SourceCaller == ConversationCallerScope
+            || e.SourceCaller == CallerScope
             || e.SourceKind == MistakeSource.Extraction && e.SourceCaller == null
                 && ExtractionDeletions.Any(deletion => e.SourceUploadId == "extract:" + deletion.JobId.ToString().Replace("-", "")
                     && deletion.OwnerHash == ExtractionCallerOwnerHash));
-        modelBuilder.Entity<ProcessLogEntity>().HasQueryFilter(e => ConversationCallerScope == null
+        modelBuilder.Entity<ProcessLogEntity>().HasQueryFilter(e => CallerScope == null
             || MistakeItems.Any(item => item.Id == e.MistakeItemId));
         ExtractionModel.Configure(modelBuilder);
 

@@ -102,15 +102,6 @@ if [ -n "${EMENDA_STUDENT_ASSERTION_ISSUER:-}" ]; then
                -e "Emenda__Security__PortalStudentAssertions__0__Audience=${EMENDA_STUDENT_ASSERTION_AUDIENCE}"
                -e "Emenda__Security__PortalStudentAssertions__0__PublicKeyPem=$(cat "$EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE")")
 fi
-# AI Tutor conversation collection (see docs/Integration/ConversationCollection.md).
-if [ -n "${EMENDA_CONVERSATION_ENABLED:-}" ]; then
-    require_all EMENDA_CONVERSATION_ENABLED EMENDA_CONVERSATION_TUTOR_URL EMENDA_CONVERSATION_AUTHORIZATION_BASE_URL EMENDA_CONVERSATION_COLLECTION_KEY
-    optional+=(-e "Emenda__ConversationCollection__Enabled=${EMENDA_CONVERSATION_ENABLED}"
-               -e "Emenda__ConversationCollection__CallerName=${EMENDA_CONVERSATION_CALLER:-${EMENDA_CALLER_NAME:-platform}}"
-               -e "Emenda__ConversationCollection__TutorUrl=${EMENDA_CONVERSATION_TUTOR_URL}"
-               -e "Emenda__ConversationCollection__AuthorizationBaseUrl=${EMENDA_CONVERSATION_AUTHORIZATION_BASE_URL}"
-               -e "Emenda__ConversationCollection__CollectionKey=${EMENDA_CONVERSATION_COLLECTION_KEY}")
-fi
 # Behind a reverse proxy that sets X-Forwarded-*.
 [ -n "${EMENDA_FORWARDED_HEADERS:-}" ] && optional+=(-e "ASPNETCORE_FORWARDEDHEADERS_ENABLED=${EMENDA_FORWARDED_HEADERS}")
 # Additional host ports for the same listener, space separated.

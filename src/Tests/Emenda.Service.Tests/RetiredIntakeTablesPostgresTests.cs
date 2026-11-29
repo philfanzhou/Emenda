@@ -31,11 +31,12 @@ public sealed class RetiredIntakeTablesPostgresTests
             """);
         var jobs = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM reanalyze_job t ORDER BY id");
         var receipts = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM product_intake_request t ORDER BY request_id");
-        var items = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM mistake_item t ORDER BY id");
+        // v31 later drops mistake_item.conversation_active; every other column stays unchanged.
+        var items = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active')::text AS \"Value\" FROM mistake_item t ORDER BY id");
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(27, upgraded.FromVersion);
-        Assert.Equal(30, upgraded.ToVersion);
+        Assert.Equal(31, upgraded.ToVersion);
         Assert.False(await TableAsync(db, "reanalyze_job"));
         Assert.False(await TableAsync(db, "product_intake_request"));
         Assert.Equal(jobs, await ArchivedAsync(db, "reanalyze_job", RetiredIntakeTablesSchema.ReanalyzeReason));
