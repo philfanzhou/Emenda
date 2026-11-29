@@ -14,8 +14,6 @@ namespace Emenda.Host.Authentication;
 public sealed class AdminPreSignInRoleGate(string requiredRole)
     : ISignaCorePreSignInAuthorizationDecision
 {
-    public static AdminPreSignInRoleGate Default { get; } = new("admin");
-
     public ValueTask<SignaCoreAuthorizationDecisionResult> DecideAsync(
         SignaCorePreSignInAuthorizationContext context, CancellationToken cancellationToken)
     {

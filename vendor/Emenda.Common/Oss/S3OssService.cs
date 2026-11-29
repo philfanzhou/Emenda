@@ -17,7 +17,6 @@ public enum OssBucket
 
 public interface IOssService
 {
-    Task<string> UploadAsync(Stream stream, string fileName, string contentType, OssBucket bucket = OssBucket.Uploads, string? folder = null);
     Task<string> UploadAsync(byte[] data, string fileName, string contentType, OssBucket bucket = OssBucket.Uploads, string? folder = null);
     Task<Stream> DownloadAsync(string objectPath);
     Task<bool> ObjectExistsAsync(string objectPath);

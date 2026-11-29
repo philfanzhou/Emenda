@@ -4,7 +4,6 @@ namespace Emenda.Domain.Repositories;
 
 public interface IMistakeItemRepository
 {
-    Task AddAsync(MistakeItemModel model, CancellationToken ct = default);
     Task<MistakeItemModel?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<bool> UpdateAsync(MistakeItemModel model, CancellationToken ct = default);
 
