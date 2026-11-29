@@ -28,6 +28,3 @@ _Avoid_: Error Type、Process Log
 
 **Extraction Supplement**:
 绑定原 Extraction Job、原题和原 Mistake Item 的补图请求及接收回执。使用 PendingReview 和可读说明表示待补资料；接受补图不新增错题，也不自动确认审核。
-
-**Conversation Collection**:
-从 AI Tutor 对话中采集错题的持久作业；生成的 Mistake Item 携带独立的证据快照，不依赖对话历史。

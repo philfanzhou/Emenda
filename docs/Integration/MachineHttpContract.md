@@ -1,6 +1,6 @@
 # Mistake 版本化 HTTP 合同
 
-v6 is the standalone-only surface: it removes the legacy upload/manual-add intake, the obsolete complete-review step, VL reanalysis and structured analysis, and the managed source intake/target/handoff/layout/reconciliation/return routes, and replaces platform Bearer authorization with the product caller key (`X-Emenda-Api-Key`). Its `x-ruoyu.versionChange` lists every removed operation. v5 added caller-scoped conversation collection ([Conversation collection](./ConversationCollection.md)). Historical v1–v5 artifacts retain their exact bytes.
+v6 is the standalone-only surface: it removes the legacy upload/manual-add intake, the obsolete complete-review step, VL reanalysis and structured analysis, and the managed source intake/target/handoff/layout/reconciliation/return routes, and replaces platform Bearer authorization with the product caller key (`X-Emenda-Api-Key`). Its `x-ruoyu.versionChange` lists every removed operation. v5 added caller-scoped conversation collection, retired in v11. Historical v1–v5 artifacts retain their exact bytes.
 
 > The sections below were written for v3–v5 and still describe platform-era strict/resource authorization and managed-source behaviour; for v6 the published JSON is authoritative.
 
@@ -30,7 +30,11 @@ Consumers can move from `analysisSnapshot`/`conversationSource` to `content` at 
 
 v8 removes `analysisSnapshot` from `MistakeItemDto` and changes nothing else. Its text is `content` (`statement`, `studentAnswer`, `referenceAnswer`, `explanation`, `evidence`) with the same visibility: shown while an extraction mistake is pending review or confirmed, `null` otherwise. `sourceVersion` is no longer returned. Because `analysisSnapshot` was optional in v7, every v8 response is also a valid v7 response, so a consumer pinned to v7 keeps working.
 
-`conversationSource` stays: it carries what only the conversation evidence has (attempts, the evidence hash inputs and the saved analysis). Since schema v26 it is served from `source_detail`, byte for byte the snapshot that was collected.
+`conversationSource` stays: it carries what only the conversation evidence has (attempts, the evidence hash inputs and the saved analysis). Since schema v26 it is served from `source_detail`, byte for byte the snapshot that was collected. (v11 removes it with conversation collection.)
+
+## Conversation collection retired (mistake-http-v11)
+
+v11 removes AI Tutor conversation collection: the operations `POST /api/mistakes/conversation-collections`, `GET /api/mistakes/conversation-collections/{id}`, `POST /api/mistakes/conversation-collections/stop` and `POST /api/mistakes/{id}/conversation-analysis`, the `QuestionCollectionKey` security scheme, the `Conversation*` schemas and the `MistakeItemDto` members `conversationSource` and `conversationActive`. `sourceKind` is `extraction` or `legacy`; `content.images[].role` is always `question` and `content.knowledgePoints` is always empty. Review list filter `reviewStatus=4` returns confirmed mistakes. `POST /api/mistakes/presigned-url` and `GET /api/mistakes/{id}/images/{index}` never read or sign objects under the retired `mistakes/conversation/` prefix (404 before any storage call). Every other operation is unchanged. Schema v31 archives the removed rows in `legacy_archive`; see [migration history](../database/migrations.md).
 
 ## 取得发布版本
 

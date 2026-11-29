@@ -6,9 +6,8 @@ namespace Emenda.Service.Tests;
 
 /// <summary>
 /// The caller-scope query filter reads source_kind/source_caller since phase B of the unified intake. For every
-/// ownership case it must show each caller exactly the rows the previous filter (conversation_caller plus the
-/// extraction task and deletion-receipt subqueries, reproduced here in SQL) showed. Since schema v26 the conversation
-/// columns are gone; their values are source_detail and source_caller of the conversation rows, which v26 checked.
+/// ownership case it must show each caller exactly the rows the previous filter (the extraction task and
+/// deletion-receipt subqueries, reproduced here in SQL) showed. Conversation rows were retired in schema v31.
 /// </summary>
 public sealed class CallerScopeFilterPostgresTests
 {
@@ -39,10 +38,7 @@ public sealed class CallerScopeFilterPostgresTests
             Item($"extract:{deletedUnresolved:N}"),
             Item($"extract:{deletedOther:N}"),
             Item($"extract:{Guid.NewGuid():N}"),
-            Item("extract:not-a-job"),
-            Conversation("school"),
-            Conversation("tutor"),
-            Conversation(null));
+            Item("extract:not-a-job"));
         await db.SaveChangesAsync();
         // A caller recovered earlier survives; one never resolved stays NULL and is matched through its receipt.
         Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync(
@@ -51,13 +47,12 @@ public sealed class CallerScopeFilterPostgresTests
         foreach (var scope in new[] { "school", "tutor", "nobody" })
         {
             await using var scoped = database.CreateContext();
-            scoped.ConversationCallerScope = scope;
+            scoped.CallerScope = scope;
             var visible = await scoped.MistakeItems.Select(i => i.Id).OrderBy(id => id).ToListAsync();
             var hash = ExtractionCallerRecoveryPostgresTests.OwnerHash(scope);
             var previous = await db.Database.SqlQuery<Guid>($"""
                 SELECT e.id AS "Value" FROM mistake_item e
-                WHERE (e.source_kind <> 'conversation' OR e.source_caller = {scope})
-                  AND (e.source_upload_id NOT LIKE 'extract:%'
+                WHERE (e.source_upload_id NOT LIKE 'extract:%'
                     OR EXISTS (SELECT 1 FROM extraction_job j
                         WHERE e.source_upload_id = 'extract:' || replace(j.id::text, '-', '') AND j.caller = 'caller:' || {scope})
                     OR EXISTS (SELECT 1 FROM extraction_deletion d
@@ -68,8 +63,8 @@ public sealed class CallerScopeFilterPostgresTests
         }
         await using (var schoolScope = database.CreateContext())
         {
-            schoolScope.ConversationCallerScope = "school";
-            Assert.Equal(6, await schoolScope.MistakeItems.CountAsync());
+            schoolScope.CallerScope = "school";
+            Assert.Equal(5, await schoolScope.MistakeItems.CountAsync());
         }
     }
 
@@ -90,11 +85,4 @@ public sealed class CallerScopeFilterPostgresTests
         Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source, ReviewStatus = 2,
         SourceRegions = [], SourceCaller = caller, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
     };
-
-    private static MistakeItemEntity Conversation(string? caller)
-    {
-        var item = Item("");
-        MistakeSource.SetConversation(item, caller, """{"version":1,"statement":"s"}""");
-        return item;
-    }
 }

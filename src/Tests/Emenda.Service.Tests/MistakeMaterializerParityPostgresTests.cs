@@ -11,7 +11,8 @@ namespace Emenda.Service.Tests;
 /// <see cref="MistakeMaterializer"/> completes the unified columns; before, trg_mistake_item_source derived them from
 /// the source-specific columns. For the same source data both must store the same row. Each case is saved through EF
 /// on a v26 database and inserted with its old columns into a v25 database, where the trigger derives the columns;
-/// the stored kind, caller, content and source_detail are compared as jsonb.
+/// the stored kind, caller, content and source_detail are compared as jsonb. Conversation rows were retired in
+/// schema v31, so only extraction and legacy rows are compared.
 /// </summary>
 public sealed class MistakeMaterializerParityPostgresTests
 {
@@ -50,16 +51,6 @@ public sealed class MistakeMaterializerParityPostgresTests
             (new(Item($"extract:{admin:N}", [], _ => { }), """{"statement":"admin"}"""), null),
             (new(Item($"extract:{unsaved:N}", [$"mistakes/extractions/{unsaved:N}/retained/d.png"], _ => { })), null),
             (new(Item("extract:NOT-A-JOB", ["mistakes/extractions/x/retained/e.png"], i => i.QuestionId = "q")), null),
-            (Conversation("school", """
-                {"version":1,"statement":"Solve x+1=3","studentAttempt":{"position":3,"quote":"x=1","assetId":null},"evidence":"Subtracted",
-                 "referenceAnswer":"x=2","knowledgePoints":["Linear equations","Signs"],
-                 "images":[{"sourcePosition":3,"assetId":null,"path":"mistakes/conversation/o.jpg","box":null},
-                           {"sourcePosition":3,"assetId":"11111111-1111-4111-8111-111111111111","path":"mistakes/conversation/c.jpg","box":[10,20,300,400]},
-                           {"sourcePosition":4,"assetId":"22222222-2222-4222-8222-222222222222","path":"mistakes/conversation/n.jpg","box":"bad"}]}
-                """, "mistakes/conversation/o.jpg", "mistakes/conversation/c.jpg", "mistakes/conversation/n.jpg", "mistakes/conversation/missing.jpg"), null),
-            (Conversation("tutor", """{"statement":null,"studentAttempt":null,"knowledgePoints":"none","images":"none","referenceAnswer":5}""",
-                "mistakes/conversation/x.jpg"), null),
-            (Conversation(null, "[]", "mistakes/conversation/y.jpg"), null),
             (new(Item("upload-1", ["mistakes/2026/06/08/upload_0.jpg", "mistakes/2026/06/08/upload_1.jpg"],
                 i => i.SourceRegions[0].BoundingBox = new() { X1 = 1, Y1 = 2, X2 = 30, Y2 = 40 })), null),
             (new(Item("", [], _ => { })), null),
@@ -72,23 +63,20 @@ public sealed class MistakeMaterializerParityPostgresTests
         foreach (var (row, caller) in cases) await PreUnifiedRows.InsertWithCallerAsync(old, row, caller);
         foreach (var item in items) await AssertSameAsync(db, old, item);
 
-        // Updates on both paths: a correction, a conversation merge and a switch from legacy to extraction.
+        // Updates on both paths: a correction and a switch from legacy to extraction.
         const string corrected = """{"statement":"3+3=?","studentAnswer":"7","referenceAnswer":"6","explanation":null,"evidence":"e","sourceVersion":4}""";
         var correctedRegion = $"mistakes/extractions/{live:N}/retained/z.png";
         MistakeSource.SetAnalysis(items[0], corrected);
         items[0].SourceRegions = [new() { SourceImagePath = correctedRegion }];
-        var merged = cases[5].Row.ConversationSource!.Replace("Signs", "Inverse operations");
-        MistakeSource.SetConversation(items[5], items[5].SourceCaller, merged);
-        items[9].SourceUploadId = $"extract:{live:N}";
+        items[6].SourceUploadId = $"extract:{live:N}";
         await db.SaveChangesAsync();
         await old.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE mistake_item SET analysis_snapshot={corrected}::jsonb,
                 source_regions=jsonb_build_array(jsonb_build_object('sourceImagePath', {correctedRegion}, 'boundingBox', NULL)) WHERE id={items[0].Id}
             """);
-        await old.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET conversation_source={merged}::jsonb WHERE id={items[5].Id}");
-        await old.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET source_upload_id={items[9].SourceUploadId} WHERE id={items[9].Id}");
+        await old.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET source_upload_id={items[6].SourceUploadId} WHERE id={items[6].Id}");
         foreach (var item in items) await AssertSameAsync(db, old, item);
-        Assert.Equal("school", items[9].SourceCaller);
+        Assert.Equal("school", items[6].SourceCaller);
         Assert.Equal("kept", items[1].SourceCaller);
         Assert.Equal("fresh", items[3].SourceCaller);
         Assert.Null(items[2].SourceCaller);
@@ -113,7 +101,7 @@ public sealed class MistakeMaterializerParityPostgresTests
         var item = new MistakeItemEntity
         {
             Id = source.Id, StudentId = source.StudentId, Subject = source.Subject, Grade = source.Grade, SourceUploadId = source.SourceUploadId,
-            ReviewStatus = source.ReviewStatus, QuestionId = source.QuestionId, ConversationActive = source.ConversationActive,
+            ReviewStatus = source.ReviewStatus, QuestionId = source.QuestionId,
             SourceRegions = source.SourceRegions.Select(r => new SourceRegionEntry
             {
                 SourceImagePath = r.SourceImagePath,
@@ -121,7 +109,6 @@ public sealed class MistakeMaterializerParityPostgresTests
             }).ToList(),
             CreatedAt = source.CreatedAt, UpdatedAt = source.UpdatedAt, SourceCaller = caller
         };
-        if (row.ConversationSource is { } evidence) MistakeSource.SetConversation(item, row.ConversationCaller, evidence);
         if (row.AnalysisSnapshot is { } analysis) MistakeSource.SetAnalysis(item, analysis);
         return item;
     }
@@ -143,7 +130,4 @@ public sealed class MistakeMaterializerParityPostgresTests
         configure(item);
         return item;
     }
-
-    private static PreUnifiedRow Conversation(string? caller, string source, params string[] paths) =>
-        new(Item("", paths, i => i.ConversationActive = true), ConversationSource: source, ConversationCaller: caller);
 }

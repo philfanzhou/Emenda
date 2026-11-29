@@ -18,7 +18,7 @@ dotnet test src/Tests/Emenda.Domain.Tests/Emenda.Domain.Tests.csproj -c Release
 dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj -c Release --filter "FullyQualifiedName!~PostgresTests"
 ```
 
-The extraction, conversation and schema suites (including `RetiredSourceSchemaPostgresTests`)
+The extraction and schema suites (including `RetiredSourceSchemaPostgresTests`)
 require a task-owned PostgreSQL admin connection in `MISTAKE_MIGRATION_TEST_CONNECTION`; do
 not point this variable at a business database. Other PostgreSQL suites have their own
 `MISTAKE_*_TEST_CONNECTION` gates. Excluded/gated tests are not a full database pass. Host

@@ -51,6 +51,7 @@ public static partial class DatabaseInitializer
         RetiredIntakeTablesSchema.Migration,
         PracticeRemovalSchema.Migration,
         ReleaseQuestionBinding.MigrationId,
+        ConversationRemovalSchema.Migration,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -413,7 +414,7 @@ public static partial class DatabaseInitializer
         if (RetiredIntakeTablesSchema.IntakePresent(version)) expectedTables.Add("product_intake_request");
         if (schema.Extractions) expectedTables.UnionWith(ExtractionSchema.Tables);
         if (MistakeAnalysisSchema.Present(version)) expectedTables.Add("mistake_analysis");
-        if (version >= 18) expectedTables.UnionWith(ConversationMistakeSchema.Tables);
+        if (ConversationRemovalSchema.Present(version)) expectedTables.UnionWith(ConversationMistakeSchema.Tables);
         if (schema.Corrections) expectedTables.UnionWith(ExtractionCorrectionsSchema.Tables);
         if (schema.Deletion) expectedTables.Add("extraction_deletion");
         if (version >= 23) expectedTables.UnionWith(ImageVariantSchema.Tables);
@@ -441,7 +442,7 @@ public static partial class DatabaseInitializer
         if (RetiredIntakeTablesSchema.IntakePresent(version)) expectedColumns.UnionWith(ProductIntakeSchema.Columns);
         if (schema.Extractions) expectedColumns.UnionWith(ExtractionSchema.Columns);
         if (MistakeAnalysisSchema.Present(version)) expectedColumns.UnionWith(MistakeAnalysisSchema.Columns);
-        if (version >= 18) expectedColumns.UnionWith(ConversationMistakeSchema.Columns);
+        if (ConversationRemovalSchema.Present(version)) expectedColumns.UnionWith(ConversationMistakeSchema.Columns);
         if (schema.Corrections) expectedColumns.UnionWith(ExtractionCorrectionsSchema.Columns);
         if (version >= 21) expectedColumns.Add(WorksheetAnalysisSchema.Column);
         if (schema.Deletion)
@@ -496,7 +497,7 @@ public static partial class DatabaseInitializer
             ? Set("reanalyze_job|status|1\nreanalyze_job|attempt|0\nreanalyze_job|fencing_version|0")
             : Set("reanalyze_job|status|1");
         if (schema.Extractions) expectedDefaults.UnionWith(ExtractionSchema.Defaults);
-        if (version >= 18) expectedDefaults.Add("mistake_item|conversation_active|false");
+        if (ConversationRemovalSchema.Present(version)) expectedDefaults.Add("mistake_item|conversation_active|false");
         mismatch = Compare("column default", expectedDefaults, defaults);
         if (mismatch is not null) return Invalid(mismatch);
 
@@ -534,7 +535,7 @@ public static partial class DatabaseInitializer
         if (RetiredIntakeTablesSchema.IntakePresent(version)) expectedIndexes.Add("PK_product_intake_request|product_intake_request|request_id|U");
         if (schema.Extractions) expectedIndexes.UnionWith(ExtractionSchema.Indexes);
         if (MistakeAnalysisSchema.Present(version)) expectedIndexes.Add("PK_mistake_analysis|mistake_analysis|mistake_item_id|U");
-        if (version >= 18) expectedIndexes.UnionWith(ConversationMistakeSchema.Indexes);
+        if (ConversationRemovalSchema.Present(version)) expectedIndexes.UnionWith(ConversationMistakeSchema.Indexes);
         if (schema.Corrections) expectedIndexes.UnionWith(ExtractionCorrectionsSchema.Indexes);
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
         if (version >= 23) expectedIndexes.UnionWith(ImageVariantSchema.Indexes);
@@ -591,7 +592,7 @@ public static partial class DatabaseInitializer
             expectedConstraints.Add("FK_mistake_analysis_mistake_item|f|mistake_item_id|mistake_item|id|c|V");
         }
         if (schema.Extractions) expectedConstraints.UnionWith(ExtractionSchema.Constraints);
-        if (version >= 18) expectedConstraints.UnionWith(ConversationMistakeSchema.Constraints);
+        if (ConversationRemovalSchema.Present(version)) expectedConstraints.UnionWith(ConversationMistakeSchema.Constraints);
         if (schema.Corrections) expectedConstraints.UnionWith(ExtractionCorrectionsSchema.Constraints);
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
         if (version >= 23) expectedConstraints.UnionWith(ImageVariantSchema.Constraints);

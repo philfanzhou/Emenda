@@ -9,8 +9,7 @@ Rejected 走本域本地路径：持久化 Rejected 状态与 ReviewRejected 日
 两类条目有专门规则：
 
 - 自动提取生成的条目（`sourceUploadId` 为 `extract:{jobId}`）必须通过 `/api/intake/extractions/{id}/questions/{questionId}/review` 带版本号审核，本路由返回 409 `extraction_review_endpoint_required`。
-- 对话采集条目只允许所属产品调用方审核（否则 401）；rootCause 缺省时保留原值，returnReason 写入 ReviewRejected 日志（最多 2000 字符）。
 
 响应沿 envelope/data.Success 与 ErrorMessage，未找到错题返回 `success=false`。rootCause 为错因、returnReason 为学生看到的退回原因，不混合写入 comments。
 
-验证见 `MistakeDomainServiceTests`、`StandaloneReviewRejectTests`、`ExtractionReviewHttpPostgresTests` 与 `ConversationIsolationHttpPostgresTests`。
+验证见 `MistakeDomainServiceTests`、`StandaloneReviewRejectTests` 与 `ExtractionReviewHttpPostgresTests`。

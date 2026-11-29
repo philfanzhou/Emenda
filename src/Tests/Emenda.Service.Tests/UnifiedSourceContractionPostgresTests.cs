@@ -46,12 +46,12 @@ public sealed class UnifiedSourceContractionPostgresTests
             (new(Item("legacy-upload", 2, "mistakes/2026/06/08/upload_0.jpg")), null)
         };
         foreach (var (row, caller) in rows) await PreUnifiedRows.InsertWithCallerAsync(db, row, caller);
-        var before = await UnifiedAsync(db);
+        var before = await UnifiedAsync(db, withConversation: false);
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(25, upgraded.FromVersion);
-        Assert.Equal(30, upgraded.ToVersion);
-        Assert.Equal(before, await UnifiedAsync(db));
+        Assert.Equal(31, upgraded.ToVersion);
+        Assert.Equal(before, await UnifiedAsync(db, withConversation: true));
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM information_schema.columns WHERE table_schema='public' AND table_name='mistake_item'
               AND column_name IN ('analysis_snapshot','conversation_source','conversation_caller')
@@ -67,11 +67,18 @@ public sealed class UnifiedSourceContractionPostgresTests
         AssertJson(retainedAnalysis, MistakeSource.Analysis(items[rows[1].Row.Item.Id]));
         Assert.Equal("school", items[rows[1].Row.Item.Id].SourceCaller);
         Assert.Null(MistakeSource.Analysis(items[rows[2].Row.Item.Id]));
-        var conversation = items[rows[3].Row.Item.Id];
-        AssertJson(conversationSource, MistakeSource.ConversationSnapshot(conversation));
-        Assert.Equal("tutor", conversation.SourceCaller);
-        Assert.Null(MistakeSource.Analysis(conversation));
-        Assert.Null(MistakeSource.ConversationSnapshot(items[rows[4].Row.Item.Id]));
+        // v26 moved the conversation's evidence and caller into the unified columns; v31 archived the row as it was.
+        Assert.False(items.ContainsKey(rows[3].Row.Item.Id));
+        var archived = await db.Database.SqlQuery<string>($"""
+            SELECT jsonb_build_object('kind',payload->'source_kind','caller',payload->'source_caller','detail',payload->'source_detail')::text
+                AS "Value" FROM legacy_archive WHERE source_table='mistake_item' AND source_key={rows[3].Row.Item.Id.ToString()}
+            """).SingleAsync();
+        using (var row = JsonDocument.Parse(archived))
+        {
+            Assert.Equal("conversation", row.RootElement.GetProperty("kind").GetString());
+            Assert.Equal("tutor", row.RootElement.GetProperty("caller").GetString());
+            AssertJson(conversationSource, row.RootElement.GetProperty("detail").GetRawText());
+        }
 
         Assert.False((await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded);
         Assert.False(db.Database.HasPendingModelChanges());
@@ -117,7 +124,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         Assert.Contains("unified_mistake_contraction_irreversible", exception.ToString());
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(26, upgraded.FromVersion);
-        Assert.Equal(30, upgraded.ToVersion);
+        Assert.Equal(31, upgraded.ToVersion);
     }
 
     private static void AssertJson(string expected, string? actual)
@@ -126,9 +133,9 @@ public sealed class UnifiedSourceContractionPostgresTests
         Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, JsonDocument.Parse(actual).RootElement), actual);
     }
 
-    private static Task<List<string>> UnifiedAsync(MistakeDbContext db) => db.Database.SqlQuery<string>($"""
+    private static Task<List<string>> UnifiedAsync(MistakeDbContext db, bool withConversation) => db.Database.SqlQuery<string>($"""
         SELECT jsonb_build_object('id',id,'kind',source_kind,'caller',source_caller,'content',content,'detail',source_detail,
-            'updated',updated_at)::text AS "Value" FROM mistake_item ORDER BY id
+            'updated',updated_at)::text AS "Value" FROM mistake_item WHERE {withConversation} OR source_kind <> 'conversation' ORDER BY id
         """).ToListAsync();
 
     private static void AddJob(MistakeDbContext db, Guid id, string caller) => db.ExtractionJobs.Add(new()

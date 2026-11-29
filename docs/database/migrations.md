@@ -362,3 +362,23 @@ The forward-only migration retires `mistake_practice` and its image-reference tr
 ## Schema v30
 
 The extraction question keeps its ID when a pending item is withdrawn. The retention trigger allows the withdrawal transaction to clear exactly the verified item binding after the item is deleted. Other binding and identity edits remain guarded. Recollection creates a new pending item on the same recognized question. Existing tasks require no data rewrite.
+
+## 20261203000000_RetireConversationCollection
+
+Schema v31 retires AI Tutor conversation collection (schema v18): Emenda no longer pulls conversations from AI Tutor.
+The migration locks `mistake_item`, `process_log`, `conversation_collection_job`, `conversation_mistake_receipt` and
+`image_variant_task`, then copies every collection job, every receipt, every mistake with `source_kind` `conversation`
+and every process log of those mistakes unchanged into `legacy_archive` (`kind` `row`, `payload` `to_jsonb` of the row,
+`source_key` the row id or `event_id`, `reason` `conversation_collection_retired`, `conversation_receipt_retired`,
+`conversation_mistake_retired` or `conversation_mistake_log_retired`). It then removes the display-variant tasks of
+`mistakes/conversation/` images, deletes the conversation mistakes (their logs follow through the cascading key), drops
+both tables and `mistake_item.conversation_active`, and recreates `CK_mistake_item_source_kind` to allow only
+`extraction` and `legacy`. Extraction and legacy rows are untouched. A database that never enabled the feature has no
+such rows, so nothing is archived.
+
+The storage objects under `mistakes/conversation/` are not deleted: no row references them any more and no route reads or
+signs them, so the operator removes that prefix from the bucket once the archive is no longer needed.
+
+Down raises `conversation_collection_retirement_irreversible`; v31 is forward-only like v26-v30. The strict classifier
+expects the conversation tables, column, default, indexes and constraints only from v18 to v30
+(`ConversationRemovalSchema.Present`). Regression coverage: `ConversationRemovalPostgresTests`.

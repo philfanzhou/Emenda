@@ -42,14 +42,16 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         var legacy = Item("0f4c1a2e-legacy", "mistakes/2026/06/08/upload_0.jpg");
         legacy.SourceRegions[0].BoundingBox = new() { X1 = 1, Y1 = 2, X2 = 30, Y2 = 40 };
         await PreUnifiedRows.InsertAsync(db, new(extraction, Analysis), new(retained, retainedAnalysis),
-            new(conversation, ConversationSource: conversationSource, ConversationCaller: "school"), new(legacy));
-        var updatedAt = await UpdatedAtAsync(db);
+            new(conversation, ConversationSource: conversationSource, ConversationCaller: "school", ConversationActive: true), new(legacy));
+        // The conversation row is archived and removed by v31; the others keep their concurrency tokens.
+        var updatedAt = await UpdatedAtAsync(db, conversation.Id);
 
-        // v24 derives the unified columns, v25 recovers deleted-task callers, v26 drops the old columns.
+        // v24 derives the unified columns, v25 recovers deleted-task callers, v26 drops the old columns, v31 archives and
+        // removes conversation mistakes.
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(23, upgraded.FromVersion);
-        Assert.Equal(30, upgraded.ToVersion);
-        Assert.Equal(updatedAt, await UpdatedAtAsync(db));
+        Assert.Equal(31, upgraded.ToVersion);
+        Assert.Equal(updatedAt, await UpdatedAtAsync(db, conversation.Id));
 
         using (var row = await ReadAsync(db, extraction.Id))
         {
@@ -84,14 +86,19 @@ public sealed class UnifiedMistakeSchemaPostgresTests
             Assert.False(row.RootElement.GetProperty("detail").TryGetProperty("questionId", out _));
         }
 
-        using (var row = await ReadAsync(db, conversation.Id))
+        // The conversation row is archived as v24-v30 stored it.
+        Assert.False(await db.Database.SqlQuery<bool>(
+            $"SELECT EXISTS(SELECT 1 FROM mistake_item WHERE id={conversation.Id}) AS \"Value\"").SingleAsync());
+        using (var row = await ArchivedAsync(db, conversation.Id))
         {
             var root = row.RootElement;
             Assert.Equal("conversation", root.GetProperty("kind").GetString());
             Assert.Equal("school", root.GetProperty("caller").GetString());
-            // The evidence snapshot moves byte for byte, so conversation evidence hashes stay valid.
-            Assert.True(await db.Database.SqlQuery<bool>(
-                $"SELECT source_detail={conversationSource}::jsonb AS \"Value\" FROM mistake_item WHERE id={conversation.Id}").SingleAsync());
+            // The evidence snapshot moved byte for byte, so conversation evidence hashes stayed valid.
+            Assert.True(await db.Database.SqlQuery<bool>($"""
+                SELECT payload->'source_detail'={conversationSource}::jsonb AS "Value" FROM legacy_archive
+                WHERE source_table='mistake_item' AND source_key={conversation.Id.ToString()}
+                """).SingleAsync());
             var content = root.GetProperty("content");
             Assert.Equal("Solve x+1=3", content.GetProperty("statement").GetString());
             Assert.Equal("x=1", content.GetProperty("studentAnswer").GetString());
@@ -132,8 +139,6 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         await db.SaveChangesAsync();
         var item = Item($"extract:{job:N}", $"mistakes/extractions/{job:N}/retained/a.png");
         db.MistakeItems.Add(item);
-        var (conversation, _) = Conversation("tutor");
-        db.MistakeItems.Add(conversation);
         await db.SaveChangesAsync();
 
         using (var row = await ReadAsync(db, item.Id))
@@ -142,8 +147,6 @@ public sealed class UnifiedMistakeSchemaPostgresTests
             Assert.Equal("school", row.RootElement.GetProperty("caller").GetString());
             Assert.Equal(JsonValueKind.Null, row.RootElement.GetProperty("content").GetProperty("statement").ValueKind);
         }
-        using (var row = await ReadAsync(db, conversation.Id))
-            Assert.Equal("tutor", row.RootElement.GetProperty("caller").GetString());
 
         // A correction rewrites the analysis and the crops; the shape follows in the same save.
         MistakeSource.SetAnalysis(item, Analysis);
@@ -226,14 +229,20 @@ public sealed class UnifiedMistakeSchemaPostgresTests
             """;
         var item = Item("", original, crop);
         item.ReviewStatus = 1;
-        item.ConversationActive = true;
-        MistakeSource.SetConversation(item, caller, source);
         return (item, source);
     }
 
     // Raw SQL: below v24 the EF query filter would name the unified columns.
-    private static Task<List<DateTimeOffset?>> UpdatedAtAsync(MistakeDbContext db) =>
-        db.Database.SqlQuery<DateTimeOffset?>($"SELECT updated_at AS \"Value\" FROM mistake_item ORDER BY id").ToListAsync();
+    private static Task<List<DateTimeOffset?>> UpdatedAtAsync(MistakeDbContext db, Guid except) =>
+        db.Database.SqlQuery<DateTimeOffset?>($"SELECT updated_at AS \"Value\" FROM mistake_item WHERE id <> {except} ORDER BY id").ToListAsync();
+
+    private static async Task<JsonDocument> ArchivedAsync(MistakeDbContext db, Guid id) =>
+        JsonDocument.Parse(await db.Database.SqlQuery<string>($"""
+            SELECT jsonb_build_object('kind',payload->'source_kind','caller',payload->'source_caller',
+                'content',payload->'content','detail',payload->'source_detail')::text AS "Value"
+            FROM legacy_archive WHERE source_table='mistake_item' AND kind='row'
+                AND reason={ConversationRemovalSchema.ItemReason} AND source_key={id.ToString()}
+            """).SingleAsync());
 
     private static async Task<JsonDocument> ReadAsync(MistakeDbContext db, Guid id) =>
         JsonDocument.Parse(await db.Database.SqlQuery<string>($"""

@@ -5,7 +5,6 @@ namespace Emenda.Domain.Services;
 public interface IMistakeDomainService
 {
     Task<MistakeItemModel?> GetMistakeItemAsync(Guid id);
-    Task<bool> IsConversationObjectReferencedAsync(string objectPath, string caller, CancellationToken ct = default);
     Task<List<MistakeItemModel>> GetMistakeItemsByUploadAsync(string sourceUploadId);
     Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(string studentId, int subject, int grade, int reviewStatus, int page, int size);
 

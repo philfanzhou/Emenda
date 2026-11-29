@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -42,17 +41,11 @@ public static partial class MistakeHttpEndpoints
     // GET /api/mistakes/{id:guid}
     private static async Task<IResult> GetMistakeItem(
         Guid id,
-        ClaimsPrincipal user,
         IMistakeDomainService mistakeService)
     {
         var item = await mistakeService.GetMistakeItemAsync(id);
         if (item == null)
             return MistakeHttpResponse.NotFound("错题条目不存在");
-
-        // Conversation-backed items are caller-scoped; only an authenticated
-        // product caller may read them.
-        if (item.SourceKind == MistakeSourceKinds.Conversation && !IsProductCaller(user))
-            return ErrorKind("authentication_required", 401);
 
         return MistakeHttpResponse.Ok(ToDto(item));
     }
@@ -92,8 +85,6 @@ public static partial class MistakeHttpEndpoints
         return MistakeHttpResponse.Ok(BuildPageResult(items, totalCount, page, size));
     }
 
-    private static bool IsProductCaller(ClaimsPrincipal user) => user.Identities.Any(identity => identity.IsAuthenticated && identity.AuthenticationType == "ProductCaller");
-
     private static (int Page, int Size) NormalizePage(int page, int size) =>
         (Math.Max(1, page), size <= 0 ? 10 : Math.Min(size, 100));
 
@@ -121,7 +112,6 @@ public static partial class MistakeHttpEndpoints
     private static async Task<IResult> ReviewMistakeItem(
         Guid id,
         [FromBody] ReviewMistakeItemRequest request,
-        ClaimsPrincipal user,
         IMistakeDomainService mistakeService,
         ILoggerFactory loggerFactory)
     {
@@ -132,9 +122,6 @@ public static partial class MistakeHttpEndpoints
         var beforeReview = await mistakeService.GetMistakeItemAsync(id);
         if (beforeReview?.SourceKind == MistakeSourceKinds.Extraction)
             return ErrorKind("extraction_review_endpoint_required", 409);
-        var conversation = beforeReview?.SourceKind == MistakeSourceKinds.Conversation;
-        if (conversation && !IsProductCaller(user))
-            return ErrorKind("authentication_required", 401);
 
         try
         {
@@ -142,10 +129,9 @@ public static partial class MistakeHttpEndpoints
                 id,
                 (int)request.ReviewStatus,
                 request.ReviewerId,
-                conversation ? request.RootCause ?? beforeReview!.RootCause : request.RootCause,
+                request.RootCause,
                 request.Grade > 0 ? request.Grade : null,
-                request.Subject > 0 ? request.Subject : null,
-                conversation ? request.ReturnReason : null);
+                request.Subject > 0 ? request.Subject : null);
 
             if (item == null)
                 return MistakeHttpResponse.Ok(new ReviewMistakeItemResponse { Success = false, ErrorMessage = "错题不存在" });
@@ -273,30 +259,18 @@ public static partial class MistakeHttpEndpoints
             && string.Equals(segments[1], folder, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsConversationPath(string path)
-    {
-        var inFolder = IsInFolder(Uri.UnescapeDataString(path), "conversation");
-        return path.StartsWith("mistakes/conversation/", StringComparison.OrdinalIgnoreCase) || inFolder;
-    }
-
-    public static bool IsCanonicalConversationObjectPath(string path, string caller)
-    {
-        if (path.Length > 300) return false;
-        var parts = path.Split('/');
-        var callerHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(caller)));
-        if (parts.Length != 6 || parts[0] != "mistakes" || parts[1] != "conversation" || parts[2] != callerHash
-            || !Hash(parts[3]) || !Guid.TryParseExact(parts[4], "D", out var conversation) || conversation.ToString("D") != parts[4]) return false;
-        var image = parts[5].Split('.');
-        return image.Length == 2 && Hash(image[0]) && image[1] is "jpg" or "png" or "webp";
-        static bool Hash(string value) => value.Length == 64 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
-    }
+    /// <summary>
+    /// The prefix retired conversation collection wrote to. No row references these objects since schema v31;
+    /// they hold other callers' evidence until the operator removes them, so nothing reads or signs them.
+    /// </summary>
+    public static bool IsRetiredConversationPath(string path) =>
+        path.StartsWith("mistakes/conversation/", StringComparison.OrdinalIgnoreCase)
+        || IsInFolder(Uri.UnescapeDataString(path), "conversation");
 
     // POST /api/mistakes/presigned-url
     private static async Task<IResult> GetPresignedUrl(
         [FromBody] GetPresignedUrlRequest request,
-        ClaimsPrincipal user,
         IOssService ossService,
-        IMistakeDomainService mistakeService,
         ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
@@ -306,31 +280,8 @@ public static partial class MistakeHttpEndpoints
         // One size vocabulary for every image; unknown names are refused instead of creating unmanaged objects.
         if (ImageVariants.Normalize(request.Size) is not { } size)
             return ErrorKind("invalid_size", 400);
-        if (IsConversationPath(request.ObjectPath))
-        {
-            var product = user.Identities.FirstOrDefault(identity => identity.IsAuthenticated && identity.AuthenticationType == "ProductCaller");
-            var caller = product?.FindFirst("emenda:caller")?.Value;
-            if (string.IsNullOrWhiteSpace(caller) || !IsCanonicalConversationObjectPath(request.ObjectPath, caller)
-                || !await mistakeService.IsConversationObjectReferencedAsync(request.ObjectPath, caller, ct))
-                return ErrorKind("conversation_image_forbidden", 403);
-            var seconds = request.ExpirySeconds > 0 ? request.ExpirySeconds : 3600;
-            try
-            {
-                if (!await ossService.ObjectExistsAsync(request.ObjectPath).WaitAsync(ct))
-                    return MistakeHttpResponse.NotFound("Conversation image is unavailable");
-                // The ownership check above is on the canonical parent; its variant is signed only after it passes.
-                if (size != ImageVariants.Full)
-                {
-                    var (variantUrl, variantExpiry) = await ThumbnailHelper.GetOrGenerateThumbnailAsync(
-                        request.ObjectPath, size, ossService, seconds, logger).WaitAsync(ct);
-                    return MistakeHttpResponse.Ok(new PresignedUrlResponse { Url = variantUrl, ExpirySeconds = variantExpiry });
-                }
-                var url = await ossService.GetPresignedUrlAsync(request.ObjectPath, seconds).WaitAsync(ct);
-                return MistakeHttpResponse.Ok(new PresignedUrlResponse { Url = url, ExpirySeconds = seconds });
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception) { return ErrorKind("conversation_image_unavailable", 503); }
-        }
+        if (IsRetiredConversationPath(request.ObjectPath))
+            return MistakeHttpResponse.NotFound($"Object not found: {request.ObjectPath}");
         if (request.ObjectPath.StartsWith("mistakes/extractions/", StringComparison.Ordinal) || IsInFolder(request.ObjectPath, "extractions"))
             return ErrorKind("extraction_read_endpoint_required", 403);
         if (!request.ObjectPath.StartsWith("mistakes/", StringComparison.Ordinal))

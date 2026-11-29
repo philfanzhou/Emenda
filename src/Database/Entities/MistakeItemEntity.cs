@@ -10,8 +10,6 @@ public class MistakeItemEntity
     [Column("id")]
     public Guid Id { get; set; } = Guid.NewGuid();
 
-    [Column("conversation_active")] public bool ConversationActive { get; set; }
-
     [Column("student_id")]
     [Required]
     [MaxLength(36)]
@@ -46,11 +44,11 @@ public class MistakeItemEntity
     public string? RootCause { get; set; }
 
     // The unified source (schema v26 dropped the source-specific columns analysis_snapshot,
-    // conversation_source and conversation_caller). Write the source through MistakeSource
-    // (SetConversation, SetAnalysis, SetRetainedFiles); MistakeMaterializer completes the rest on every EF save:
-    // the kind of a non-conversation row, the extraction task and caller, and the content images.
+    // conversation_source and conversation_caller; v31 retired conversation mistakes). Write an extraction's
+    // analysis through MistakeSource (SetAnalysis, SetRetainedFiles); MistakeMaterializer completes the rest on
+    // every EF save: the kind, the extraction task and caller, and the content images.
 
-    /// <summary><see cref="MistakeSource.Extraction"/>, <see cref="MistakeSource.Conversation"/> or <see cref="MistakeSource.Legacy"/>.</summary>
+    /// <summary><see cref="MistakeSource.Extraction"/> or <see cref="MistakeSource.Legacy"/>.</summary>
     [Column("source_kind")]
     [Required]
     public string SourceKind { get; set; } = MistakeSource.Legacy;
@@ -64,7 +62,7 @@ public class MistakeItemEntity
     [Required]
     public string Content { get; set; } = MistakeSource.EmptyContent;
 
-    /// <summary>Source-only data: an extraction's task and retained files, or the conversation evidence; NULL for legacy.</summary>
+    /// <summary>Source-only data: an extraction's task, analysis version and retained files; NULL for legacy.</summary>
     [Column("source_detail", TypeName = "jsonb")]
     public string? SourceDetail { get; set; }
 

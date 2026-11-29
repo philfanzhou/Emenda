@@ -10,8 +10,7 @@ namespace Emenda.Host;
 
 /// <summary>
 /// One authenticated read for every picture a mistake shows, at any display size. Extraction crops are
-/// read through the owning job (digest-verified), conversation evidence through its caller-scoped path
-/// and legacy images directly; no storage URL is exposed.
+/// read through the owning job (digest-verified) and legacy images directly; no storage URL is exposed.
 /// </summary>
 public static class MistakeImageEndpoints
 {
@@ -33,7 +32,7 @@ public static class MistakeImageEndpoints
         if (ImageVariants.Normalize(size) is not { } display) return Error("invalid_size", 400);
         try
         {
-            // The scoped context hides conversation items of other callers.
+            // The scoped context hides items of other callers.
             var item = await db.MistakeItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
             if (item is null || index < 0 || index >= item.SourceRegions.Count) return Error("not_found", 404);
             var path = item.SourceRegions[index].SourceImagePath ?? "";
@@ -56,9 +55,8 @@ public static class MistakeImageEndpoints
             if (!path.StartsWith("mistakes/", StringComparison.Ordinal) || path.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
                 || ThumbnailHelper.IsThumbnailPath(path))
                 return Error("not_found", 404);
-            if (path.StartsWith("mistakes/conversation/", StringComparison.Ordinal)
-                && !MistakeHttpEndpoints.IsCanonicalConversationObjectPath(path, caller))
-                return Error("conversation_image_forbidden", 403);
+            // Retired conversation evidence belongs to other callers; a legacy row cannot be pointed at it.
+            if (MistakeHttpEndpoints.IsRetiredConversationPath(path)) return Error("not_found", 404);
             if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
             Task<byte[]> Parent(CancellationToken token) => ReadAsync(oss, path, token);
             if (display == ImageVariants.Full) return File((await Parent(ct), MediaType(path)));

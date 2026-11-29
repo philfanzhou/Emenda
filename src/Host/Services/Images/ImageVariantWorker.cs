@@ -15,7 +15,7 @@ public sealed class ImageVariantOptions
 
 /// <summary>
 /// Drains <c>image_variant_task</c>: every listed stored image gets all display variants. Existing data
-/// was seeded by the v23 upgrade; writers enqueue new originals, supplements, crops and conversation images.
+/// was seeded by the v23 upgrade; writers enqueue new originals, supplements and crops.
 /// </summary>
 public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> databaseOptions, IOssService oss,
     ILogger<ImageVariantBacklog> logger)

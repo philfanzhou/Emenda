@@ -8,29 +8,18 @@ namespace Emenda.Database;
 
 /// <summary>
 /// Values of <c>mistake_item.source_kind</c>, and the only writers and readers of what each source owns in the
-/// unified columns (schema v26 dropped <c>analysis_snapshot</c>, <c>conversation_source</c> and <c>conversation_caller</c>).
+/// unified columns (schema v26 dropped <c>analysis_snapshot</c>, <c>conversation_source</c> and <c>conversation_caller</c>;
+/// v31 retired conversation mistakes).
 /// </summary>
 public static class MistakeSource
 {
     public const string Extraction = Emenda.Domain.Models.MistakeSourceKinds.Extraction;
-    public const string Conversation = Emenda.Domain.Models.MistakeSourceKinds.Conversation;
     public const string Legacy = Emenda.Domain.Models.MistakeSourceKinds.Legacy;
 
     internal const string EmptyContent = "{}";
 
     // The text members an extraction analysis keeps in content (formerly analysis_snapshot, schema v21).
     private static readonly string[] AnalysisText = ["statement", "studentAnswer", "referenceAnswer", "explanation", "evidence"];
-
-    /// <summary>Makes the row a conversation mistake owned by <paramref name="caller"/>, with its complete evidence snapshot.</summary>
-    public static void SetConversation(MistakeItemEntity item, string? caller, string snapshot)
-    {
-        item.SourceKind = Conversation;
-        item.SourceCaller = caller;
-        item.SourceDetail = snapshot;
-    }
-
-    /// <summary>The evidence snapshot of a conversation mistake, byte for byte as collected; otherwise null.</summary>
-    public static string? ConversationSnapshot(MistakeItemEntity item) => item.SourceKind == Conversation ? item.SourceDetail : null;
 
     /// <summary>
     /// Replaces an extraction mistake's analysis: <paramref name="snapshot"/> is the former <c>analysis_snapshot</c> JSON
@@ -59,7 +48,6 @@ public static class MistakeSource
     /// </summary>
     public static string? Analysis(MistakeItemEntity item)
     {
-        if (item.SourceKind == Conversation) return null;
         var detail = Object(item.SourceDetail);
         if (detail["sourceVersion"] is not { } version) return null;
         var content = Object(item.Content);
@@ -104,11 +92,10 @@ public static class MistakeSource
 /// <summary>
 /// Completes the unified source shape of every <c>mistake_item</c> row an EF save inserts or updates.
 /// <para>
-/// Since schema v26 the unified columns are the record. The pipelines write what only they know through
-/// <see cref="MistakeSource"/>: a conversation's kind, caller and evidence, an extraction's analysis text and
-/// retained files. This component derives the rest the way the v24 trigger did: <c>extraction</c> or <c>legacy</c>
-/// from the source id, the extraction task and its caller, <c>source_detail</c>'s task members, the content text of a
-/// conversation (from its evidence) and the content images, which match <c>source_regions</c> one to one.
+/// Since schema v26 the unified columns are the record. The extraction pipeline writes what only it knows through
+/// <see cref="MistakeSource"/>: its analysis text and retained files. This component derives the rest the way the v24
+/// trigger did: <c>extraction</c> or <c>legacy</c> from the source id, the extraction task and its caller,
+/// <c>source_detail</c>'s task members and the content images, which match <c>source_regions</c> one to one.
 /// </para>
 /// </summary>
 public static partial class MistakeMaterializer
@@ -158,7 +145,7 @@ public static partial class MistakeMaterializer
     }
 
     private static bool IsExtraction(MistakeItemEntity item) =>
-        item.SourceKind != MistakeSource.Conversation && item.SourceUploadId?.StartsWith("extract:", StringComparison.Ordinal) == true;
+        item.SourceUploadId?.StartsWith("extract:", StringComparison.Ordinal) == true;
 
     private static Guid? JobId(MistakeItemEntity item) =>
         IsExtraction(item) && item.SourceUploadId.Length >= 8 && JobText().IsMatch(item.SourceUploadId[8..])
@@ -167,9 +154,6 @@ public static partial class MistakeMaterializer
     /// <summary>Completes the unified columns of one row; <paramref name="jobCallers"/> maps task ids to product callers.</summary>
     internal static void Apply(MistakeItemEntity item, IReadOnlyDictionary<Guid, string?> jobCallers)
     {
-        var conversation = item.SourceKind == MistakeSource.Conversation;
-        // A conversation keeps the caller and evidence its pipeline set; the evidence supplies its text and image roles.
-        var evidence = conversation && item.SourceDetail is not null ? JsonNode.Parse(item.SourceDetail) : null;
         // An extraction's text is its own: the analysis its pipeline wrote into content.
         JsonNode? analysis = null;
         if (IsExtraction(item))
@@ -189,7 +173,7 @@ public static partial class MistakeMaterializer
             };
             item.SourceDetail = StripNulls(detail)!.ToJsonString();
         }
-        else if (!conversation)
+        else
         {
             item.SourceKind = MistakeSource.Legacy;
             item.SourceCaller = null;
@@ -199,30 +183,22 @@ public static partial class MistakeMaterializer
         var images = new JsonArray();
         foreach (var region in item.SourceRegions ?? [])
         {
-            var crop = Field(evidence, "images").Value is JsonArray candidates
-                ? candidates.FirstOrDefault(f => f is JsonObject o && Text(o["path"]) == region.SourceImagePath
-                    && o["assetId"] is JsonValue asset && asset.GetValueKind() == JsonValueKind.String)
-                : null;
-            JsonNode? box = evidence is not null
-                ? (crop?["box"] is JsonArray cropBox ? cropBox.DeepClone() : null)
-                : region.BoundingBox is { } b ? new JsonArray(b.X1, b.Y1, b.X2, b.Y2) : null;
             images.Add(new JsonObject
             {
                 ["path"] = region.SourceImagePath,
-                ["role"] = evidence is not null && crop is null ? "source" : "question",
-                ["box"] = box
+                ["role"] = "question",
+                ["box"] = region.BoundingBox is { } b ? new JsonArray(b.X1, b.Y1, b.X2, b.Y2) : null
             });
         }
-        var attempt = Field(evidence, "studentAttempt").Value;
         item.Content = new JsonObject
         {
             ["version"] = 1,
-            ["statement"] = Coalesce(Field(evidence, "statement"), Field(analysis, "statement")),
-            ["studentAnswer"] = Coalesce(Field(attempt, "quote"), Field(analysis, "studentAnswer")),
-            ["referenceAnswer"] = Coalesce(Field(evidence, "referenceAnswer"), Field(analysis, "referenceAnswer")),
+            ["statement"] = Field(analysis, "statement").Value?.DeepClone(),
+            ["studentAnswer"] = Field(analysis, "studentAnswer").Value?.DeepClone(),
+            ["referenceAnswer"] = Field(analysis, "referenceAnswer").Value?.DeepClone(),
             ["explanation"] = Field(analysis, "explanation").Value?.DeepClone(),
-            ["evidence"] = Coalesce(Field(evidence, "evidence"), Field(analysis, "evidence")),
-            ["knowledgePoints"] = Field(evidence, "knowledgePoints").Value is JsonArray points ? points.DeepClone() : new JsonArray(),
+            ["evidence"] = Field(analysis, "evidence").Value?.DeepClone(),
+            ["knowledgePoints"] = new JsonArray(),
             ["images"] = images
         }.ToJsonString();
     }
@@ -230,16 +206,6 @@ public static partial class MistakeMaterializer
     // jsonb's "->": a member of an object, or absent. A present JSON null is distinct from an absent member.
     private static (bool Present, JsonNode? Value) Field(JsonNode? node, string name) =>
         node is JsonObject o && o.TryGetPropertyValue(name, out var value) ? (true, value) : (false, null);
-
-    private static JsonNode? Coalesce((bool Present, JsonNode? Value) first, (bool Present, JsonNode? Value) second) =>
-        (first.Present ? first.Value : second.Value)?.DeepClone();
-
-    private static string? Text(JsonNode? node) => node switch
-    {
-        JsonValue value when value.GetValueKind() == JsonValueKind.String => value.GetValue<string>(),
-        null => null,
-        _ => node.ToJsonString()
-    };
 
     // jsonb_strip_nulls: drops object members whose value is JSON null, recursively.
     private static JsonNode? StripNulls(JsonNode? node)

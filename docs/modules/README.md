@@ -1,6 +1,6 @@
 # 功能索引
 
-错题只通过 AI Tutor 自动提取（[AutomaticExtraction](./AutomaticExtraction.md)）或 AI Tutor 对话采集（[Conversation collection](../Integration/ConversationCollection.md)）进入 Emenda；以下是入库之后的生命周期功能。
+错题只通过 AI Tutor 自动提取（[AutomaticExtraction](./AutomaticExtraction.md)）进入 Emenda（对话采集已在 schema v31 下线）；以下是入库之后的生命周期功能。
 
 | 业务域 | 功能点入口 |
 |--------|------------|

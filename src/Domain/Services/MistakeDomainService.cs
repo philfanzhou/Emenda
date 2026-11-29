@@ -38,9 +38,6 @@ public class MistakeDomainService : IMistakeDomainService
         return await _items.GetByIdAsync(id);
     }
 
-    public Task<bool> IsConversationObjectReferencedAsync(string objectPath, string caller, CancellationToken ct = default) =>
-        _items.IsConversationObjectReferencedAsync(objectPath, caller, ct);
-
     public async Task<List<MistakeItemModel>> GetMistakeItemsByUploadAsync(string sourceUploadId)
     {
         return await _items.GetBySourceUploadIdAsync(sourceUploadId);

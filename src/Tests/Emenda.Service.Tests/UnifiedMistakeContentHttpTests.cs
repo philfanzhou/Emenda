@@ -16,7 +16,6 @@ namespace Emenda.Service.Tests;
 public sealed class UnifiedMistakeContentHttpTests
 {
     private const string Student = "unified-content-student";
-    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     [Fact]
     public async Task EveryResponseCarriesTheSourceKindAndOneContentShape()
@@ -25,17 +24,7 @@ public sealed class UnifiedMistakeContentHttpTests
         using var client = factory.Client();
         var job = Guid.NewGuid();
         var crop = $"mistakes/extractions/{job:N}/versions/2/q1.png";
-        var original = $"mistakes/conversation/caller/student/{Guid.NewGuid():N}/original.jpg";
-        var questionCrop = $"mistakes/conversation/caller/student/{Guid.NewGuid():N}/crop.jpg";
-        var asset = Guid.NewGuid();
-        var snapshot = JsonSerializer.Serialize(new ConversationQuestionSnapshot
-        {
-            ConversationId = Guid.NewGuid(), QuestionId = Guid.NewGuid(), Position = 4, MaterializedAt = DateTimeOffset.UtcNow,
-            Statement = "Solve x+1=3", StudentAttempt = new(3, "x=1", asset), Evidence = "Subtracted wrongly", ReferenceAnswer = "x=2",
-            KnowledgePoints = ["Linear equations"],
-            Images = [new(3, null, original, null), new(3, asset, questionCrop, [10, 20, 300, 400])]
-        }, Web);
-        Guid pending, rejected, conversation, legacy;
+        Guid pending, rejected, legacy;
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();
@@ -53,12 +42,6 @@ public sealed class UnifiedMistakeContentHttpTests
             rejected = Add(db, $"extract:{job:N}", (int)ReviewStatus.Rejected, crop, i =>
                 MistakeSource.SetAnalysis(i, JsonSerializer.Serialize(new { statement = "hidden", studentAnswer = "hidden", referenceAnswer = "hidden",
                     explanation = "hidden", evidence = "hidden", sourceVersion = 2 })));
-            conversation = Add(db, "", (int)ReviewStatus.PendingReview, original, i =>
-            {
-                i.SourceRegions.Add(new() { SourceImagePath = questionCrop });
-                MistakeSource.SetConversation(i, StandaloneWebApplicationFactory.CallerName, snapshot);
-                i.ConversationActive = true;
-            });
             legacy = Add(db, "legacy-upload", (int)ReviewStatus.Confirmed, "mistakes/2026/06/08/upload_0.jpg",
                 i => i.SourceRegions[0].BoundingBox = new() { X1 = 1, Y1 = 2, X2 = 30, Y2 = 40 });
             await db.SaveChangesAsync();
@@ -87,22 +70,6 @@ public sealed class UnifiedMistakeContentHttpTests
             Assert.Single(content.GetProperty("images").EnumerateArray());
         }
 
-        using (var item = await GetAsync(client, $"/api/mistakes/{conversation}"))
-        {
-            Assert.Equal("conversation", item.RootElement.GetProperty("sourceKind").GetString());
-            var content = item.RootElement.GetProperty("content");
-            Assert.Equal("Solve x+1=3", content.GetProperty("statement").GetString());
-            Assert.Equal("x=1", content.GetProperty("studentAnswer").GetString());
-            Assert.Equal(JsonValueKind.Null, content.GetProperty("explanation").ValueKind);
-            Assert.Equal(new[] { "Linear equations" }, content.GetProperty("knowledgePoints").EnumerateArray().Select(p => p.GetString()));
-            var images = content.GetProperty("images").EnumerateArray().ToArray();
-            Assert.Equal(new[] { original, questionCrop }, images.Select(i => i.GetProperty("path").GetString()));
-            Assert.Equal(new[] { "source", "question" }, images.Select(i => i.GetProperty("role").GetString()));
-            Assert.Equal(new[] { 10, 20, 300, 400 }, images[1].GetProperty("box").EnumerateArray().Select(v => v.GetInt32()));
-            // The conversation snapshot is still returned, now served from source_detail.
-            Assert.Equal("Solve x+1=3", item.RootElement.GetProperty("conversationSource").GetProperty("statement").GetString());
-        }
-
         using (var item = await GetAsync(client, $"/api/mistakes/{legacy}"))
         {
             Assert.Equal("legacy", item.RootElement.GetProperty("sourceKind").GetString());
@@ -111,6 +78,10 @@ public sealed class UnifiedMistakeContentHttpTests
             Assert.Equal(0, content.GetProperty("knowledgePoints").GetArrayLength());
             var image = Assert.Single(content.GetProperty("images").EnumerateArray());
             Assert.Equal(new[] { 1, 2, 30, 40 }, image.GetProperty("box").EnumerateArray().Select(v => v.GetInt32()));
+            Assert.Equal("question", image.GetProperty("role").GetString());
+            // Conversation mistakes (mistake-http-v11 retired them) were the only source of these members.
+            Assert.False(item.RootElement.TryGetProperty("conversationSource", out _));
+            Assert.False(item.RootElement.TryGetProperty("conversationActive", out _));
         }
 
         // Lists carry the same shape.
@@ -118,7 +89,6 @@ public sealed class UnifiedMistakeContentHttpTests
         var kinds = page.RootElement.GetProperty("items").EnumerateArray()
             .ToDictionary(i => Guid.Parse(i.GetProperty("id").GetString()!), i => i.GetProperty("sourceKind").GetString());
         Assert.Equal("extraction", kinds[pending]);
-        Assert.Equal("conversation", kinds[conversation]);
         Assert.Equal("legacy", kinds[legacy]);
     }
 

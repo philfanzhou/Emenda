@@ -10,7 +10,6 @@
 | 切题原图 | `mistakes/extractions/{job}/originals/{source}.{jpg,png}` | 随任务长期保留；管理员/运维删除任务后回收 | `GET /api/intake/extractions/{id}/sources/{sourceId}` |
 | 补图原图 | `mistakes/extractions/{job}/supplements/{s}/originals/...` | 接受后同原图；未接受的由回收队列清理 | 同上（接受后成为任务原图） |
 | 当前错题裁图 | `mistakes/extractions/{job}/versions/{request}/{region}-{sha256}.png` | 只保留当前错题；纠偏、改判或删错题后回收；删除任务时，已确认错题的裁图保留归档，其余回收 | `GET .../questions/{questionId}/images/{version}/{index}`、删除任务后 `GET .../retained/{itemId}/images/{index}`、`GET /api/mistakes/{id}/images/{index}` |
-| 对话证据图 | `mistakes/conversation/{callerHash}/...` | 随对话错题 | 签名接口（须为所属调用方）、`GET /api/mistakes/{id}/images/{index}` |
 
 ## 尺寸
 
@@ -27,7 +26,7 @@
 
 ## 何时生成
 
-1. **写入时登记**：原图入库、补图接受、裁图发布、对话图入库时，在同一事务里把原图路径写入 `image_variant_task`。
+1. **写入时登记**：原图入库、补图接受、裁图发布时，在同一事务里把原图路径写入 `image_variant_task`。
 2. **后台补齐**：`ImageVariantWorker` 持续处理 `image_variant_task`。缺哪个生成哪个，多实例用 `FOR UPDATE SKIP LOCKED` 加 10 分钟租约分工，对象存储暂时不可用时退避重试，最多 8 次。只有仍持有该次租约的进程才能完成任务或安排重试。原图已删除、摘要不符或无法解码时放弃，并记录 warning。
 3. **读取时兜底**：带 `size` 读取时，如果缩略图不存在，就从校验过的原图当场生成并保存，再返回。正确性不依赖后台补齐。
 
@@ -47,7 +46,7 @@ schema v23 升级会把现有任务的原图（含已接受补图）、当前版
 ## 合同
 
 - [mistake-http-v7](mistake-http-v7.json)（v8 沿用）：错题新增 `content.images[i].role`（`question` 题目图 / `source` 原图），与 `/images/{i}` 的下标一一对应；图片接口本身不变。
-- [mistake-http-v6](mistake-http-v6.json)：新增 `GET /api/mistakes/{id}/images/{index}?size=`（按错题读取，统一覆盖切题、对话和旧错题，任务删除后的保留错题也可读；`no-store`）；签名接口统一尺寸词表，对话图可在通过归属校验后签名缩略图。
+- [mistake-http-v6](mistake-http-v6.json)：新增 `GET /api/mistakes/{id}/images/{index}?size=`（按错题读取，统一覆盖切题、对话和旧错题，任务删除后的保留错题也可读；`no-store`）；签名接口统一尺寸词表（v11 起对话采集下线，`mistakes/conversation/` 不再读取或签名）。
 - [emenda-extraction-v2](emenda-extraction-v2.json)：原图、裁图和保留裁图读取增加 `size`（`Cache-Control: private, max-age=86400`）。
 
 两份合同都是增量修改（新增路由和可选参数），沿用上游在 #37 中原地演进 v6/v2 的做法。

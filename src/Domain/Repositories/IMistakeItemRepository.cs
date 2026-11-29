@@ -12,7 +12,4 @@ public interface IMistakeItemRepository
     Task<List<MistakeItemModel>> GetBySourceUploadIdAsync(string sourceUploadId);
     Task<bool> ExistsBySourceUploadIdAsync(string sourceUploadId);
     Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(string studentId, int subject, int grade, int reviewStatus, int page, int size);
-
-    /// <summary>True when a conversation-backed item of <paramref name="caller"/> references the exact object path.</summary>
-    Task<bool> IsConversationObjectReferencedAsync(string objectPath, string caller, CancellationToken ct = default);
 }
