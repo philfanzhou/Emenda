@@ -30,7 +30,7 @@ internal static class RasterFixture
 
     public static MagickImage Create(int width, int height, byte red = 0, byte green = 0, byte blue = 85)
     {
-        using var policy = Emenda.Common.Oss.GuardedImageDecoder.Load(System.Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"));
+        using var policy = new MagickImage(System.Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"));
         var bytes = new byte[checked(width * height * 3)];
         for (var y = 0; y < height; y++)
             for (var x = 0; x < width; x++)

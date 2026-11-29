@@ -58,8 +58,6 @@ public sealed class CallerRegistry
         _dynamic = dynamic;
     }
 
-    public bool HasDynamicStore => _dynamic is not null;
-
     /// <summary>The dynamic store, or null when only static callers are configured.</summary>
     public DynamicCallerStore? DynamicStore => _dynamic;
 

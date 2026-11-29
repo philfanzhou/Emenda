@@ -36,13 +36,6 @@ public static class MistakeHttpContract
             throw new JsonException("A pending managed operation must retain inner success=false.");
     }
 
-    public static void ValidateRequest(string method, string path, JsonElement body)
-    {
-        var operation = FindOperation(method, path);
-        ValidateSchema(body, operation.GetProperty("requestBody").GetProperty("content")
-            .GetProperty("application/json").GetProperty("schema"));
-    }
-
     private static JsonElement FindOperation(string method, string path)
     {
         var paths = Definition.GetProperty("paths");

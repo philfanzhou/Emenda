@@ -15,12 +15,6 @@ public class MistakeItemRepository : IMistakeItemRepository
         _dbContext = dbContext;
     }
 
-    public async Task AddAsync(MistakeItemModel model, CancellationToken ct = default)
-    {
-        var entity = MapToEntity(model);
-        await _dbContext.MistakeItems.AddAsync(entity, ct);
-    }
-
     public async Task<MistakeItemModel?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
         var entity = await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == id, ct);
@@ -119,26 +113,6 @@ public class MistakeItemRepository : IMistakeItemRepository
             .ToListAsync();
 
         return (items.Select(MapToModel).ToList(), totalCount);
-    }
-
-    private static MistakeItemEntity MapToEntity(MistakeItemModel model)
-    {
-        return new MistakeItemEntity
-        {
-            Id = model.Id,
-            StudentId = model.StudentId,
-            Subject = model.Subject,
-            Grade = model.Grade,
-            SourceUploadId = model.SourceUploadId,
-            SourceRegions = MapSourceRegions(model.SourceRegions),
-            ReviewStatus = model.ReviewStatus,
-            ReviewerId = model.ReviewerId,
-            ReviewedAt = model.ReviewedAt,
-            RootCause = model.RootCause,
-            QuestionId = model.QuestionId,
-            CreatedAt = model.CreatedAt,
-            UpdatedAt = model.UpdatedAt
-        };
     }
 
     private static MistakeItemModel MapToModel(MistakeItemEntity entity)
