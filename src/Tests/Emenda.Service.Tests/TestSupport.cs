@@ -411,18 +411,8 @@ internal sealed class FakeOssService : IOssService
         throw new NotImplementedException();
     public Task<string> UploadAsync(byte[] data, string fileName, string contentType, OssBucket bucket = OssBucket.Uploads, string? folder = null) =>
         throw new NotImplementedException();
-    public Task<List<string>> UploadManyAsync(IEnumerable<(Stream stream, string fileName, string contentType)> files, OssBucket bucket = OssBucket.Uploads, string? folder = null) =>
-        throw new NotImplementedException();
     public Task<Stream> DownloadAsync(string objectPath) => throw new NotImplementedException();
-    public Task<List<Stream>> DownloadManyAsync(IEnumerable<string> objectPaths) => throw new NotImplementedException();
-    public Task CopyObjectAsync(string sourcePath, string destPath) => throw new NotImplementedException();
     public Task<bool> DeleteAsync(string objectPath) => throw new NotImplementedException();
-    public Task<int> DeleteManyAsync(IEnumerable<string> objectPaths) => throw new NotImplementedException();
-    public Task<List<string>> GetPresignedUrlsAsync(IEnumerable<string> objectPaths, int expirySeconds = 3600) =>
-        throw new NotImplementedException();
     public Task<bool> CheckConnectivityAsync() => throw new NotImplementedException();
-    public Task<List<OssObjectInfo>> ListObjectsAsync(string? prefix = null) => throw new NotImplementedException();
     public Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId) => throw new NotImplementedException();
-    public Task<List<OssObjectInfo>> ListObjectsWithBucketAsync(OssBucket bucket, string? prefix = null) =>
-        throw new NotImplementedException();
 }

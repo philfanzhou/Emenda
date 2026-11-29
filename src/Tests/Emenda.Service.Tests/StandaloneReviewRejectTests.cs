@@ -55,7 +55,6 @@ public sealed class StandaloneReviewRejectTests
         // The images stay in place: same source region, no OSS copy/delete.
         item.SourceRegions.Should().ContainSingle();
         item.SourceRegions[0].SourceImagePath.Should().Be(sourceImagePath);
-        factory.Oss.Copies.Should().BeEmpty();
         factory.Oss.Deletes.Should().BeEmpty();
 
         // Normal process log history: the pre-existing Created entry is retained
@@ -120,7 +119,6 @@ public sealed class StandaloneReviewRejectTests
         item.ReviewStatus.Should().Be((int)ReviewStatus.Confirmed);
         var logActions = await factory.ReadProcessLogActionsAsync(itemId);
         logActions.Should().Contain((int)ProcessAction.ReviewConfirmed);
-        factory.Oss.Copies.Should().BeEmpty();
         factory.Oss.Deletes.Should().BeEmpty();
     }
 
@@ -242,7 +240,6 @@ public sealed class StandaloneReviewRejectTests
 
     internal sealed class RecordingOssService : IOssService
     {
-        public List<(string Source, string Dest)> Copies { get; } = new();
         public List<string> Deletes { get; } = new();
 
         public Task<bool> ObjectExistsAsync(string objectPath) => Task.FromResult(true);
@@ -258,21 +255,7 @@ public sealed class StandaloneReviewRejectTests
             OssBucket bucket = OssBucket.Uploads, string? folder = null) =>
             throw new NotImplementedException();
 
-        public Task<List<string>> UploadManyAsync(
-            IEnumerable<(Stream stream, string fileName, string contentType)> files,
-            OssBucket bucket = OssBucket.Uploads, string? folder = null) =>
-            throw new NotImplementedException();
-
         public Task<Stream> DownloadAsync(string objectPath) => throw new NotImplementedException();
-
-        public Task<List<Stream>> DownloadManyAsync(IEnumerable<string> objectPaths) =>
-            throw new NotImplementedException();
-
-        public Task CopyObjectAsync(string sourcePath, string destPath)
-        {
-            Copies.Add((sourcePath, destPath));
-            return Task.CompletedTask;
-        }
 
         public Task<bool> DeleteAsync(string objectPath)
         {
@@ -280,21 +263,10 @@ public sealed class StandaloneReviewRejectTests
             return Task.FromResult(true);
         }
 
-        public Task<int> DeleteManyAsync(IEnumerable<string> objectPaths) =>
-            throw new NotImplementedException();
-
-        public Task<List<string>> GetPresignedUrlsAsync(IEnumerable<string> objectPaths, int expirySeconds = 3600) =>
-            throw new NotImplementedException();
-
         public Task<bool> CheckConnectivityAsync() => throw new NotImplementedException();
-
-        public Task<List<OssObjectInfo>> ListObjectsAsync(string? prefix = null) =>
-            throw new NotImplementedException();
 
         public Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId) =>
             throw new NotImplementedException();
 
-        public Task<List<OssObjectInfo>> ListObjectsWithBucketAsync(OssBucket bucket, string? prefix = null) =>
-            throw new NotImplementedException();
     }
 }
