@@ -3,9 +3,8 @@ using ImageMagick;
 namespace Emenda.Common.Oss;
 
 /// <summary>
-/// The single definition of display variants for every stored mistake image: legacy uploads,
-/// extraction originals/supplements/crops all use the same sizes,
-/// rendering and object names.
+/// The single definition of display variants for every stored mistake image: legacy uploads and
+/// extraction originals/supplements/crops all use the same sizes, rendering and object names.
 /// </summary>
 /// <remarks>
 /// A variant is a cache, never the source of truth. It lives next to its parent as
