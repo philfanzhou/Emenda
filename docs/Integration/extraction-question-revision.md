@@ -49,7 +49,7 @@ curl --fail-with-body --silent --show-error \
   -H "X-Emenda-Api-Key: $EMENDA_API_KEY" --output corrected-part-1.png
 ```
 
-确认使用既有 `POST /api/intake/extractions/{id}/questions/{questionId}/review`，请求包含新 `expectedVersion`、返回的 `itemId`、`reviewStatus:2`、实际 `reviewerId`，可选 `rootCause/returnReason`。重裁本身不确认审核；漏题加入后也只需一次正常确认。
+确认使用既有 `POST /api/intake/extractions/{id}/questions/{questionId}/review`，请求包含新 `expectedVersion`、返回的 `itemId`、`reviewStatus:2`、实际 `reviewerId`，退回时另传 `returnReason`。审核保留服务端已存错因。重裁本身不确认审核；漏题加入后也只需一次正常确认。
 
 ## 改判、冲突及边界
 

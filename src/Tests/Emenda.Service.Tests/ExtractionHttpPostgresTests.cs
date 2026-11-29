@@ -195,7 +195,7 @@ public sealed class ExtractionHttpPostgresTests
         using var owner = factory.CreateClient();
         owner.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
         using var confirmed = await owner.PostAsJsonAsync($"/api/intake/extractions/{job.Id}/questions/{first.Id}/review",
-            new ExtractionReviewRequest(mixed.Version, retained.ItemId!.Value, (int)ReviewStatus.Confirmed, "test-teacher", null, null));
+            new ExtractionReviewRequest(mixed.Version, retained.ItemId!.Value, (int)ReviewStatus.Confirmed, "test-teacher", null));
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         var imageBefore = await owner.GetByteArrayAsync($"/api/intake/extractions/{job.Id}/questions/{first.Id}/images/{mixed.Version}/0");
         Assert.Equal(HttpStatusCode.Unauthorized, (await agent.GetAsync(ops)).StatusCode);

@@ -86,7 +86,7 @@ public sealed record ExtractionProposalAdoptionRequest(Guid RequestKey, int Expe
     List<ExtractionQuestionDraft>? Questions = null);
 public sealed record ExtractionProposalAdoptionView(Guid Id, Guid JobId, Guid RequestKey, int Version, bool Superseded);
 public sealed record ExtractionReviewRequest(int ExpectedVersion, Guid ItemId, int ReviewStatus,
-    string ReviewerId, string? RootCause, string? ReturnReason);
+    string ReviewerId, string? ReturnReason);
 public sealed record ExtractionAccess(string Caller, string Actor, bool Administrator = false);
 public sealed record ExtractionUpload(string StudentId, int Grade, string SourceKey, List<ExtractionImage> Images);
 

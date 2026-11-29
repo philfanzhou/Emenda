@@ -20,7 +20,7 @@ public static partial class ExtractionEndpoints
         var reviewer = access.Administrator ? access.Actor : request.ReviewerId;
         if (request.ExpectedVersion < 1 || request.ItemId == Guid.Empty || request.ReviewStatus is not (2 or 3) ||
             string.IsNullOrWhiteSpace(reviewer) || reviewer.Length > 36 || reviewer.Any(char.IsControl) ||
-            request.RootCause?.Length > 8000 || request.ReturnReason?.Length > 2000 ||
+            request.ReturnReason?.Length > 2000 ||
             request.ReviewStatus == 3 && string.IsNullOrWhiteSpace(request.ReturnReason))
             throw new ExtractionException("invalid_request");
 
@@ -42,7 +42,7 @@ public static partial class ExtractionEndpoints
         if (item.ReviewStatus != (int)ReviewStatus.PendingReview) throw new ExtractionException("review_conflict", 409);
         try
         {
-            item = await mistakes.ReviewMistakeItemAsync(item.Id, request.ReviewStatus, reviewer, request.RootCause)
+            item = await mistakes.ReviewMistakeItemAsync(item.Id, request.ReviewStatus, reviewer, item.RootCause)
                 ?? throw new ExtractionException("question_not_found", 404);
         }
         catch (MistakeValidationException) { throw new ExtractionException("review_conflict", 409); }

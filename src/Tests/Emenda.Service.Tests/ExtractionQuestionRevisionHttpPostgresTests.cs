@@ -34,7 +34,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal(baseline.Questions.Select(q => (q.Question.Id, q.ItemId)),
             added.Questions.Take(32).Select(q => (q.Question.Id, q.ItemId)));
         using var reviewed = await caller.PostAsJsonAsync($"{route}/{missed.Id}/review",
-            new ExtractionReviewRequest(added.Version, item, (int)ReviewStatus.Confirmed, "teacher", null, null));
+            new ExtractionReviewRequest(added.Version, item, (int)ReviewStatus.Confirmed, "teacher", null));
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
         var replay = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(route, request));
         Assert.Equal(added.Version, replay.Version);
@@ -156,7 +156,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         }
         var route = $"/api/intake/extractions/{job.Id}/questions/{target.Question.Id}";
         var originalReview = new ExtractionReviewRequest(job.Version, target.ItemId!.Value,
-            (int)ReviewStatus.Confirmed, "teacher", null, null);
+            (int)ReviewStatus.Confirmed, "teacher", null);
         using var reviewed = await caller.PostAsJsonAsync(route + "/review", originalReview);
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
         var confirmed = await DataAsync<JsonElement>(await caller.GetAsync(detailRoute));
@@ -337,7 +337,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             new ExtractionRevisionRequest(Guid.NewGuid(), current.Version, "Replace both shared references before checking retirement",
                 current.Questions.Select(q => q.Question with { Regions = [q.Question.Regions[0] with { X1 = .5 }] }).ToList())));
         using var reviewed = await caller.PostAsJsonAsync(root + $"/questions/{target.Question.Id}/review",
-            new ExtractionReviewRequest(corrected.Version, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null, null));
+            new ExtractionReviewRequest(corrected.Version, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null));
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
     }
 
@@ -422,7 +422,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
                 data.GetProperty("itemId").GetGuid(), data.GetProperty("version").GetInt32(), data.GetProperty("cleanupComplete").GetBoolean()));
 
         Assert.Equal((HttpStatusCode.NotFound, "question_not_found"), await Fail(await caller.PostAsJsonAsync(root + "/review",
-            new ExtractionReviewRequest(job.Version + 1, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null, null))));
+            new ExtractionReviewRequest(job.Version + 1, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null))));
         var read = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal(job.Version + 1, read.Version);
         Assert.Equal(JsonSerializer.Serialize(new[] { other }), JsonSerializer.Serialize(read.Questions));
@@ -459,7 +459,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.False(Assert.Single(other.GetProperty("mistakes").EnumerateArray()).TryGetProperty("includedByRequest", out _));
 
         using var confirmed = await caller.PostAsJsonAsync(root + $"/questions/{math.Question.Id}/review",
-            new ExtractionReviewRequest(collected.Version, math.ItemId!.Value, (int)ReviewStatus.Confirmed, "teacher", null, null));
+            new ExtractionReviewRequest(collected.Version, math.ItemId!.Value, (int)ReviewStatus.Confirmed, "teacher", null));
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         await using var context = database.CreateContext();
         Assert.Equal((int)ReviewStatus.Confirmed, (await context.MistakeItems.SingleAsync(i => i.Id == math.ItemId)).ReviewStatus);
