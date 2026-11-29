@@ -73,7 +73,9 @@ public sealed record MistakeContentDto(
 public sealed record MistakeContentImageDto(
     string Path,
     string Role,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)] int[]? Box);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)] int[]? Box,
+    string OriginalUrl,
+    string DisplaySize) : ImageDisplayLinks(OriginalUrl, DisplaySize);
 
 /// <summary>
 /// An extraction mistake's analysis as the extraction pipeline records it (the former analysis_snapshot shape).

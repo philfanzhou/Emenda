@@ -13,6 +13,13 @@ namespace Emenda.Service.Tests;
 
 public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
 {
+    // Crop URLs contain the job version, even when a revision preserves all of a question's stored data.
+    private static string QuestionState(IEnumerable<ExtractionQuestionView> questions) =>
+        JsonSerializer.Serialize(questions.Select(q => q with
+        {
+            Images = q.Images.Select(crop => crop with { Links = null }).ToList()
+        }));
+
     [Fact]
     public async Task AddingMissedQuestion33_RequiresOnlyOneConfirmationAndReplaysWithoutDuplicates()
     {
@@ -85,6 +92,10 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         foreach (var mistake in mistakes)
         {
             var image = Assert.Single(mistake.GetProperty("images").EnumerateArray()).GetString();
+            var links = Assert.Single(mistake.GetProperty("imageLinks").EnumerateArray());
+            Assert.Equal(image, links.GetProperty("displayUrl").GetString());
+            Assert.EndsWith("?size=thumbnail", image);
+            Assert.EndsWith("?size=medium", links.GetProperty("fullscreenUrl").GetString());
             Assert.Equal(HttpStatusCode.OK, (await caller.GetAsync(image)).StatusCode);
         }
         await using var db = database.CreateContext();
@@ -183,7 +194,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         }
         var full = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal(2, full.Questions.Count);
-        Assert.Equal(JsonSerializer.Serialize(other), JsonSerializer.Serialize(full.Questions[1]));
+        Assert.Equal(QuestionState([other]), QuestionState([full.Questions[1]]));
         using var staleReview = await caller.PostAsJsonAsync(route + "/review", originalReview);
         Assert.Equal(HttpStatusCode.Conflict, staleReview.StatusCode);
         Assert.Contains("version_conflict", await staleReview.Content.ReadAsStringAsync());
@@ -326,6 +337,9 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         image.Headers.ContentType = new("image/png"); data.Add(image, "images", "page.png");
         var accepted = await DataAsync<ExtractionSupplementView>(await caller.PostAsync(root + $"/questions/{target.Question.Id}/supplements/{supplement.Id}/images", data));
         Assert.Equal("Completed", accepted.Status);
+        var addedSource = Assert.Single(accepted.Sources);
+        Assert.Equal($"{root}/sources/{addedSource.Id}?size=small", addedSource.Links?.DisplayUrl);
+        Assert.Equal($"{root}/sources/{addedSource.Id}?size=medium", addedSource.Links?.FullscreenUrl);
         var current = await DataAsync<ExtractionJobView>(await caller.GetAsync(root));
         Assert.Equal(job.Id, current.Id);
         Assert.Equal(target.ItemId, current.Questions[0].ItemId);
@@ -386,7 +400,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             await Post(new StringContent(JsonSerializer.Serialize(request), System.Text.Encoding.UTF8, "text/plain")));
         var read = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal(job.Version, read.Version);
-        Assert.Equal(JsonSerializer.Serialize(job.Questions), JsonSerializer.Serialize(read.Questions));
+        Assert.Equal(QuestionState(job.Questions), QuestionState(read.Questions));
     }
 
     [Fact]
@@ -425,7 +439,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             new ExtractionReviewRequest(job.Version + 1, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null))));
         var read = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal(job.Version + 1, read.Version);
-        Assert.Equal(JsonSerializer.Serialize(new[] { other }), JsonSerializer.Serialize(read.Questions));
+        Assert.Equal(QuestionState([other]), QuestionState(read.Questions));
     }
 
     [Fact]
@@ -500,7 +514,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
                 data.GetProperty("version").GetInt32()));
         var read = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal(job.Version, read.Version);
-        Assert.Equal(JsonSerializer.Serialize(job.Questions), JsonSerializer.Serialize(read.Questions));
+        Assert.Equal(QuestionState(job.Questions), QuestionState(read.Questions));
     }
 
     private static HttpClient Caller(ExtractionHostFixture factory)

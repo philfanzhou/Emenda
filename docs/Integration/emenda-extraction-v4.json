@@ -2511,7 +2511,7 @@
     },
     "responses": {
       "GroupedExtraction": {
-        "description": "Envelope data is {id,status,version,errorCode,groups}. Each group contains summary {subject,subjectName,grade,total,incorrect,mistakeCount} and mistakes [{questionId,itemId,itemDeleted,questionNumber,statement,studentAnswer,referenceAnswer,explanation,evidence,images,includedByRequest?}]. Null grade is unknown; total includes every recognized question, including withdrawn ones. mistakeCount is the number of active mistake cards, including uncertain questions and requested correct answers. The legacy incorrect field counts active incorrect judgments only; images are ordered current crop URLs. Mistakes is the single list of mistakes to review, each with its item: incorrect questions, questions judged unknown (studentAnswer may be null, evidence may be empty), and correct questions collected on request (includedByRequest true, omitted otherwise); empty when none. No full details for other correct questions."
+        "description": "Envelope data is {id,status,version,errorCode,groups}. Each group contains summary {subject,subjectName,grade,total,incorrect,mistakeCount} and mistakes [{questionId,itemId,itemDeleted,questionNumber,statement,studentAnswer,referenceAnswer,explanation,evidence,images,imageLinks,includedByRequest?}]. Null grade is unknown; total includes every recognized question, including withdrawn ones. mistakeCount is the number of active mistake cards, including uncertain questions and requested correct answers. The legacy incorrect field counts active incorrect judgments only; images are ordered 200px thumbnail URLs for current crops. The parallel imageLinks array carries ImageDisplayLinks for each crop (detailUrl 400px, fullscreenUrl 800px and originalUrl for the explicit original-image action). Mistakes is the single list of mistakes to review, each with its item: incorrect questions, questions judged unknown (studentAnswer may be null, evidence may be empty), and correct questions collected on request (includedByRequest true, omitted otherwise); empty when none. No full details for other correct questions."
       },
       "ExtractionDeletionReceipt": {
         "description": "Envelope data is {jobId,deletedAt,status,pendingObjects,deletedMistakes,retainedConfirmed}. Pending and Failed can be queried after removal from the list; Completed means no further cleanup is needed."
@@ -2852,6 +2852,19 @@
           }
         }
       },
+      "ImageDisplayLinks": {
+        "type": "object",
+        "description": "Service-relative routes under the current caller or admin API. Display defaults to thumbnail for lists and grouped summaries, small for detail and revision responses.",
+        "required": ["displaySize", "displayUrl", "thumbnailUrl", "detailUrl", "fullscreenUrl", "originalUrl"],
+        "properties": {
+          "displaySize": { "type": "string", "enum": ["thumbnail", "small"] },
+          "displayUrl": { "type": "string" },
+          "thumbnailUrl": { "type": "string", "description": "List cover and thumbnail strip, 200px." },
+          "detailUrl": { "type": "string", "description": "Detail image, 400px." },
+          "fullscreenUrl": { "type": "string", "description": "Enlarged viewer, 800px." },
+          "originalUrl": { "type": "string", "description": "Explicit original-image action or precision editor." }
+        }
+      },
       "Source": {
         "type": "object",
         "required": [
@@ -2897,6 +2910,9 @@
             "nullable": true,
             "minimum": 1,
             "maximum": 8
+          },
+          "links": {
+            "$ref": "#/components/schemas/ImageDisplayLinks"
           }
         }
       },
@@ -2926,6 +2942,9 @@
             "items": {
               "type": "object",
               "properties": {
+                "links": {
+                  "$ref": "#/components/schemas/ImageDisplayLinks"
+                },
                 "path": {
                   "type": "string"
                 },

@@ -6,7 +6,7 @@ namespace Emenda.Host;
 
 public static partial class ExtractionEndpoints
 {
-    private static void MapCorrectionRoutes(RouteGroupBuilder group, bool administrator)
+    private static void MapCorrectionRoutes(RouteGroupBuilder group, ExtractionImageResponses images, bool administrator)
     {
         group.MapPost("/{id:guid}/proposals", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
             Ok(await service.GenerateProposalAsync(Access(http, administrator), id, await BodyAsync<ExtractionProposalRequest>(http, ct), ct)));
@@ -26,23 +26,23 @@ public static partial class ExtractionEndpoints
             Ok(await service.ReanalyzeAsync(Access(http, administrator), id, await BodyAsync<ExtractionReanalysisRequest>(http, ct), ct)));
         group.MapPost("/{id:guid}/questions/{questionId:guid}/adjust",
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service, CancellationToken ct) =>
-                Ok(await service.AdjustQuestionAsync(Access(http, administrator), id, questionId,
-                    await BodyAsync<ExtractionAdjustmentRequest>(http, ct), ct)));
+                Ok(images.Revision(await service.AdjustQuestionAsync(Access(http, administrator), id, questionId,
+                    await BodyAsync<ExtractionAdjustmentRequest>(http, ct), ct))));
         group.MapPost("/{id:guid}/questions/{questionId:guid}/remove-mistake",
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service, CancellationToken ct) =>
                 Ok(await service.RemoveMistakeAsync(Access(http, administrator), id, questionId,
                     await BodyAsync<ExtractionMistakeRemovalRequest>(http, ct), ct)));
         group.MapPost("/{id:guid}/questions/{questionId:guid}/supplements",
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service, CancellationToken ct) =>
-                Ok(await service.RequestSupplementAsync(Access(http, administrator), id, questionId,
-                    await BodyAsync<ExtractionSupplementRequest>(http, ct), ct)));
+                Ok(images.Supplement(id, await service.RequestSupplementAsync(Access(http, administrator), id, questionId,
+                    await BodyAsync<ExtractionSupplementRequest>(http, ct), ct))));
         group.MapGet("/{id:guid}/questions/{questionId:guid}/supplements/{supplementId:guid}",
             async (HttpContext http, Guid id, Guid questionId, Guid supplementId, IExtractionService service, CancellationToken ct) =>
-                Ok(await service.GetSupplementAsync(Access(http, administrator), id, questionId, supplementId, ct)));
+                Ok(images.Supplement(id, await service.GetSupplementAsync(Access(http, administrator), id, questionId, supplementId, ct))));
         group.MapPost("/{id:guid}/questions/{questionId:guid}/supplements/{supplementId:guid}/images",
             async (HttpContext http, Guid id, Guid questionId, Guid supplementId, IExtractionService service, CancellationToken ct) =>
-                Ok(await service.AppendSupplementAsync(Access(http, administrator), id, questionId, supplementId,
-                    await SupplementUploadAsync(http, ct), ct)))
+                Ok(images.Supplement(id, await service.AppendSupplementAsync(Access(http, administrator), id, questionId, supplementId,
+                    await SupplementUploadAsync(http, ct), ct))))
             .WithMetadata(new RequestSizeLimitAttribute(UploadBudget));
     }
 

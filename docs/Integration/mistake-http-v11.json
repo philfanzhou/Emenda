@@ -2218,6 +2218,31 @@
       "MistakeContentImage": {
         "type": "object",
         "properties": {
+          "displaySize": {
+            "description": "Server-selected display size: thumbnail (200px) for paged and by-upload lists, small (400px) for single-item responses. A signing proxy can pass this value with path for legacy images.",
+            "type": "string",
+            "enum": ["thumbnail", "small"]
+          },
+          "displayUrl": {
+            "description": "Authenticated service-relative image route with displaySize already applied.",
+            "type": "string"
+          },
+          "thumbnailUrl": {
+            "description": "Authenticated service-relative 200px image route for the thumbnail strip.",
+            "type": "string"
+          },
+          "fullscreenUrl": {
+            "description": "Authenticated service-relative 800px image route for the full-screen viewer.",
+            "type": "string"
+          },
+          "detailUrl": {
+            "description": "Authenticated service-relative 400px image route for opening a detail panel from a list.",
+            "type": "string"
+          },
+          "originalUrl": {
+            "description": "Authenticated service-relative route for opening the original.",
+            "type": "string"
+          },
           "path": {
             "type": "string"
           },

@@ -45,6 +45,11 @@ figure { margin:0; min-width:0; } .crops figure { border:1px solid var(--line); 
 .crops img { padding:18px; } figcaption { padding:8px 12px; overflow-wrap:anywhere; }
 .source-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(175px,1fr)); gap:14px; }
 .source-list img { height:145px; } .source-list .mono { padding:0 12px; }
+.preview-trigger { display:block; width:100%; padding:0; border:0; cursor:zoom-in; }
+#imagePreview { position:fixed; inset:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; box-sizing:border-box; border:0; padding:20px; color:white; background:#182124; }
+#imagePreview[open] { display:flex; flex-direction:column; gap:12px; }
+#imagePreview img { flex:1; min-height:0; width:100%; object-fit:contain; }
+#imagePreview a { color:white; text-decoration:underline; }
 .empty { padding:22px; color:var(--muted); }
 .section-body details,.section-body .question { margin-top:14px; }
 summary { padding:7px 0; }
@@ -106,6 +111,13 @@ textarea { min-height:60px; resize:vertical; }
     </div>
   </div>
 </main>
+<dialog id="imagePreview" aria-labelledby="previewTitle">
+  <div class="spread"><strong id="previewTitle"></strong><div class="row">
+    <a id="previewOriginal" target="_blank" rel="noopener">查看原图 ↗</a>
+    <button id="closePreview" type="button" autofocus>关闭预览</button>
+  </div></div>
+  <img id="previewPhoto" alt="">
+</dialog>
 {{CorrectionPanel.Script}}
 <script>
 (function () {
@@ -143,12 +155,22 @@ textarea { min-height:60px; resize:vertical; }
   }
   function date(value) { return new Date(value).toLocaleString('zh-CN', { hour12:false }); }
   function jobUrl(id) { return ROOT + '/' + encodeURIComponent(id); }
-  // Lists and cards show display variants; links and the box editor keep the full original.
-  function sized(url, size) { return size ? url + '?size=' + size : url; }
-  function sourceUrl(jobId, sourceId, size) { return sized(jobUrl(jobId) + '/sources/' + encodeURIComponent(sourceId), size); }
-  function cropUrl(jobId, questionId, version, index, size) { return sized(jobUrl(jobId) + '/questions/' + encodeURIComponent(questionId) + '/images/' + version + '/' + index, size); }
+  function openPreview(links, title) {
+    $('previewTitle').textContent = title;
+    $('previewPhoto').alt = title;
+    $('previewPhoto').src = links.fullscreenUrl;
+    $('previewOriginal').href = links.originalUrl;
+    $('imagePreview').showModal();
+  }
+  $('closePreview').onclick = () => $('imagePreview').close();
+  $('imagePreview').onclose = () => {
+    if ($('imagePreview').open) return;
+    $('previewPhoto').removeAttribute('src');
+    $('previewOriginal').removeAttribute('href');
+  };
   function isActive(job) { return ['Staging','Queued','Running'].includes(job.status); }
   function showLogin(text) {
+    if ($('imagePreview').open) $('imagePreview').close();
     $('who').textContent = '';
     state.authenticated = false; stopPolling(); $('login').hidden = false; $('console').hidden = true; $('logout').hidden = true;
     if (text) $('loginHelp').textContent = text;
@@ -412,6 +434,7 @@ textarea { min-height:60px; resize:vertical; }
       }
       root.append(body);
       if (job.status === 'Succeeded') window.renderEmendaCorrections(root, {
+        openPreview,
         job, selected:job.questions.find(view => view.question.id === state.questionId) || job.questions[0],
         read:request, write, error:message => notice('message', message, 'error'),
         setBusy:value => { state.busy = value; root.inert = value; $('taskList').inert = value; },
@@ -429,9 +452,9 @@ textarea { min-height:60px; resize:vertical; }
   function renderSources(root, job) {
     const list = node('div', null, 'source-list');
     job.sources.forEach((source, index) => {
-      const figure = node('figure'), link = node('a'), image = node('img');
-      link.href = sourceUrl(job.id, source.id); link.target = '_blank'; link.rel = 'noopener';
-      image.src = sourceUrl(job.id, source.id, 'thumbnail'); image.loading = 'lazy'; image.alt = '查看原图 ' + (index + 1);
+      const title = '来源页 ' + (index + 1);
+      const figure = node('figure'), link = button('', () => openPreview(source.links, title), 'preview-trigger'), image = node('img');
+      image.src = source.links.thumbnailUrl; image.loading = 'lazy'; image.alt = '放大' + title;
       link.append(image); figure.append(link, node('figcaption', '原图 ' + (index + 1) + ' · ' + source.width + ' × ' + source.height + ' · EXIF ' + (source.orientation || 1)), node('div', source.id, 'mono'));
       list.append(figure);
     });
@@ -466,12 +489,13 @@ textarea { min-height:60px; resize:vertical; }
       node('p', view.itemDeleted ? '关联错题已删除。' : view.itemId ? '关联错题：' + view.itemId : '未创建错题记录。', 'muted'));
     q.regions.forEach((region, i) => identifiers.append(node('div', '第 ' + (i + 1) + ' 部分 · ' + region.sourceId + ' · [' + [region.x0,region.y0,region.x1,region.y1].join(', ') + ']', 'mono')));
     view.images.forEach((crop, i) => {
-      const figure = node('figure'), link = node('a'), image = node('img'), caption = node('figcaption', null, 'spread');
-      link.href = cropUrl(state.job.id, q.id, version, i); link.target = '_blank'; link.rel = 'noopener';
-      image.src = cropUrl(state.job.id, q.id, version, i, 'small'); image.alt = '查看第 ' + (i + 1) + ' 部分的 v' + version + ' 裁图'; image.loading = 'lazy';
+      const title = '第 ' + (i + 1) + ' 部分的 v' + version + ' 裁图';
+      const figure = node('figure'), link = button('', () => openPreview(crop.links, title), 'preview-trigger'), image = node('img'), caption = node('figcaption', null, 'spread');
+      image.src = crop.links.displayUrl; image.alt = '放大' + title; image.loading = 'lazy';
       link.append(image);
-      const original = node('a', '查看原图 ↗'); original.href = sourceUrl(state.job.id, crop.sourceId); original.target = '_blank'; original.rel = 'noopener';
-      caption.append(node('span', sourceName(crop.sourceId) + ' · 第 ' + (i + 1) + ' 部分'), original);
+      const source = state.job.sources.find(item => item.id === crop.sourceId);
+      caption.append(node('span', sourceName(crop.sourceId) + ' · 第 ' + (i + 1) + ' 部分'));
+      if (source) caption.append(button('预览来源页', () => openPreview(source.links, sourceName(source.id))));
       figure.append(link, caption); crops.append(figure); identifiers.append(node('div', crop.path, 'mono'));
     });
     const answers = node('div', null, 'answers');
@@ -625,7 +649,7 @@ textarea { min-height:60px; resize:vertical; }
     const imageSource = state.job.sources.find(item => item.id === draft.selectedSource);
     if (imageSource) {
       const stage = node('div', null, 'stage' + (draft.drawing ? ' drawing' : '')); stage.setAttribute('role', 'group'); stage.setAttribute('aria-label', '当前原图和区域框，使用下方数字输入可完成同样操作');
-      const image = node('img'); image.src = sourceUrl(state.job.id, imageSource.id); image.alt = sourceName(imageSource.id) + '，不可变原图，正向显示'; image.width = imageSource.width; image.height = imageSource.height; image.draggable = false; stage.append(image);
+      const image = node('img'); image.src = imageSource.links.originalUrl; image.alt = sourceName(imageSource.id) + '，不可变原图，正向显示'; image.width = imageSource.width; image.height = imageSource.height; image.draggable = false; stage.append(image);
       image.onerror = () => { image.alt = '原图读取失败，不能框选。请检查会话并重新查询任务。'; draft.drawing = false; stage.classList.remove('drawing'); };
       question.regions.forEach((region, index) => { if (region.sourceId === imageSource.id) stage.append(regionBox(region, index, index === draft.selectedRegion)); });
       const scroll = node('div', null, 'image-scroll'); scroll.append(stage);

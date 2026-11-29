@@ -46,6 +46,7 @@ public sealed class ExtractionHttpPostgresTests
         using var uploaded = await caller.PostAsync("/api/intake/extractions", form);
         Assert.Equal(HttpStatusCode.Accepted, uploaded.StatusCode);
         var job = await Data<ExtractionJobView>(uploaded);
+        Assert.Equal($"/api/intake/extractions/{job.Id}/sources/{job.Sources[0].Id}?size=small", job.Sources[0].Links?.DisplayUrl);
         using (var scope = factory.Services.CreateScope())
             await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
         var result = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
@@ -53,6 +54,11 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal("12", result.Questions.Single().Question.QuestionNumber);
         Assert.NotNull(result.Questions.Single().ItemId);
         var question = result.Questions.Single().Question;
+        var picture = result.Questions.Single().Images.Single().Links!;
+        Assert.Equal($"/api/intake/extractions/{job.Id}/questions/{question.Id}/images/{result.Version}/0", picture.OriginalUrl);
+        Assert.Equal(picture.DetailUrl, picture.DisplayUrl);
+        using var enlarged = await caller.GetAsync(picture.FullscreenUrl);
+        Assert.Equal("image/jpeg", enlarged.Content.Headers.ContentType?.MediaType);
         var crop = new ExtractionRevisionRequest(Guid.NewGuid(), result.Version, "Narrow the crop",
             [question with { Regions = [question.Regions.Single() with { X1 = .5 }] }]);
         var route = $"/api/intake/extractions/{job.Id}/questions";
@@ -75,6 +81,9 @@ public sealed class ExtractionHttpPostgresTests
         Assert.True(session.IsSuccessStatusCode, $"{session.StatusCode}: {await session.Content.ReadAsStringAsync()}");
         using var adminList = await admin.GetAsync("/admin/api/extractions");
         Assert.True(adminList.StatusCode == HttpStatusCode.OK, $"{adminList.StatusCode}: {await adminList.Content.ReadAsStringAsync()}");
+        var listed = Assert.Single(await Data<List<ExtractionJobView>>(adminList));
+        Assert.Equal($"/admin/api/extractions/{job.Id}/sources/{job.Sources[0].Id}?size=thumbnail", listed.Sources[0].Links?.DisplayUrl);
+        Assert.Equal("thumbnail", listed.Questions.Single().Images.Single().Links?.DisplaySize);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await admin.PutAsJsonAsync($"/admin/api/extractions/{job.Id}/questions", request)).StatusCode);
         await factory.AddCsrfAsync(admin, sessionKey);
