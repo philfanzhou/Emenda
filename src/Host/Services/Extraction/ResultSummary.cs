@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using Emenda.Common.Oss;
+using Emenda.Service.Dtos;
 using Emenda.Service.Intake;
 
 namespace Emenda.Host.Services.Extraction;
@@ -9,7 +11,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
     // Match the persisted Portal/Student subject IDs, not a model-provided ordering.
     private static readonly string[] Subjects = ["语文", "数学", "英语", "物理", "化学", "生物", "历史", "地理", "政治"];
 
-    public static ResultSummary From(ExtractionJobView job)
+    public static ResultSummary From(ExtractionJobView job, ExtractionImageResponses images)
     {
         var groups = job.Questions.Concat(job.DismissedQuestions).GroupBy(q => (q.Question.Subject, q.Question.Grade))
             .OrderBy(g => g.Key.Subject).ThenBy(g => g.Key.Grade ?? int.MaxValue)
@@ -22,7 +24,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
                         q.Question.Statement, q.Question.StudentAnswer, q.Question.ReferenceAnswer,
                         q.Question.Explanation, q.Question.Evidence,
                         q.Images.Select((_, index) =>
-                            $"/api/intake/extractions/{job.Id:D}/questions/{q.Question.Id:D}/images/{job.Version}/{index}").ToArray(),
+                            images.Crop(job.Id, q.Question.Id, job.Version, index, ImageVariants.Thumbnail)).ToArray(),
                         q.Question.IncludedByRequest))
                     .ToArray();
                 return new ResultGroup(new ResultCounts(group.Key.Subject,
@@ -36,5 +38,8 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
 internal sealed record ResultGroup(ResultCounts Summary, IReadOnlyList<ResultMistake> Mistakes);
 internal sealed record ResultCounts(int Subject, string SubjectName, int? Grade, int Total, int Incorrect, int MistakeCount);
 internal sealed record ResultMistake(Guid QuestionId, Guid? ItemId, bool ItemDeleted, string? QuestionNumber,
-    string Statement, string? StudentAnswer, string ReferenceAnswer, string Explanation, string Evidence, IReadOnlyList<string> Images,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludedByRequest = false);
+    string Statement, string? StudentAnswer, string ReferenceAnswer, string Explanation, string Evidence, IReadOnlyList<ImageDisplayLinks> ImageLinks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludedByRequest = false)
+{
+    public IEnumerable<string> Images => ImageLinks.Select(image => image.DisplayUrl);
+}

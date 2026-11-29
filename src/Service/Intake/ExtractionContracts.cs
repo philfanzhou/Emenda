@@ -1,11 +1,16 @@
 using System.Text.Json.Serialization;
+using Emenda.Service.Dtos;
 
 namespace Emenda.Service.Intake;
 
 /// <summary>Normalized regions always use the upright displayed image, not stored EXIF pixels.</summary>
 public sealed record ExtractionRegion(Guid SourceId, double X0, double Y0, double X1, double Y1);
 public sealed record ExtractionSource(Guid Id, string Path, string ContentType, long Length, string Sha256,
-    int Width, int Height, int? Orientation);
+    int Width, int Height, int? Orientation)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImageDisplayLinks? Links { get; init; }
+}
 public sealed record ExtractionQuestionDraft
 {
     public Guid Id { get; init; }
@@ -34,7 +39,11 @@ public sealed record ExtractionQuestionDraft
     public bool Dismissed { get; init; }
 }
 public sealed record ExtractionCrop(string Path, int Width, int Height, Guid SourceId, ExtractionRegion Region,
-    long Length, string Sha256);
+    long Length, string Sha256)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImageDisplayLinks? Links { get; init; }
+}
 public sealed record ExtractionQuestionView(ExtractionQuestionDraft Question, Guid? ItemId, bool ItemDeleted,
     List<ExtractionCrop> Images)
 {

@@ -17,12 +17,15 @@ namespace Emenda.Common.Oss;
 public static class ImageVariants
 {
     public const string Full = "full";
+    public const string Thumbnail = "thumbnail";
+    public const string Small = "small";
+    public const string Medium = "medium";
     public const string ContentType = "image/jpeg";
     public const int MaxVariantBytes = 4 * 1024 * 1024;
 
     /// <summary>Variant sizes by long edge, largest first so one decode renders all of them.</summary>
     public static readonly IReadOnlyList<(string Size, int MaxPixel)> Sizes =
-        [("medium", 800), ("small", 400), ("thumbnail", 200)];
+        [(Medium, 800), (Small, 400), (Thumbnail, 200)];
 
     /// <summary>
     /// Normalizes a requested size: empty, <c>full</c> and the portal alias <c>large</c> mean the

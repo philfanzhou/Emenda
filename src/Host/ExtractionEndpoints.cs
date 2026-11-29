@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Globalization;
+using Emenda.Common.Oss;
 using System.Text.Json;
 using Emenda.Host.Admin;
 using Emenda.Host.Authentication;
@@ -34,7 +35,9 @@ public static partial class ExtractionEndpoints
 
     public static WebApplication MapExtractionEndpoints(this WebApplication app)
     {
-        MapGroup(app.MapGroup("/api/intake/extractions"), administrator: false);
+        const string intake = "/api/intake/extractions";
+        const string admin = "/admin/api/extractions";
+        MapGroup(app.MapGroup(intake), new(intake), administrator: false);
         var operations = app.MapGroup("/api/ops/extractions");
         MapErrors(operations);
         MapOperations(operations, administrator: false);
@@ -45,7 +48,7 @@ public static partial class ExtractionEndpoints
             return Results.Text(ExtractionPage.Render(), ConsoleLayout.MediaType);
         });
         if (app.Services.GetRequiredService<AdminConsoleSettings>().Available)
-            MapGroup(app.MapGroup("/admin/api/extractions").RequireAuthorization(AdminConsoleConstants.Policy), administrator: true);
+            MapGroup(app.MapGroup(admin).RequireAuthorization(AdminConsoleConstants.Policy), new(admin), administrator: true);
         return app;
     }
 
@@ -66,7 +69,7 @@ public static partial class ExtractionEndpoints
         });
     }
 
-    private static void MapGroup(RouteGroupBuilder group, bool administrator)
+    private static void MapGroup(RouteGroupBuilder group, ExtractionImageResponses images, bool administrator)
     {
         MapErrors(group);
         if (!administrator)
@@ -75,7 +78,7 @@ public static partial class ExtractionEndpoints
             {
                 var upload = await UploadAsync(http, ct);
                 var result = await service.SubmitAsync(Access(http, false), upload, ct);
-                return Results.Json(new { success = true, data = result }, statusCode: StatusCodes.Status202Accepted);
+                return Results.Json(new { success = true, data = images.Job(result) }, statusCode: StatusCodes.Status202Accepted);
             }).WithMetadata(new RequestSizeLimitAttribute(UploadBudget));
             group.MapPost("/images", async (HttpContext http, IConfiguration configuration, ExtractionService service, CancellationToken ct) =>
             {
@@ -85,23 +88,24 @@ public static partial class ExtractionEndpoints
                 var form = await ReadUploadFormAsync(http, ct);
                 if (form.Keys.Count != 0) throw new ExtractionException("invalid_request");
                 var job = await service.SubmitImagesAsync(access, studentId!, await ReadImagesAsync(form, "original", ct), ct);
-                return Results.Json(new { success = true, data = ResultSummary.From(job) }, statusCode: StatusCodes.Status202Accepted);
+                return Results.Json(new { success = true, data = ResultSummary.From(job, images) }, statusCode: StatusCodes.Status202Accepted);
             }).WithMetadata(new RequestSizeLimitAttribute(UploadBudget));
             group.MapGet("/{id:guid}/summary", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
-                Ok(ResultSummary.From(await service.GetAsync(Access(http, false), id, ct))));
+                Ok(ResultSummary.From(await service.GetAsync(Access(http, false), id, ct), images)));
         }
         if (administrator) MapOperations(group, administrator: true);
         group.MapGet("/retained/{itemId:guid}/images/{index:int}",
             async (HttpContext http, Guid itemId, int index, string? size, ExtractionService service, CancellationToken ct) =>
                 Image(http, await service.ReadRetainedCropAsync(Access(http, administrator), itemId, index, size, ct)));
         group.MapGet("", async (HttpContext http, string? studentId, int? page, IExtractionService service, CancellationToken ct) =>
-            Ok(await service.ListAsync(Access(http, administrator), studentId, page ?? 1, ct)));
+            Ok((await service.ListAsync(Access(http, administrator), studentId, page ?? 1, ct))
+                .Select(job => images.Job(job, ImageVariants.Thumbnail))));
         group.MapGet("/{id:guid}", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
-            Ok(await service.GetAsync(Access(http, administrator), id, ct)));
+            Ok(images.Job(await service.GetAsync(Access(http, administrator), id, ct))));
         group.MapGet("/{id:guid}/versions/{version:int}", async (HttpContext http, Guid id, int version, IExtractionService service, CancellationToken ct) =>
-            Ok(await service.GetVersionAsync(Access(http, administrator), id, version, ct)));
+            Ok(images.Snapshot(id, version, await service.GetVersionAsync(Access(http, administrator), id, version, ct))));
         group.MapPost("/{id:guid}/retry", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
-            Ok(await service.RetryAsync(Access(http, administrator), id, await BodyAsync<ExtractionRetryRequest>(http, ct), ct)));
+            Ok(images.Job(await service.RetryAsync(Access(http, administrator), id, await BodyAsync<ExtractionRetryRequest>(http, ct), ct))));
         group.MapGet("/{id:guid}/sources/{sourceId:guid}", async (HttpContext http, Guid id, Guid sourceId, string? size, IExtractionService service, CancellationToken ct) =>
             Image(http, await service.ReadSourceAsync(Access(http, administrator), id, sourceId, size, ct)));
         group.MapGet("/{id:guid}/questions/{questionId:guid}/images/{version:int}/{index:int}",
@@ -112,12 +116,12 @@ public static partial class ExtractionEndpoints
                 Emenda.Database.MistakeDbContext db, Emenda.Domain.Services.IMistakeDomainService mistakes, CancellationToken ct) =>
                 await ReviewAsync(http, administrator, id, questionId, service, db, mistakes, ct));
         group.MapPut("/{id:guid}/questions", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
-            Ok(await service.ReviseAsync(Access(http, administrator), id, await BodyAsync<ExtractionRevisionRequest>(http, ct), ct)));
+            Ok(images.Job(await service.ReviseAsync(Access(http, administrator), id, await BodyAsync<ExtractionRevisionRequest>(http, ct), ct))));
         group.MapPut("/{id:guid}/questions/{questionId:guid}",
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service, CancellationToken ct) =>
-                Ok(await service.ReviseQuestionAsync(Access(http, administrator), id, questionId,
-                    await BodyAsync<ExtractionQuestionRevisionRequest>(http, ct), ct)));
-        MapCorrectionRoutes(group, administrator);
+            Ok(images.Revision(await service.ReviseQuestionAsync(Access(http, administrator), id, questionId,
+                await BodyAsync<ExtractionQuestionRevisionRequest>(http, ct), ct))));
+        MapCorrectionRoutes(group, images, administrator);
     }
 
     private static ExtractionAccess Access(HttpContext http, bool administrator)

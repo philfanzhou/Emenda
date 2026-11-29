@@ -1,9 +1,13 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Database.Entities;
 using Emenda.Domain.Models;
 using Emenda.HttpContracts;
+using Emenda.TestFixtures;
+using ImageMagick;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Emenda.Service.Tests;
@@ -16,6 +20,72 @@ namespace Emenda.Service.Tests;
 public sealed class UnifiedMistakeContentHttpTests
 {
     private const string Student = "unified-content-student";
+
+    [Fact]
+    public async Task FailedPreviewGenerationDoesNotSignTheOriginal()
+    {
+        using var factory = new StandaloneWebApplicationFactory(null);
+        using var client = factory.Client();
+        using var scope = factory.Services.CreateScope();
+        var oss = scope.ServiceProvider.GetRequiredService<IOssService>();
+        var path = await oss.UploadAsync(new byte[] { 1, 2, 3 }, "invalid.png", "image/png", OssBucket.Mistakes, "legacy");
+        using var preview = await client.PostAsJsonAsync("/api/mistakes/presigned-url", new { objectPath = path, size = "medium" });
+        Assert.Equal(HttpStatusCode.InternalServerError, preview.StatusCode);
+        using var original = await client.PostAsJsonAsync("/api/mistakes/presigned-url", new { objectPath = path, size = "full" });
+        Assert.Equal(HttpStatusCode.OK, original.StatusCode);
+    }
+
+    [Fact]
+    public async Task ListAndDetailLinksServeTheirSelectedSizesAndKeepRegionOrder()
+    {
+        using var factory = new StandaloneWebApplicationFactory(null);
+        using var client = factory.Client();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();
+        var oss = scope.ServiceProvider.GetRequiredService<IOssService>();
+        using var photo = RasterFixture.Create(1000, 500);
+        var original = photo.ToByteArray(MagickFormat.Png);
+        var path = await oss.UploadAsync(original, "page.png", "image/png", OssBucket.Mistakes, "legacy");
+        var id = Add(db, "image-links", (int)ReviewStatus.Confirmed, path,
+            item => item.SourceRegions.Add(new() { SourceImagePath = path }));
+        await db.SaveChangesAsync();
+
+        using var page = await GetAsync(client, $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page=1&size=10");
+        using var byUpload = await GetAsync(client, "/api/mistakes/by-upload/image-links");
+        using var detail = await GetAsync(client, $"/api/mistakes/{id}");
+        foreach (var (item, size, width) in new[]
+        {
+            (Assert.Single(page.RootElement.GetProperty("items").EnumerateArray()), "thumbnail", 200u),
+            (Assert.Single(byUpload.RootElement.GetProperty("items").EnumerateArray()), "thumbnail", 200u),
+            (detail.RootElement, "small", 400u)
+        })
+        {
+            var images = item.GetProperty("content").GetProperty("images");
+            Assert.Equal(2, images.GetArrayLength());
+            for (var i = 0; i < images.GetArrayLength(); i++)
+            {
+                var route = $"/api/mistakes/{id}/images/{i}";
+                Assert.Equal(path, images[i].GetProperty("path").GetString());
+                Assert.Equal(size, images[i].GetProperty("displaySize").GetString());
+                Assert.Equal(route + "?size=" + size, images[i].GetProperty("displayUrl").GetString());
+                Assert.Equal(route + "?size=thumbnail", images[i].GetProperty("thumbnailUrl").GetString());
+                Assert.Equal(route + "?size=small", images[i].GetProperty("detailUrl").GetString());
+                Assert.Equal(route + "?size=medium", images[i].GetProperty("fullscreenUrl").GetString());
+                Assert.Equal(route, images[i].GetProperty("originalUrl").GetString());
+            }
+            using var response = await client.GetAsync(images[1].GetProperty("displayUrl").GetString());
+            response.EnsureSuccessStatusCode();
+            Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
+            using var decoded = new MagickImage(await response.Content.ReadAsByteArrayAsync());
+            Assert.Equal(width, decoded.Width);
+        }
+        var picture = detail.RootElement.GetProperty("content").GetProperty("images")[1];
+        using var strip = new MagickImage(await client.GetByteArrayAsync(picture.GetProperty("thumbnailUrl").GetString()!));
+        using var fullscreen = new MagickImage(await client.GetByteArrayAsync(picture.GetProperty("fullscreenUrl").GetString()!));
+        Assert.Equal(200u, strip.Width);
+        Assert.Equal(800u, fullscreen.Width);
+        Assert.Equal(original, await client.GetByteArrayAsync(picture.GetProperty("originalUrl").GetString()!));
+    }
 
     [Fact]
     public async Task EveryResponseCarriesTheSourceKindAndOneContentShape()

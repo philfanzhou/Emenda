@@ -15,14 +15,22 @@
 
 | `size` | 长边 | 格式 | 用途 |
 |---|---|---|---|
-| `full`（默认；`large`、`original` 为别名） | 原始 | 存储的原格式 | 点开查看大图、框选编辑器 |
-| `medium` | 800 px | JPEG | 详情主图、纠偏参照原图 |
-| `small` | 400 px | JPEG | 列表卡片、题图卡片、胶片条 |
-| `thumbnail` | 200 px | JPEG | 原图画廊胶片条、原图列表 |
+| `full`（默认；`large`、`original` 为别名） | 原始 | 存储的原格式 | 全屏后点击“查看原图”、精确框选编辑器 |
+| `medium` | 800 px | JPEG | 点击放大后的全屏预览 |
+| `small` | 400 px | JPEG | 详情主图、纠偏参照图 |
+| `thumbnail` | 200 px | JPEG | 错题列表、切题任务封面、缩略图条、原图列表 |
 
 其他取值一律返回 `400 invalid_size`，不会生成任何对象。缩略图按显示方向转正（EXIF），透明背景铺白，去掉元数据，**不放大**。一次解码同时生成三个尺寸。
 
 缩略图与原图同目录，命名为 `{stem}_{size}.jpg`。这条规则不能变更：所有删除逻辑都按它推导出缩略图路径。缩略图只是缓存，不是事实来源：切题图片先校验原图的长度和 SHA-256，再从校验过的字节生成缩略图；缩略图本身不记录摘要。
+
+## 错题列表和详情的图片字段
+
+`GET /api/mistakes` 和 `GET /api/mistakes/by-upload/{sourceUploadId}` 返回的每个 `content.images[i].displayUrl` 选用 `thumbnail`。单题详情及更新响应选用 `small`。详情的缩略图条使用 `thumbnailUrl`，点击放大时使用 `fullscreenUrl`，在全屏预览中再次点击“查看原图”时使用 `originalUrl`。
+
+切题任务的 `sources[].links` 和 `questions[].images[].links` 提供相同的显示字段。列表直接展开详情时可取 `detailUrl`（400 px），`displayUrl` 的默认尺寸见 `displaySize`。任务列表的 `displayUrl` 为 200 px，详情、当前版本、重试、修订、单题纠偏和已接收补图的响应选用 400 px。任务卡片可取第一张来源页的 `links.thumbnailUrl`。按学科汇总的 `groups[].mistakes[].images[]` 是 200 px 地址，`imageLinks[]` 按相同下标提供各预览入口。纠偏建议的区域按 `sourceId` 对应任务来源页。管理端使用管理会话下的地址，产品调用方使用调用方授权的地址。
+
+Portal 负责浏览器访问入口和学生、教师的权限检查。旧图沿用临时签名时，Portal 可以将该图片的 `path` 与后端选定的 `displaySize` 交给预签名接口。缩略图签名或生成失败时返回错误，只有请求原图时才签发原图链接。切题图通过受保护的图片接口读取。列表和详情响应不需要提前向对象存储申请签名。
 
 ## 何时生成
 

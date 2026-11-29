@@ -47,7 +47,7 @@ public static partial class MistakeHttpEndpoints
         if (item == null)
             return MistakeHttpResponse.NotFound("错题条目不存在");
 
-        return MistakeHttpResponse.Ok(ToDto(item));
+        return MistakeHttpResponse.Ok(ToDto(item, ImageVariants.Small));
     }
 
     // GET /api/mistakes/by-upload/{sourceUploadId}
@@ -58,7 +58,7 @@ public static partial class MistakeHttpEndpoints
         var items = await mistakeService.GetMistakeItemsByUploadAsync(sourceUploadId);
         return MistakeHttpResponse.Ok(new
         {
-            items = items.Select(ToDto).ToList()
+            items = items.Select(item => ToDto(item, ImageVariants.Thumbnail)).ToList()
         });
     }
 
@@ -103,7 +103,7 @@ public static partial class MistakeHttpEndpoints
         {
             PageMeta = PageMeta(page, size, totalCount)
         };
-        result.Items.AddRange(items.Select(ToDto));
+        result.Items.AddRange(items.Select(item => ToDto(item, ImageVariants.Thumbnail)));
         return result;
     }
 
@@ -184,7 +184,7 @@ public static partial class MistakeHttpEndpoints
             if (updatedItem == null)
                 return MistakeHttpResponse.NotFound("错题条目不存在");
 
-            return MistakeHttpResponse.Ok(ToDto(updatedItem));
+            return MistakeHttpResponse.Ok(ToDto(updatedItem, ImageVariants.Small));
         }
         catch (MistakeConflictException ex)
         {

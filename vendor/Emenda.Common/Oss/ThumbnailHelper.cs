@@ -72,28 +72,17 @@ public static class ThumbnailHelper
         }
 
         // 生成缩略图
-        try
+        logger?.LogDebug("Generating missing {Size} image variant", normalized);
+        byte[] original;
+        await using (var originalStream = await ossService.DownloadAsync(objectPath))
+        using (var memory = new MemoryStream())
         {
-            byte[] original;
-            await using (var originalStream = await ossService.DownloadAsync(objectPath))
-            using (var memory = new MemoryStream())
-            {
-                await originalStream.CopyToAsync(memory);
-                original = memory.ToArray();
-            }
-            var (stored, _) = await ImageVariants.StoreAsync(ossService, objectPath, original);
-            if (!stored) throw new FileNotFoundException("Original image was removed while generating its thumbnail.");
-
-            var thumbnailUrl = await ossService.GetPresignedUrlAsync(thumbnailPath, expirySeconds);
-            return (thumbnailUrl, expirySeconds);
+            await originalStream.CopyToAsync(memory);
+            original = memory.ToArray();
         }
-        catch (Exception ex)
-        {
-            // 缩略图生成失败：降级返回原图
-            logger?.LogWarning(ex, "Thumbnail generation failed for {Path}, size={Size}, falling back to original", objectPath, normalized);
-            var fallbackUrl = await ossService.GetPresignedUrlAsync(objectPath, expirySeconds);
-            return (fallbackUrl, expirySeconds);
-        }
+        var (stored, _) = await ImageVariants.StoreAsync(ossService, objectPath, original);
+        if (!stored) throw new FileNotFoundException("Original image was removed while generating its thumbnail.");
+        var thumbnailUrl = await ossService.GetPresignedUrlAsync(thumbnailPath, expirySeconds);
+        return (thumbnailUrl, expirySeconds);
     }
-
 }
