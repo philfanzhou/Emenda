@@ -23,6 +23,13 @@ public sealed class ExtractionAdjustmentPostgresTests
         var service = Service(db, analyzer);
         var job = await Completed(service);
         var (q12, q13) = (job.Questions[0], job.Questions[1]);
+        const string savedCause = "Missed the distributive step";
+        await using (var context = db.CreateContext())
+        {
+            var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
+            item.RootCause = savedCause;
+            await context.SaveChangesAsync();
+        }
         var page2 = job.Sources[1].Id;
         analyzer.Revise = q => [q with { Statement = "Question 12 with check", QuestionNumber = "13", Grade = 9,
             Regions = [q.Regions[0] with { Y1 = .45 }, new(page2, 0, .5, 1, 1)] }];
@@ -47,6 +54,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         await using (var context = db.CreateContext())
         {
             var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
+            Assert.Equal(savedCause, item.RootCause);
             Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
             Assert.Equal(adjusted.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
             using var analysis = JsonDocument.Parse(MistakeSource.Analysis(item)!);

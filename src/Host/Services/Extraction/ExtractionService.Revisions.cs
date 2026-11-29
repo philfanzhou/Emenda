@@ -101,7 +101,7 @@ public sealed partial class ExtractionService
         foreach (var (target, item) in pending?.Items ?? [])
             await RequirePendingAsync(publish, current, prior!, target, item, ct);
         await PublishRevisionAsync(publish, current, snapshot, prior, request.RequestKey, hash,
-            access.Actor, request.Reason, "manual", ct);
+            access.Actor, request.Reason, "manual", ct, adjustedQuestionId: pending is null ? null : questionId);
         if (acceptance is not null)
             await publish.ExtractionProposals.Where(p => p.Id == acceptance.Id && p.JobId == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, "Accepted"), ct);
@@ -111,7 +111,7 @@ public sealed partial class ExtractionService
 
     private static async Task PublishRevisionAsync(MistakeDbContext db, ExtractionJobEntity job,
         ExtractionSnapshot snapshot, ExtractionSnapshot? prior, Guid requestKey, string payloadHash,
-        string actor, string reason, string model, CancellationToken ct)
+        string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null)
     {
         var now = await NowAsync(db, ct);
         var current = await db.ExtractionQuestions.Where(q => q.JobId == job.Id).ToListAsync(ct);
@@ -169,7 +169,8 @@ public sealed partial class ExtractionService
                     ? SerializeAnalysis(proposed.Question, job.Version + 1) : null);
                 item.ReviewerId = null;
                 item.ReviewedAt = null;
-                item.RootCause = null;
+                // A single-question AI adjustment revises the analysis of the same pending mistake.
+                if (row.Id != adjustedQuestionId) item.RootCause = null;
                 item.UpdatedAt = now;
             }
             published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });

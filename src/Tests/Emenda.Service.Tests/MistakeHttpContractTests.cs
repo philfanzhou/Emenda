@@ -96,12 +96,13 @@ public sealed class MistakeHttpContractTests
     [InlineData("mistake-http-v1", "mistake-http-v10")][InlineData("mistake-http-v2", "mistake-http-v10")]
     [InlineData("mistake-http-v3", "mistake-http-v10")][InlineData("mistake-http-v4", "mistake-http-v10")]
     [InlineData("mistake-http-v5", "mistake-http-v10")][InlineData("mistake-http-v6", "mistake-http-v10")]
-    [InlineData("emenda-extraction-v2", "emenda-extraction-v3")]
+    [InlineData("emenda-extraction-v3", "emenda-extraction-v4")]
+    [InlineData("emenda-extraction-v2", "emenda-extraction-v4")]
     [InlineData("mistake-http-v8", "mistake-http-v10")]
     [InlineData("mistake-http-v9", "mistake-http-v10")]
     [InlineData("mistake-http-v7", "mistake-http-v10")]
-    [InlineData("emenda-intake-v1", "emenda-extraction-v3")]
-    [InlineData("emenda-extraction-v1", "emenda-extraction-v3")]
+    [InlineData("emenda-intake-v1", "emenda-extraction-v4")]
+    [InlineData("emenda-extraction-v1", "emenda-extraction-v4")]
     public async Task PreviousPublishedBytesStayAvailableWithTheirOwnHashAndHistoricalMarkerAsync(string version, string successor)
     {
         using var factory = new StandaloneWebApplicationFactory(null);
@@ -150,7 +151,13 @@ public sealed class MistakeHttpContractTests
         await app.StartAsync();
         using var client = app.GetTestClient();
         (await client.GetAsync("/contracts/mistake-http-v10.json")).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await client.GetAsync("/contracts/emenda-extraction-v3.json")).Headers.Contains("X-Emenda-Contract-Status").Should().BeFalse();
+        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v4.json");
+        extraction.EnsureSuccessStatusCode();
+        extraction.Headers.Contains("X-Emenda-Contract-Status").Should().BeFalse();
+        using var contract = System.Text.Json.JsonDocument.Parse(await extraction.Content.ReadAsStringAsync());
+        var review = contract.RootElement.GetProperty("paths").GetProperty("/api/intake/extractions/{id}/questions/{questionId}/review")
+            .GetProperty("post").GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        review.GetProperty("properties").TryGetProperty("rootCause", out _).Should().BeFalse();
         using var star = new HttpRequestMessage(HttpMethod.Get, "/contracts/mistake-http-v10.json");
         star.Headers.TryAddWithoutValidation("If-None-Match", "*");
         (await client.SendAsync(star)).StatusCode.Should().Be(HttpStatusCode.NotModified);

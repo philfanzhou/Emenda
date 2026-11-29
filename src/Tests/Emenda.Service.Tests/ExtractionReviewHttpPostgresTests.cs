@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -25,7 +26,7 @@ public sealed class ExtractionReviewHttpPostgresTests
             await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
         var initial = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         var question = initial.Questions.Single();
-        var request = new ExtractionReviewRequest(initial.Version, question.ItemId!.Value, reviewStatus, "teacher", "Inspected version one",
+        var request = new ExtractionReviewRequest(initial.Version, question.ItemId!.Value, reviewStatus, "teacher",
             reviewStatus == 3 ? "Retained rejection reason" : null);
         var route = $"/api/intake/extractions/{job.Id}/questions/{question.Question.Id}/review";
         using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
@@ -46,9 +47,20 @@ public sealed class ExtractionReviewHttpPostgresTests
         using var invalidReviewer = await caller.PostAsJsonAsync(route,
             request with { ExpectedVersion = current.Version, ReviewerId = new string('r', 37) });
         Assert.Equal(HttpStatusCode.BadRequest, invalidReviewer.StatusCode);
+        const string savedCause = "Missed the second condition";
+        await using (var db = database.CreateContext())
+        {
+            var stored = await db.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
+            stored.RootCause = savedCause;
+            await db.SaveChangesAsync();
+        }
         var pending = await Data<JsonElement>(await caller.GetAsync($"/api/mistakes/{question.ItemId}"));
         Assert.Equal(1, pending.GetProperty("reviewStatus").GetInt32());
-        using var confirmed = await caller.PostAsJsonAsync(route, request with { ExpectedVersion = current.Version });
+        // Older clients could send a stale cause. A review never takes ownership of it.
+        using var confirmed = reviewStatus == 2
+            ? await caller.PostAsJsonAsync(route, request with { ExpectedVersion = current.Version })
+            : await caller.PostAsJsonAsync(route, new { expectedVersion = current.Version, request.ItemId,
+                request.ReviewStatus, request.ReviewerId, rootCause = "Stale client value", request.ReturnReason });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         var receipt = await Data<JsonElement>(confirmed);
         Assert.True(receipt.GetProperty("success").GetBoolean());
@@ -57,7 +69,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         var item = await Data<JsonElement>(await caller.GetAsync($"/api/mistakes/{question.ItemId}"));
         Assert.Equal(reviewStatus, item.GetProperty("reviewStatus").GetInt32());
         Assert.Equal("teacher", item.GetProperty("reviewerId").GetString());
-        Assert.Equal("Inspected version one", item.GetProperty("rootCause").GetString());
+        Assert.Equal(savedCause, item.GetProperty("rootCause").GetString());
         if (reviewStatus == 3)
         {
             using var logs = await caller.GetAsync($"/api/mistakes/{question.ItemId}/process-logs");
@@ -99,7 +111,7 @@ public sealed class ExtractionReviewHttpPostgresTests
             var question = Assert.Single(result.Questions);
             Assert.Equal(job.Sources.Select(s => s.Id), question.Question.Regions.Select(r => r.SourceId));
             using var review = await caller.PostAsJsonAsync($"/api/intake/extractions/{job.Id}/questions/{question.Question.Id}/review",
-                new ExtractionReviewRequest(result.Version, question.ItemId!.Value, 2, "teacher", "Verified all pages", null));
+                new ExtractionReviewRequest(result.Version, question.ItemId!.Value, 2, "teacher", null));
             Assert.Equal(HttpStatusCode.OK, review.StatusCode);
             using var retry = Upload("image-count", pages);
             var replay = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", retry));

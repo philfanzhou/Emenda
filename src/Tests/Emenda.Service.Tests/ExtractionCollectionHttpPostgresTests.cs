@@ -47,7 +47,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Task<HttpResponseMessage> Withdraw(ExtractionQuestionView q, int version) => student.PostAsJsonAsync(
             $"{root}/questions/{q.Question.Id}/remove-mistake", new ExtractionMistakeRemovalRequest(version, q.ItemId!.Value, 1));
         Task<HttpResponseMessage> Confirm(ExtractionQuestionView q, int version) => teacher.PostAsJsonAsync(
-            $"{root}/questions/{q.Question.Id}/review", new ExtractionReviewRequest(version, q.ItemId!.Value, 2, "teacher", null, null));
+            $"{root}/questions/{q.Question.Id}/review", new ExtractionReviewRequest(version, q.ItemId!.Value, 2, "teacher", null));
 
         var job = await Check(6, "2", "5");
         var q5 = Q(job, "5");
