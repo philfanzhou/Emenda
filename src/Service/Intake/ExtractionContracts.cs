@@ -111,9 +111,6 @@ public interface IExtractionService
     Task<ExtractionJobView> SubmitAsync(ExtractionAccess access, ExtractionUpload upload, CancellationToken ct = default);
     Task<List<ExtractionJobView>> ListAsync(ExtractionAccess access, string? studentId, int page = 1, CancellationToken ct = default);
     Task<ExtractionJobView> GetAsync(ExtractionAccess access, Guid id, CancellationToken ct = default);
-    Task<ExtractionJobView> ReviseAsync(ExtractionAccess access, Guid id, ExtractionRevisionRequest request, CancellationToken ct = default);
-    Task<ExtractionQuestionRevisionView> ReviseQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
-        ExtractionQuestionRevisionRequest request, CancellationToken ct = default);
     /// <summary>Applies an instruction to one pending question in place; other questions and confirmed items never change.</summary>
     Task<ExtractionQuestionRevisionView> AdjustQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
         ExtractionAdjustmentRequest request, CancellationToken ct = default);

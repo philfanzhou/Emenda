@@ -62,15 +62,10 @@ public sealed class ExtractionHttpPostgresTests
         var route = $"/api/intake/extractions/{job.Id}/questions";
         using var anonymousAdmin = factory.CreateClient(new() { AllowAutoRedirect = false });
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymousAdmin.PutAsJsonAsync(route, crop)).StatusCode);
-        var cropped = await Data<ExtractionJobView>(await caller.PutAsJsonAsync(route, crop));
-        Assert.Equal(2, cropped.Version);
-        Assert.Equal(1, cropped.Questions.Single().Images.Single().Width);
-        Assert.Equal(result.Questions.Single().ItemId, cropped.Questions.Single().ItemId);
-        await using (var check = database.CreateContext())
-            Assert.Equal((int)ReviewStatus.PendingReview, (await check.MistakeItems.SingleAsync()).ReviewStatus);
-        Assert.Equal(HttpStatusCode.Conflict, (await caller.PutAsJsonAsync(route, crop with { RequestKey = Guid.NewGuid() })).StatusCode);
-        var request = new ExtractionRevisionRequest(Guid.NewGuid(), cropped.Version, "Correct hand-written answer",
-            [cropped.Questions.Single().Question with { QuestionNumber = "三、2（1）", Outcome = "correct", StudentAnswer = "2", Evidence = "The actual answer is 2" }]);
+        Assert.Equal(HttpStatusCode.Gone, (await caller.PutAsJsonAsync(route, crop)).StatusCode);
+        var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), result.Version, result.Questions.Single().ItemId!.Value,
+            ExtractionHostFixture.ControlledAnalysis.AdjustAnswer);
+        var adjust = $"/admin/api/extractions/{job.Id}/questions/{question.Id}/adjust";
         var anonymousResponse = await anonymousAdmin.GetAsync("/admin/api/extractions");
         Assert.NotEqual(HttpStatusCode.OK, anonymousResponse.StatusCode);
         using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
@@ -83,15 +78,30 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal($"/admin/api/extractions/{job.Id}/sources/{job.Sources[0].Id}?size=thumbnail", listed.Sources[0].Links?.DisplayUrl);
         Assert.Equal("thumbnail", listed.Questions.Single().Images.Single().Links?.DisplaySize);
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await admin.PutAsJsonAsync($"/admin/api/extractions/{job.Id}/questions", request)).StatusCode);
+            (await admin.PostAsJsonAsync(adjust, request)).StatusCode);
         await factory.AddCsrfAsync(admin, sessionKey);
         using var removedUpload = await admin.PostAsync("/admin/api/extractions", new MultipartFormDataContent());
         Assert.Equal(HttpStatusCode.MethodNotAllowed, removedUpload.StatusCode);
-        var revised = await Data<ExtractionJobView>(await admin.PutAsJsonAsync($"/admin/api/extractions/{job.Id}/questions", request));
-        Assert.Equal(3, revised.Version);
-        Assert.Equal("correct", revised.Questions.Single().Question.Outcome);
-        Assert.Equal("三、2（1）", revised.Questions.Single().Question.QuestionNumber);
-        Assert.Equal(result.Questions.Single().ItemId, revised.Questions.Single().ItemId);
+        foreach (var prefix in new[] { "/api/intake/extractions", "/admin/api/extractions" })
+        {
+            var client = prefix.StartsWith("/admin") ? admin : caller;
+            foreach (var suffix in new[] { "questions", $"questions/{question.Id}" })
+            {
+                using var retired = await client.PutAsJsonAsync($"{prefix}/{job.Id}/{suffix}", crop);
+                Assert.Equal(HttpStatusCode.Gone, retired.StatusCode);
+                Assert.Contains("manual_revision_retired", await retired.Content.ReadAsStringAsync());
+            }
+            using var overridden = await client.PostAsJsonAsync($"{prefix}/{job.Id}/proposals/{Guid.NewGuid()}/adopt",
+                new ExtractionProposalAdoptionRequest(Guid.NewGuid(), result.Version, [question]));
+            Assert.Equal(HttpStatusCode.Gone, overridden.StatusCode);
+        }
+        var revised = await Data<ExtractionQuestionRevisionView>(await admin.PostAsJsonAsync(adjust, request));
+        Assert.Equal(result.Version + 1, revised.Version);
+        Assert.Equal(result.Questions.Single().ItemId, revised.Question!.ItemId);
+        Assert.Equal("Rechecked answer", revised.Question.Question.Evidence);
+        var reanalysis = await Data<ExtractionReanalysisView>(await admin.PostAsJsonAsync($"/admin/api/extractions/{job.Id}/reanalyze",
+            new ExtractionReanalysisRequest(Guid.NewGuid(), revised.Version, ExtractionHostFixture.ControlledAnalysis.NothingToChange, [2])));
+        Assert.Equal(revised.Version, reanalysis.Version);
         var history = await admin.GetAsync($"/admin/api/extractions/{job.Id}/versions/1");
         Assert.Equal(HttpStatusCode.Gone, history.StatusCode);
         Assert.Contains("version_retired", await history.Content.ReadAsStringAsync());
@@ -104,7 +114,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.DoesNotContain("uploadForm", html);
         Assert.DoesNotContain(ExtractionHostFixture.CallerKey, html);
         await using var db = database.CreateContext();
-        Assert.Equal(3, (await db.MistakeItems.SingleAsync()).ReviewStatus);
+        Assert.Equal((int)ReviewStatus.PendingReview, (await db.MistakeItems.SingleAsync()).ReviewStatus);
     }
 
     [Fact]
@@ -401,10 +411,12 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
     internal sealed class ControlledAnalysis : IQuestionAnalysisClient
     {
         /// <summary>A revision whose instruction ends with this finds nothing to change.</summary>
+        public const string AdjustAnswer = "Recheck this answer";
         public const string NothingToChange = "没有要改的";
 
         public Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default) =>
-            Task.FromResult(new QuestionAnalysisResult("controlled-test-model", request.Revision?.Instruction.EndsWith(NothingToChange) == true ? [] : [new ExtractionQuestionDraft
+            Task.FromResult(new QuestionAnalysisResult("controlled-test-model", request.Revision?.Instruction.EndsWith(NothingToChange) == true ? [] :
+                request.Revision?.Instruction.EndsWith(AdjustAnswer) == true ? [request.Revision.Questions.Single() with { Evidence = "Rechecked answer" }] : [new ExtractionQuestionDraft
             {
                 QuestionNumber = "12", Subject = 2, Statement = "1 + 1 = ?", StudentAnswer = "3", ReferenceAnswer = "2",
                 Explanation = "Add one and one", Evidence = "Actual attempt is 3 rather than 2", Outcome = "incorrect",

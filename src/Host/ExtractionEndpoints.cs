@@ -44,11 +44,11 @@ public static partial class ExtractionEndpoints
         var operations = app.MapGroup("/api/ops/extractions");
         MapErrors(operations);
         MapOperations(operations, administrator: false);
-        app.MapGet("/admin/extractions", (HttpContext http) =>
+        app.MapGet("/admin/extractions", (HttpContext http, IOptions<ExtractionOptions> options) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers.XContentTypeOptions = "nosniff";
-            return Results.Text(ExtractionPage.Render(), ConsoleLayout.MediaType);
+            return Results.Text(ExtractionPage.Render(options.Value.Enabled), ConsoleLayout.MediaType);
         });
         if (app.Services.GetRequiredService<AdminConsoleSettings>().Available)
             MapGroup(app.MapGroup(admin).RequireAuthorization(AdminConsoleConstants.Policy), new(admin), administrator: true);
@@ -118,12 +118,13 @@ public static partial class ExtractionEndpoints
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service,
                 Emenda.Database.MistakeDbContext db, Emenda.Domain.Services.IMistakeDomainService mistakes, CancellationToken ct) =>
                 await ReviewAsync(http, administrator, id, questionId, service, db, mistakes, ct));
-        group.MapPut("/{id:guid}/questions", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
-            Ok(images.Job(await service.ReviseAsync(Access(http, administrator), id, await BodyAsync<ExtractionRevisionRequest>(http, ct), ct))));
-        group.MapPut("/{id:guid}/questions/{questionId:guid}",
-            async (HttpContext http, Guid id, Guid questionId, IExtractionService service, CancellationToken ct) =>
-            Ok(images.Revision(await service.ReviseQuestionAsync(Access(http, administrator), id, questionId,
-                await BodyAsync<ExtractionQuestionRevisionRequest>(http, ct), ct))));
+        IResult ManualRevisionRetired(HttpContext http)
+        {
+            _ = Access(http, administrator);
+            return Error("manual_revision_retired", StatusCodes.Status410Gone);
+        }
+        group.MapPut("/{id:guid}/questions", ManualRevisionRetired);
+        group.MapPut("/{id:guid}/questions/{questionId:guid}", ManualRevisionRetired);
         MapCorrectionRoutes(group, images, administrator);
     }
 

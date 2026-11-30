@@ -13,13 +13,12 @@
 
 ### 跨页题目与编号
 
-同一题可同时引用任意试卷页面中的多个区域。模型依据题干、图形和作答的连续性组题，不按相同题号强行合并；无法确认的内容保留为 `unknown`，由管理员合并或拆分。
+同一题可同时引用任意试卷页面中的多个区域。模型依据题干、图形和作答的连续性组题，不按相同题号强行合并；无法确认的内容保留为 `unknown`，可补充提示请 AI 重新分析。
 
-- `questionNumber` 保存原卷面题号，例如 `12`、`三、2（1）`；缺失或无法辨认时为 `null` / 省略，不用列表位置补号。题号允许重复，不承担唯一身份。非空值最多 64 字符，不允许首尾空白或控制字符；管理界面会去除首尾空白并将空白转为未知。
+- `questionNumber` 保存原卷面题号，例如 `12`、`三、2（1）`；缺失或无法辨认时为 `null` / 省略，不用列表位置补号。题号允许重复，不承担唯一身份。非空值最多 64 字符，不允许首尾空白或控制字符。
 - `question.id` 是稳定 UUID；修正题号或调整片段顺序不会改变它，也不会新建同一条错题。题号是提取结果及版本快照的元数据，通过已有 `itemId` / `questionId` 关联错题，不重复新增一套数据库编号列。
 - `question.regions` 数组是阅读顺序的唯一来源，支持先背面再正面，不被照片上传顺序覆盖。`images` 按相同顺序保存裁图。页面显示“第 1、2 部分”，图片 API 的 `index` 和对象 key 仍从 0 开始；原图、区域坐标和内容摘要均保留。
-- 管理界面可修改题号、调整部分顺序、将当前组合并到指定 UUID，或勾选部分拆为新 UUID。合并保留目标 UUID 和题号，区域按目标在前追加；拆分保留原组 UUID，新组题号留空。合并或拆分后判定重置为 `unknown`，保留文字供人工重新核对；仅显式保存完整纠偏才发布新版本。
-- 仅修正题号不会撤销既有审核或人工错因，区域不变时复用原裁图。改变题目内容、片段顺序或分组仍按纠偏规则重新待审核。历史版本保持当时题号、分组、片段顺序和可读取图片。
+- 待审核错题可用单题提示调整内容和裁图；漏题或跨页归属问题可对整次上传补充提示。版本历史记录操作者、时间和原因。
 
 该字段为兼容性扩展，无新增数据库迁移。旧快照及已接受模型检查点缺失题号时按未知读取；未知题号序列化时省略，保留旧版无题号修订的载荷哈希与幂等身份。
 
@@ -67,8 +66,8 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |
 | GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
-| PUT | `/{id}/questions` | 保存本调用方任务的完整题目分组；请求与管理端相同，其他调用方的任务返回 404 |
-| PUT | `/{id}/questions/{questionId}` | 仅替换指定题目，服务端保留其他题目；返回目标题和接受版本，不返回其他学科题组 |
+| PUT | `/{id}/questions` | 已停用，返回 410 `manual_revision_retired` |
+| PUT | `/{id}/questions/{questionId}` | 已停用，返回 410 `manual_revision_retired` |
 
 管理员在 `/admin/extractions` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
 
@@ -87,19 +86,17 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。`CleanupLegacyObjects=false` 默认不删存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
 
-PC 管理页「错题入库」（`/admin/extractions`）展示客户端提交的任务，可按学生筛选并对照原图查看判题结果、整组纠偏和历史版本。图片通过客户端 `POST /api/intake/extractions` 提交。管理接口 `/admin/api/extractions` 支持读取、失败重试及版本绑定审核，并提供整组修订：
+管理页「试卷分析」（`/admin/extractions`）按学生查询上传任务，对照原图、裁图和版本回执核对结果。任务完成后，在「重新分析」中输入提示并提交到 `POST /{id}/reanalyze`。对于已有的待审核错题，在「修改这道题」中输入提示并提交到 `POST /{id}/questions/{questionId}/adjust`。两者发布 AI 分析结果，页面随后重新读取当前任务。
 
-`PUT /{id}/questions`
+机器接口与管理接口均已停用手动题目写入。历史建议仍可按服务端存储的候选原样采纳；附带自定义题目列表的采纳请求返回 410。
 
-请求为 `{requestKey,expectedVersion,reason,questions}`，提交完整分组集合；局部改框应使用单题 PUT。每题保留稳定 UUID、学科、题干、实际作答、参考答案、说明、结论、证据和区域集合。新题由客户端生成 UUID；省略既有题表示撤回，旧版本只留回执。正确/错误必须提供实际作答、参考答案和证据；区域必须属于该任务原图。服务端再校验，不能绕过前端确认。
-
-同键同内容上传不会重复建题；同键不同学生、年级或有序图片内容返回 409 `source_conflict`。修订同 requestKey 同载荷重放接受版本，不同载荷 409 `request_payload_conflict`；版本过期 409 `version_conflict`，页面保留草稿。失败重试 UUID 持久保留，重复该 UUID 不增加任务。
+同键同内容上传不会重复建题；同键不同学生、年级或有序图片内容返回 409 `source_conflict`。修订同 requestKey 同载荷重放接受版本，不同载荷 409 `request_payload_conflict`；版本过期 409 `version_conflict`。失败重试 UUID 持久保留，重复该 UUID 不增加任务。
 
 响应统一 `{success:true,data:...}`，错误 `{success:false,errorCode:...}`。处理和恢复状态可见，不能把上传成功或 HTTP 202 当作业务入库完成。
 
 ## 缩略图
 
-列表和缩略图条用 `thumbnail`（200 px），详情和纠偏参照用 `small`（400 px）。点击放大时使用 `medium`（800 px），在全屏预览中选择“查看原图”或打开精确框选编辑器时读取原图。原图、裁图和保留裁图的读取接口都接受 `size`。缩略图在写入原图、补图、裁图时登记到 `image_variant_task`，由后台补齐，缺失时读取兜底生成，并随父对象一起回收；删除任务时已确认错题的裁图连同缩略图保留。schema v23 升级会把现有任务和错题的图片全部登记，自动补齐历史数据。详见 [显示尺寸](../Integration/ImageVariants.md)。
+列表和缩略图条用 `thumbnail`（200 px），详情和纠偏参照用 `small`（400 px）。点击放大时使用 `medium`（800 px），在全屏预览中选择“查看原图”时读取原图。原图、裁图和保留裁图的读取接口都接受 `size`。缩略图在写入原图、补图、裁图时登记到 `image_variant_task`，由后台补齐，缺失时读取兜底生成，并随父对象一起回收；删除任务时已确认错题的裁图连同缩略图保留。schema v23 升级会把现有任务和错题的图片全部登记，自动补齐历史数据。详见 [显示尺寸](../Integration/ImageVariants.md)。
 
 ## 持久化与恢复
 

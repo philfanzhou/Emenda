@@ -27,15 +27,18 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
         var job = await SeedAsync(factory);
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        var access = new ExtractionAccess("http-tests", "http-tests");
         var questions = job.Questions.Select(q => q.Question).Concat(Enumerable.Range(3, 30).Select(n =>
             job.Questions[0].Question with { Id = Guid.NewGuid(), QuestionNumber = n.ToString(),
                 Statement = $"Question {n}", Outcome = "correct", StudentAnswer = "2" })).ToList();
         var route = $"/api/intake/extractions/{job.Id}/questions";
-        var baseline = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(route,
-            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "32 question baseline", questions)));
+        var baseline = await service.ReviseAsync(access, job.Id,
+            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "32 question baseline", questions));
         var missed = questions[0] with { Id = Guid.NewGuid(), QuestionNumber = "33", Statement = "Missed question 33" };
         var request = new ExtractionRevisionRequest(Guid.NewGuid(), baseline.Version, "Add missed question 33", [.. questions, missed]);
-        var added = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(route, request));
+        var added = await service.ReviseAsync(access, job.Id, request);
         var item = added.Questions.Single(q => q.Question.Id == missed.Id).ItemId!.Value;
         Assert.Equal(33, added.Questions.Count);
         Assert.Equal(baseline.Questions.Select(q => (q.Question.Id, q.ItemId)),
@@ -43,7 +46,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var reviewed = await caller.PostAsJsonAsync($"{route}/{missed.Id}/review",
             new ExtractionReviewRequest(added.Version, item, (int)ReviewStatus.Confirmed, "teacher", null));
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
-        var replay = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(route, request));
+        var replay = await service.ReviseAsync(access, job.Id, request);
         Assert.Equal(added.Version, replay.Version);
         Assert.Equal(item, replay.Questions.Single(q => q.Question.Id == missed.Id).ItemId);
         await using var db = database.CreateContext();
@@ -68,16 +71,19 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
         var job = await SeedAsync(factory);
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        var access = new ExtractionAccess("http-tests", "http-tests");
         var first = job.Questions[0].Question with { Grade = 6 };
         var second = job.Questions[1].Question with { Subject = first.Subject, Grade = 8 };
         var correct = first with { Id = Guid.NewGuid(), Statement = "Answered correctly", Outcome = "correct" };
         var unknown = first with { Id = Guid.NewGuid(), Statement = "No student answer", Outcome = "unknown", StudentAnswer = null };
         var root = $"/api/intake/extractions/{job.Id}";
-        var revised = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(root + "/questions",
-            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Mixed grades", [first, correct, unknown, second])));
+        var revised = await service.ReviseAsync(access, job.Id,
+            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Mixed grades", [first, correct, unknown, second]));
         var legacy = first with { Grade = null, Explanation = "Old Portal correction" };
-        var corrected = await DataAsync<ExtractionQuestionRevisionView>(await caller.PutAsJsonAsync(root + $"/questions/{first.Id}",
-            new ExtractionQuestionRevisionRequest(Guid.NewGuid(), revised.Version, "No grade in old contract", legacy)));
+        var corrected = await service.ReviseQuestionAsync(access, job.Id, first.Id,
+            new ExtractionQuestionRevisionRequest(Guid.NewGuid(), revised.Version, "No grade in old contract", legacy));
         Assert.Equal(6, corrected.Question!.Question.Grade);
         var response = await DataAsync<JsonElement>(await caller.GetAsync(root + "/summary"));
         var groups = response.GetProperty("groups").EnumerateArray().ToArray();
@@ -118,10 +124,12 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
         var job = await SeedAsync(factory);
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        var access = new ExtractionAccess("http-tests", "http-tests");
         var drafts = job.Questions.Select(q => q.Question with { Subject = subject }).ToList();
-        var revised = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(
-            $"/api/intake/extractions/{job.Id}/questions",
-            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Set canonical curriculum subject", drafts)));
+        var revised = await service.ReviseAsync(access, job.Id,
+            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Set canonical curriculum subject", drafts));
         var grouped = await DataAsync<JsonElement>(await caller.GetAsync($"/api/intake/extractions/{job.Id}/summary"));
         var summary = Assert.Single(grouped.GetProperty("groups").EnumerateArray()).GetProperty("summary");
         Assert.Equal(subject, summary.GetProperty("subject").GetInt32());
@@ -133,7 +141,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
     }
 
     [Fact]
-    public async Task PartialCorrection_PreservesOtherSubjectsAndReviews_AndReturnsOnlyTarget()
+    public async Task RetiredCorrection_PreservesConfirmedContentAndOtherSubjects()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
@@ -174,128 +182,16 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal((int)ReviewStatus.Confirmed, confirmed.GetProperty("reviewStatus").GetInt32());
         Assert.Equal("", confirmed.GetProperty("rootCause").GetString());
         Assert.Equal(pending.GetProperty("content").GetRawText(), confirmed.GetProperty("content").GetRawText());
-        var request = new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Complete the target crop",
-            target.Question with { StudentAnswer = "4", Explanation = "", Evidence = "The visible attempt is 4, not 2",
-                Regions = [target.Question.Regions[0] with { X1 = .5 }] });
-        var corrected = await DataAsync<ExtractionQuestionRevisionView>(await caller.PutAsJsonAsync(route, request));
-        Assert.NotNull(corrected.Question);
-        Assert.Equal(job.Version + 1, corrected.Version);
-        Assert.Equal(target.ItemId, corrected.Question.ItemId);
-        Assert.Equal(target.Question.Id, corrected.Question.Question.Id);
-        Assert.Equal(.5, corrected.Question.Question.Regions[0].X1);
-        await using (var db = database.CreateContext())
-        {
-            var untouched = await db.MistakeItems.SingleAsync(i => i.Id == other.ItemId);
-            Assert.Equal((int)ReviewStatus.Confirmed, untouched.ReviewStatus);
-            Assert.Equal("other-teacher", untouched.ReviewerId);
-            Assert.Equal("keep other subject review", untouched.RootCause);
-            Assert.Equal((int)ReviewStatus.PendingReview,
-                (await db.MistakeItems.SingleAsync(i => i.Id == target.ItemId)).ReviewStatus);
-        }
+        var request = new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Change confirmed answer",
+            target.Question with { StudentAnswer = "4" });
+        using var retired = await caller.PutAsJsonAsync(route, request);
+        Assert.Equal(HttpStatusCode.Gone, retired.StatusCode);
+        Assert.Contains("manual_revision_retired", await retired.Content.ReadAsStringAsync());
         var full = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
-        Assert.Equal(2, full.Questions.Count);
-        Assert.Equal(QuestionState([other]), QuestionState([full.Questions[1]]));
-        using var staleReview = await caller.PostAsJsonAsync(route + "/review", originalReview);
-        Assert.Equal(HttpStatusCode.Conflict, staleReview.StatusCode);
-        Assert.Contains("version_conflict", await staleReview.Content.ReadAsStringAsync());
-        var correctedDetail = await DataAsync<JsonElement>(await caller.GetAsync(detailRoute));
-        Assert.Equal((int)ReviewStatus.PendingReview, correctedDetail.GetProperty("reviewStatus").GetInt32());
-        AssertAnalysis(correctedDetail.GetProperty("content"), "1 + 1 = ?", "4", "2", "",
-            "The visible attempt is 4, not 2");
-        await AssertAnalysisVersionAsync(database, target.ItemId!.Value, corrected.Version);
+        Assert.Equal(job.Version, full.Version);
+        Assert.Equal(QuestionState(job.Questions), QuestionState(full.Questions));
         Assert.Equal(otherBefore, (await DataAsync<JsonElement>(await caller.GetAsync($"/api/mistakes/{other.ItemId}")))
             .GetProperty("content").GetRawText());
-        using var reapproved = await caller.PostAsJsonAsync(route + "/review", originalReview with { ExpectedVersion = corrected.Version });
-        Assert.Equal(HttpStatusCode.OK, reapproved.StatusCode);
-        using var practice = await caller.PostAsJsonAsync(detailRoute + "/practices",
-            new { studentId = job.StudentId, studentAnswer = "2", isCorrect = true, imagePaths = Array.Empty<string>() });
-        Assert.Equal(HttpStatusCode.NotFound, practice.StatusCode);
-        Assert.Equal(correctedDetail.GetProperty("content").GetRawText(),
-            (await DataAsync<JsonElement>(await caller.GetAsync(detailRoute))).GetProperty("content").GetRawText());
-        var byUpload = await DataAsync<JsonElement>(await caller.GetAsync($"/api/mistakes/by-upload/extract:{job.Id:N}"));
-        Assert.Equal(2, byUpload.GetProperty("items").GetArrayLength());
-        Assert.All(byUpload.GetProperty("items").EnumerateArray(), item => Assert.False(item.TryGetProperty("analysisSnapshot", out _)));
-
-        // A correction is not a request for student supplements and does not confirm review.
-        var reclassified = request with { RequestKey = Guid.NewGuid(), ExpectedVersion = corrected.Version,
-            Question = corrected.Question.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "The visible answer is 2" } };
-        Assert.Equal(HttpStatusCode.Conflict, (await caller.PutAsJsonAsync(route, reclassified)).StatusCode);
-        await using (var db = database.CreateContext())
-            Assert.Equal((int)ReviewStatus.Confirmed, (await db.MistakeItems.SingleAsync(i => i.Id == target.ItemId)).ReviewStatus);
-        var changed = await DataAsync<ExtractionQuestionRevisionView>(await caller.PutAsJsonAsync(route, request with
-        {
-            RequestKey = Guid.NewGuid(), ExpectedVersion = corrected.Version,
-            Question = corrected.Question.Question with { QuestionNumber = "12a" }
-        }));
-
-        using var replayResponse = await caller.PutAsJsonAsync(route, request);
-        var replayText = await replayResponse.Content.ReadAsStringAsync();
-        var replay = await DataAsync<ExtractionQuestionRevisionView>(replayResponse);
-        Assert.Equal(corrected.Version, replay.Version);
-        Assert.True(replay.Superseded);
-        Assert.Null(replay.Question);
-        Assert.DoesNotContain(other.Question.Statement, replayText);
-        Assert.DoesNotContain(other.Question.Id.ToString(), replayText);
-        Assert.DoesNotContain("questions", JsonDocument.Parse(replayText).RootElement.GetProperty("data").ToString());
-        Assert.Equal(changed.Version, (await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"))).Version);
-        Assert.Equal(HttpStatusCode.Conflict, (await caller.PutAsJsonAsync(route, request with { Reason = "different" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await caller.PutAsJsonAsync(route, request with { RequestKey = Guid.NewGuid() })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await caller.PutAsJsonAsync($"/api/intake/extractions/{job.Id}/questions",
-            new ExtractionRevisionRequest(request.RequestKey, request.ExpectedVersion, request.Reason, [request.Question]))).StatusCode);
-    }
-
-    [Fact]
-    public async Task PartialCorrection_EnforcesIdentityOwnerValidationAndAdminCsrf()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        using var factory = new ExtractionHostFixture(database.Connection);
-        using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
-        var question = job.Questions[0].Question;
-        var route = $"/api/intake/extractions/{job.Id}/questions/{question.Id}";
-        var request = new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Adjust target", question);
-        using var anonymous = factory.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PutAsJsonAsync(route, request)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await caller.PutAsJsonAsync(route, request with { ExpectedVersion = 0 })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await caller.PutAsJsonAsync(route,
-            request with { Question = question with { Id = Guid.NewGuid() } })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await caller.PutAsJsonAsync(route,
-            request with { Question = question with { Regions = [new(Guid.NewGuid(), 0, 0, 1, 1)] } })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await caller.PutAsJsonAsync(route,
-            request with { Question = question with { Evidence = "" } })).StatusCode);
-        var unknown = Guid.NewGuid();
-        Assert.Equal(HttpStatusCode.NotFound, (await caller.PutAsJsonAsync(
-            $"/api/intake/extractions/{job.Id}/questions/{unknown}", request with { Question = question with { Id = unknown } })).StatusCode);
-        using var scope = factory.Services.CreateScope();
-        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
-        var denied = await Assert.ThrowsAsync<ExtractionException>(() => service.ReviseQuestionAsync(
-            new("another-caller", "another-caller"), job.Id, question.Id, request));
-        Assert.Equal(404, denied.Status);
-        using var admin = factory.CreateClient();
-        var session = await factory.SeedSessionAsync(admin);
-        var adminRoute = $"/admin/api/extractions/{job.Id}/questions/{question.Id}";
-        Assert.Equal(HttpStatusCode.Forbidden, (await admin.PutAsJsonAsync(adminRoute, request)).StatusCode);
-        await factory.AddCsrfAsync(admin, session);
-        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(adminRoute, request)).StatusCode);
-    }
-
-    [Fact]
-    public async Task ConcurrentPartialCorrections_CommitOneVersionAndRetainAllQuestions()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        using var factory = new ExtractionHostFixture(database.Connection);
-        using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
-        var replies = await Task.WhenAll(job.Questions.Select(q => caller.PutAsJsonAsync(
-            $"/api/intake/extractions/{job.Id}/questions/{q.Question.Id}",
-            new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Concurrent correction",
-                q.Question with { Regions = [q.Question.Regions[0] with { X1 = .5 }] }))));
-        Assert.Single(replies, r => r.StatusCode == HttpStatusCode.OK);
-        Assert.Single(replies, r => r.StatusCode == HttpStatusCode.Conflict);
-        foreach (var reply in replies) reply.Dispose();
-        var read = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
-        Assert.Equal(job.Version + 1, read.Version);
-        Assert.Equal(job.Questions.Select(q => (q.Question.Id, q.ItemId)), read.Questions.Select(q => (q.Question.Id, q.ItemId)));
     }
 
     [Fact]
@@ -346,12 +242,9 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Null(current.Questions[0].Supplement);
         Assert.Equal(JsonSerializer.Serialize(job.Questions[1].Question), JsonSerializer.Serialize(current.Questions[1].Question));
         Assert.Equal(originalAnalysis, (await DataAsync<JsonElement>(await caller.GetAsync(detail))).GetProperty("content").GetRawText());
-        var retired = current.Questions[0].Images[0].Path;
-        var corrected = await DataAsync<ExtractionJobView>(await caller.PutAsJsonAsync(root + "/questions",
-            new ExtractionRevisionRequest(Guid.NewGuid(), current.Version, "Replace both shared references before checking retirement",
-                current.Questions.Select(q => q.Question with { Regions = [q.Question.Regions[0] with { X1 = .5 }] }).ToList())));
+
         using var reviewed = await caller.PostAsJsonAsync(root + $"/questions/{target.Question.Id}/review",
-            new ExtractionReviewRequest(corrected.Version, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null));
+            new ExtractionReviewRequest(current.Version, target.ItemId.Value, (int)ReviewStatus.Confirmed, "teacher", null));
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
     }
 
@@ -449,15 +342,15 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
         var job = await SeedAsync(factory);
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        var access = new ExtractionAccess("http-tests", "http-tests");
         var math = job.Questions[0];
         var root = $"/api/intake/extractions/{job.Id}";
         var correct = math.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "Visible answer 2 matches" };
 
-        using var invalid = await caller.PutAsJsonAsync(root + $"/questions/{math.Question.Id}",
-            new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "收录错题", math.Question with { IncludedByRequest = true }));
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        var collected = await DataAsync<ExtractionQuestionRevisionView>(await caller.PutAsJsonAsync(root + $"/questions/{math.Question.Id}",
-            new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "做对了也收录", correct with { IncludedByRequest = true })));
+        var collected = await service.ReviseQuestionAsync(access, job.Id, math.Question.Id,
+            new(Guid.NewGuid(), job.Version, "Seed collected question", correct with { IncludedByRequest = true }));
 
         Assert.Equal(math.ItemId, collected.Question!.ItemId);
         var raw = JsonDocument.Parse(await (await caller.GetAsync(root)).Content.ReadAsStringAsync()).RootElement.GetProperty("data");
