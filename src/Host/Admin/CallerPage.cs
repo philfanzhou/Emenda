@@ -40,13 +40,13 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
-{{ConsoleLayout.Header(intake: false)}}
+{{ConsoleLayout.Header("/admin/callers")}}
 <main id="main-content">
   <div id="authError" class="notice error hidden" role="status"></div>
   <section id="loginCard" class="card login-hero hidden">
     <h2>管理员登录</h2>
-    <p>请使用 SignaCore 管理员账户继续。</p>
-    <button id="signIn" class="primary" type="button">使用 SignaCore 登录</button>
+    <p>登录后可管理调用方凭据与访问权限。</p>
+    <button id="signIn" class="primary" type="button">使用统一身份登录</button>
   </section>
   <section id="console" class="hidden">
     <div class="page-title"><div><h1>调用方凭据</h1><p class="muted">管理各接入服务使用的 <code>X-Emenda-Api-Key</code>。</p></div>
@@ -73,7 +73,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
   var authErrors = {
     signInFailed: '登录失败，请重试。',
     notAdmin: '当前账户没有管理员权限。',
-    identityUnavailable: '无法连接身份服务（SignaCore），请稍后重试。'
+    identityUnavailable: '无法连接身份服务，请稍后重试。'
   };
   var authErrorBanner = document.getElementById('authError');
   var params = new URLSearchParams(window.location.search);
@@ -262,7 +262,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     finally { $('create').disabled = false; }
   };
   document.getElementById('signIn').onclick = function () {
-    window.location.href = '/admin/auth/oidc/start?returnUrl=%2Fadmin';
+    window.location.href = '/admin/auth/oidc/start?returnUrl=%2Fadmin%2Fcallers';
   };
   document.getElementById('logout').onclick = function () {
     withCsrf('POST', '/admin/auth/oidc/logout').then(function (body) {

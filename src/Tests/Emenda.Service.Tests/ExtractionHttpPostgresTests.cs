@@ -218,6 +218,11 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(1, summaries.Items[1].ConfirmedCount);
         var session = await factory.SeedSessionAsync(admin);
         var route = $"/admin/api/extractions/{job.Id}";
+        var adminItems = "/admin/api/mistakes";
+        var filteredJobs = await Data<ExtractionSummaryPage>(await admin.GetAsync("/admin/api/extractions/summary?studentId=student-a"));
+        Assert.Equal(job.Id, Assert.Single(filteredJobs.Items).Id);
+        var mistakeRoute = $"{adminItems}/{retained.ItemId}";
+        Assert.Equal(imageBefore, await admin.GetByteArrayAsync(mistakeRoute + "/images/0"));
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.DeleteAsync(route)).StatusCode);
         await factory.AddCsrfAsync(admin, session);
         var deletion = await Data<JsonElement>(await admin.DeleteAsync(route));
@@ -229,6 +234,11 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(HttpStatusCode.NotFound, (await agent.GetAsync(retainedPath)).StatusCode);
         var detail = await Data<JsonElement>(await owner.GetAsync($"/api/mistakes/{retained.ItemId}"));
         Assert.Equal(first.Statement, detail.GetProperty("content").GetProperty("statement").GetString());
+        var filtered = await Data<JsonElement>(await admin.GetAsync(adminItems + "?studentId=student-a"));
+        Assert.Equal(retained.ItemId, Assert.Single(filtered.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(imageBefore, await admin.GetByteArrayAsync(mistakeRoute + "/images/0"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync(mistakeRoute)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(mistakeRoute)).StatusCode);
         Assert.Equal(other.Id, Assert.Single((await Data<ExtractionSummaryPage>(await agent.GetAsync(ops))).Items).Id);
         Assert.Equal(HttpStatusCode.OK, (await agent.GetAsync($"{ops}/{job.Id}/deletion")).StatusCode);
         await callers.UpdateAsync("agent-fixture", null, null, canOperateExtractions: false);
