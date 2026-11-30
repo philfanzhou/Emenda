@@ -43,6 +43,36 @@ OSS_INTERNAL_SECURE="${OSS_INTERNAL_SECURE:-false}"
 OSS_SECRET_KEY="${OSS_SECRET_KEY}"
 OSS_BUCKET_NAME="${OSS_BUCKET_NAME:-emenda}"
 
+# Shared Student originals are opt-in. Keep the mount/endpoint when disabling new intake
+# so existing job holds can still be read and released. Validate before replacing a container.
+shared_originals=()
+case "${EMENDA_SHARED_ORIGINALS_ENABLED:-false}" in
+    true|false) ;;
+    *) printf '%s\n' 'Invalid EMENDA_SHARED_ORIGINALS_ENABLED (expected true or false).' >&2; exit 1 ;;
+esac
+if [[ ${EMENDA_SHARED_ORIGINALS_ENABLED:-false} == true || -n ${EMENDA_SHARED_ORIGINALS_STUDENT_URL:-}${EMENDA_SHARED_ORIGINALS_KEY_FILE:-}${EMENDA_SHARED_ORIGINALS_KEY_ID:-} ]]; then
+    require_env EMENDA_SHARED_ORIGINALS_STUDENT_URL
+    require_env EMENDA_SHARED_ORIGINALS_KEY_ID
+    require_env EMENDA_SHARED_ORIGINALS_KEY_FILE
+    if [[ $EMENDA_SHARED_ORIGINALS_KEY_FILE != /* || ! -f $EMENDA_SHARED_ORIGINALS_KEY_FILE ]]; then
+        printf '%s\n' 'EMENDA_SHARED_ORIGINALS_KEY_FILE must name an absolute regular file.' >&2; exit 1
+    fi
+    shared_originals+=(-v "${EMENDA_SHARED_ORIGINALS_KEY_FILE}:/run/secrets/emenda-originals.pem:ro"
+        -e "Emenda__SharedOriginals__Enabled=${EMENDA_SHARED_ORIGINALS_ENABLED:-false}"
+        -e "Emenda__SharedOriginals__StudentBaseUrl=${EMENDA_SHARED_ORIGINALS_STUDENT_URL}"
+        -e "Emenda__SharedOriginals__EmendaKeyPath=/run/secrets/emenda-originals.pem"
+        -e "Emenda__SharedOriginals__EmendaKeyId=${EMENDA_SHARED_ORIGINALS_KEY_ID}")
+    if [[ ${EMENDA_SHARED_ORIGINALS_ENABLED:-false} == true ]]; then
+        require_env EMENDA_SHARED_ORIGINALS_STUDENTS
+        read -ra students <<< "$EMENDA_SHARED_ORIGINALS_STUDENTS"
+        [[ ${#students[@]} -gt 0 ]] || { printf '%s\n' 'Missing shared-original student allowlist.' >&2; exit 1; }
+        for i in "${!students[@]}"; do
+            [[ ${students[i]} =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,35}$ ]] || { printf '%s\n' 'Invalid shared-original student ID.' >&2; exit 1; }
+            shared_originals+=(-e "Emenda__SharedOriginals__EnabledStudents__${i}=${students[i]}")
+        done
+    fi
+fi
+
 if ! docker run --rm --entrypoint /bin/sh -v "$DATA_MOUNT" "$IMAGE_NAME" \
     -c 'test -s /app/data/emenda-callers.json'; then
     echo "Caller store is missing or empty. For a new installation, run $0 --init-callers explicitly; restore lost state instead of reinitializing it." >&2
@@ -130,5 +160,5 @@ docker run -d \
   -e Oss__SecretKey="${OSS_SECRET_KEY}" \
   -e Oss__BucketName="${OSS_BUCKET_NAME}" \
   -e Oss__PublicBaseUrl="${OSS_PUBLIC_BASE_URL}" \
-  "${optional[@]}" \
+  "${shared_originals[@]}" "${optional[@]}" \
   "$IMAGE_NAME"

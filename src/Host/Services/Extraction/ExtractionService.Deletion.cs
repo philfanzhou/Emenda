@@ -54,9 +54,9 @@ public sealed partial class ExtractionService
 
         // Cover older manifests and partially staged supplements whose PUT never started.
         var supplements = await db.ExtractionSupplements.Where(s => s.JobId == id).Select(s => s.SourcesJson).ToListAsync(ct);
-        var paths = Sources(job).Select(s => s.Path)
-            .Concat(supplements.SelectMany(s => Payload.Read<List<ExtractionSource>>(s).Select(p => p.Path)))
-            .Concat(snapshot.Questions.SelectMany(q => q.Images).Select(c => c.Path))
+        var paths = CleanupSourcePaths(Sources(job).Concat(supplements.SelectMany(json => Sources(job, json))))
+            .Concat(snapshot.Questions.SelectMany(q => q.Images).Select(c => IsJobObjectPath(id, c.Path)
+                ? c.Path : throw new ExtractionException("invalid_retained_state", 503)))
             .Distinct(StringComparer.Ordinal).ToArray();
         var now = await NowAsync(db, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -134,6 +134,12 @@ public sealed partial class ExtractionService
         return new(id, receipt.DeletedAt, receipt.DeletedMistakes, receipt.RetainedConfirmed, count,
             count == 0 ? "Completed" : failed ? "Failed" : "Pending");
     }
+
+    // No image ID means the POST may have completed remotely. Preserve the staging
+    // record for replay instead of reporting a successful deletion or guessing a hold.
+    private static IEnumerable<string> CleanupSourcePaths(IEnumerable<ExtractionSource> sources) => sources.Select(s =>
+        StudentOriginalReference.From(s.Path) is { Image: var image } && image == Guid.Empty
+            ? throw new ExtractionException("original_attach_pending", 409) : s.Path);
 
     private static void RequireDeletionAccess(ExtractionAccess access)
     {

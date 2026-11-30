@@ -32,6 +32,7 @@ public sealed partial class ExtractionService
         var (item, jobId) = await RetainedItemAsync(db, access, itemId, ct);
         if (index >= item.SourceRegions.Count) throw new ExtractionException("not_found", 404);
         var path = item.SourceRegions[index].SourceImagePath;
+        if (!IsJobObjectPath(jobId, path)) throw new ExtractionException("not_found", 404);
         if (display == Emenda.Common.Oss.ImageVariants.Full) return await ReadRetainedFileAsync(item, jobId, path, ct);
         return (await VariantAsync(path, display, async token => (await ReadRetainedFileAsync(item, jobId, path, token)).Bytes, ct),
             Emenda.Common.Oss.ImageVariants.ContentType);
