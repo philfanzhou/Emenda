@@ -1,0 +1,63 @@
+<dialog id="imagePreview" aria-labelledby="previewTitle">
+  <header class="preview-head">
+    <h2 id="previewTitle"></h2>
+    <button id="previewOriginal" type="button">查看原图</button>
+    <button id="closePreview" type="button" autofocus>关闭预览</button>
+  </header>
+  <div class="preview-stage">
+    <img id="previewPhoto" alt="">
+    <div id="previewFeedback">
+      <p id="previewStatus" role="status"></p>
+      <button id="retryPreview" type="button" hidden>重试</button>
+    </div>
+  </div>
+</dialog>
+<script>
+const openImagePreview = (() => {
+  const dialog = document.getElementById('imagePreview');
+  const photo = document.getElementById('previewPhoto');
+  const toggle = document.getElementById('previewOriginal');
+  const status = document.getElementById('previewStatus');
+  const feedback = document.getElementById('previewFeedback');
+  const retry = document.getElementById('retryPreview');
+  const stage = photo.parentElement;
+  let links;
+
+  function load(url) {
+    status.textContent = '正在读取图片…';
+    feedback.hidden = false;
+    retry.hidden = true;
+    photo.hidden = true;
+    photo.src = url;
+  }
+  photo.onload = () => { photo.hidden = false; feedback.hidden = true; };
+  photo.onerror = () => {
+    photo.hidden = true;
+    status.textContent = '图片读取失败。';
+    feedback.hidden = false;
+    retry.hidden = false;
+  };
+  retry.onclick = () => load(photo.getAttribute('src'));
+  function setZoom(actual) {
+    stage.classList.toggle('actual-size', actual);
+    toggle.textContent = actual ? '适应窗口' : '查看原图';
+    stage.scrollTo(0, 0);
+    load(actual ? links.originalUrl : links.fullscreenUrl || links.originalUrl);
+  }
+  toggle.onclick = () => setZoom(!stage.classList.contains('actual-size'));
+  photo.onclick = () => toggle.click();
+  document.getElementById('closePreview').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    photo.removeAttribute('src');
+    links = null;
+  };
+  return (image, title) => {
+    document.getElementById('previewTitle').textContent = title;
+    photo.alt = title;
+    links = image;
+    dialog.showModal();
+    setZoom(false);
+  };
+})();
+</script>

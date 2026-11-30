@@ -37,6 +37,19 @@ dialog input { display:block; width:100%; margin:5px 0 14px; }
 dialog label { font-size:14px; font-weight:600; }
 dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
 #newKey { display:block; padding:12px; border-radius:6px; background:var(--tint); margin:10px 0; user-select:all; }
+@media(max-width:780px) {
+  .toolbar,.table-foot,.config {padding:12px 16px}
+  .toolbar input {width:100%}
+  #console table,#console tbody {display:block}
+  #console thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #callerRows tr {display:grid;gap:6px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  #callerRows td {padding:0;border:0;max-width:none;white-space:normal}
+  #callerRows td[data-label] {display:grid;grid-template-columns:6em minmax(0,1fr);align-items:baseline;gap:0 8px}
+  #callerRows td[data-label]::before {content:attr(data-label);color:var(--muted);font-size:12px}
+  #callerRows td[data-label]>* {grid-column:2;justify-self:start}
+  #callerRows td:last-child:not(:first-child) {margin-top:4px}
+  .page-title {align-items:start}
+}
 </style>
 </head>
 <body>
@@ -190,6 +203,8 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
           showKey(c.name, body.data.apiKey);
         }, 'link'), action('更多', () => openActions(c)));
       } else actions.textContent = '配置管理';
+      const headings = rows.closest('table').tHead.rows[0].cells;
+      for (let i = 1; i < actions.cellIndex; i++) row.cells[i].dataset.label = headings[i].textContent;
     });
     if (!visible.length) {
       const cell = rows.insertRow().insertCell(); cell.colSpan = 6;
@@ -247,6 +262,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     }
   }
   $('openCreate').onclick = () => $('createDialog').showModal();
+  $('createDialog').oncancel = event => { if ($('create').disabled) event.preventDefault(); };
   $('createForm').onsubmit = async event => {
     event.preventDefault();
     if (loading || loadError || $('create').disabled) return;
@@ -254,12 +270,13 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     if (!name) { $('newName').focus(); return; }
     const existing = lastCallers.find(c => c.name.toLowerCase() === name.toLowerCase());
     if (existing && !confirm('已存在调用方 ' + existing.name + '。继续将生成新密钥并覆盖同名凭据，旧密钥立即失效。')) return;
+    $('createDialog').querySelector('[data-close]').disabled = true;
     $('create').disabled = true;
     try {
       const result = await withCsrf('POST', '/admin/api/callers', {name, note});
       $('createDialog').close(); $('createForm').reset(); showKey('已创建 ' + name, result.data.apiKey); await reload();
     } catch (error) { if (error.message !== 'unauthenticated') alert('创建失败：' + error.message); }
-    finally { $('create').disabled = false; }
+    finally { $('create').disabled = false; $('createDialog').querySelector('[data-close]').disabled = false; }
   };
   document.getElementById('signIn').onclick = function () {
     window.location.href = '/admin/auth/oidc/start?returnUrl=%2Fadmin%2Fcallers';

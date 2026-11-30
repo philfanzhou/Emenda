@@ -19,16 +19,14 @@ internal static class RegistryPage
 <body data-registry="{{(mistakes ? "mistakes" : "jobs")}}">
 {{ConsoleLayout.Header(path)}}
 <main id="main-content">
-  <div class="breadcrumb">管理工作台 <span aria-hidden="true">/</span> {{title}}</div>
-  <header class="banner"><div class="banner-copy"><h1>{{title}}</h1>
-    <p>{{(mistakes ? "按学生查阅错题，核对题图、作答与审核结果。" : "追踪试卷从上传到入库的进度，查看原图与判题结果。")}}</p></div>
-    <div class="banner-art" aria-hidden="true"><i class="sheet"></i><i class="sheet front"></i></div>
-  </header>
+  <header class="page-title"><div><h1>{{title}}</h1>
+    <p class="muted">{{(mistakes ? "按学生查阅错题，核对题图、作答与审核结果。" : "追踪试卷从上传到入库的进度，查看原图与判题结果。")}}</p>
+  </div></header>
   <div id="notice" class="notice" role="status" hidden></div>
   <section id="login" class="panel registry-login" hidden><div><h2>管理员登录</h2><p id="login-help">使用统一身份账户进入工作台。</p></div>
-    <a id="signin" class="button primary" href="/admin/auth/oidc/start">使用 OIDC 登录 →</a></section>
+    <a id="signin" class="button primary" href="/admin/auth/oidc/start">使用统一身份登录</a></section>
   <section id="registry" class="panel registry" aria-label="{{title}}" hidden>
-    <div class="registry-head"><h2>{{(mistakes ? "错题列表" : "任务列表")}}</h2><time id="today"></time></div>
+    <div class="registry-head"><h2>{{(mistakes ? "错题列表" : "任务列表")}}</h2></div>
     <form id="filters" class="searchbar"><input type="search" id="student" aria-label="学生 ID" placeholder="输入学生 ID 精确查找" maxlength="36" autocomplete="off">
       <button class="primary" type="submit">查询</button><button id="clear" class="clear" type="button" hidden>清除筛选</button></form>
     <div class="registry-scroll"><table><thead><tr>{{(mistakes
@@ -46,7 +44,9 @@ internal static class RegistryPage
     <div class="dialog-body"><p id="delete-target"></p><p id="delete-help" class="muted"></p><p id="delete-error" class="notice error" hidden role="alert"></p></div>
     <footer class="dialog-foot"><button data-close autofocus>取消</button><button id="commit" class="destructive">确认删除</button></footer>
   </dialog>
-</main><script>{{Script}}</script></body></html>
+</main>
+{{(mistakes ? ConsoleLayout.ImagePreview : "")}}
+<script>{{Script}}</script></body></html>
 """, ConsoleLayout.MediaType);
     }
 }

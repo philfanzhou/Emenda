@@ -11,6 +11,12 @@ Administrators enter at `/admin`. All four pages share a session.
 | `/admin/callers` | Manage caller credentials and extraction-operation grants. |
 
 Both registries use exact student IDs, a newest-first order and 20 rows per page.
+In a mistake detail, expand **记录信息** to see identifiers and review metadata.
+Select a question image, crop or source page to preview it. **查看原图** loads
+the original at its native size. Scroll inside the image, select **适应窗口**
+to fit it again, or use **关闭预览** or Escape to return to the same record.
+On narrow screens, **查看任务列表** opens the task picker above the grading
+workspace, and caller credentials are displayed as labeled records.
 
 ## Configuration
 
@@ -220,6 +226,12 @@ deployment profile. No insecure random source is used.
 
 
 ## Testing
+
+With Node.js, `playwright-core` on the Node module search path and its Chromium
+installed (or `CHROMIUM_PATH` pointing to a Chromium executable), run
+`node --test script/verification/admin-preview.cjs`. The browser regression
+exercises original-image load failure and retry, scrolling, fit-to-window,
+both dismissal controls and focus restoration at desktop and phone widths.
 
 `AdminConsoleEndpointTests`, `DynamicCallerStoreTests` and
 `ProductCallerAuthenticationTests` cover the unconfigured console, real
