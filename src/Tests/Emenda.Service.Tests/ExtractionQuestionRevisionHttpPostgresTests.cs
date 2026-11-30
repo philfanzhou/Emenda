@@ -26,7 +26,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
@@ -34,11 +34,11 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             job.Questions[0].Question with { Id = Guid.NewGuid(), QuestionNumber = n.ToString(),
                 Statement = $"Question {n}", Outcome = "correct", StudentAnswer = "2" })).ToList();
         var route = $"/api/intake/extractions/{job.Id}/questions";
-        var baseline = await service.ReviseAsync(access, job.Id,
-            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "32 question baseline", questions));
+        var baseline = await database.AdoptWorksheetAsync(service, access, job.Id,
+            new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), job.Version, "32 question baseline", questions));
         var missed = questions[0] with { Id = Guid.NewGuid(), QuestionNumber = "33", Statement = "Missed question 33" };
-        var request = new ExtractionRevisionRequest(Guid.NewGuid(), baseline.Version, "Add missed question 33", [.. questions, missed]);
-        var added = await service.ReviseAsync(access, job.Id, request);
+        var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), baseline.Version, "Add missed question 33", [.. questions, missed]);
+        var added = await database.AdoptWorksheetAsync(service, access, job.Id, request);
         var item = added.Questions.Single(q => q.Question.Id == missed.Id).ItemId!.Value;
         Assert.Equal(33, added.Questions.Count);
         Assert.Equal(baseline.Questions.Select(q => (q.Question.Id, q.ItemId)),
@@ -46,7 +46,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var reviewed = await caller.PostAsJsonAsync($"{route}/{missed.Id}/review",
             new ExtractionReviewRequest(added.Version, item, (int)ReviewStatus.Confirmed, "teacher", null));
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
-        var replay = await service.ReviseAsync(access, job.Id, request);
+        var replay = await database.AdoptWorksheetAsync(service, access, job.Id, request);
         Assert.Equal(added.Version, replay.Version);
         Assert.Equal(item, replay.Questions.Single(q => q.Question.Id == missed.Id).ItemId);
         await using var db = database.CreateContext();
@@ -65,12 +65,12 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
     }
 
     [Fact]
-    public async Task GroupedResult_ListsMistakesAndUnknownJudgments_AndLegacyCorrectionKeepsKnownGrades()
+    public async Task GroupedResult_ListsMistakesAndUnknownJudgmentsByGrade()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
@@ -79,12 +79,9 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var correct = first with { Id = Guid.NewGuid(), Statement = "Answered correctly", Outcome = "correct" };
         var unknown = first with { Id = Guid.NewGuid(), Statement = "No student answer", Outcome = "unknown", StudentAnswer = null };
         var root = $"/api/intake/extractions/{job.Id}";
-        var revised = await service.ReviseAsync(access, job.Id,
-            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Mixed grades", [first, correct, unknown, second]));
-        var legacy = first with { Grade = null, Explanation = "Old Portal correction" };
-        var corrected = await service.ReviseQuestionAsync(access, job.Id, first.Id,
-            new ExtractionQuestionRevisionRequest(Guid.NewGuid(), revised.Version, "No grade in old contract", legacy));
-        Assert.Equal(6, corrected.Question!.Question.Grade);
+        var revised = await database.AdoptWorksheetAsync(service, access, job.Id,
+            new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), job.Version, "Mixed grades", [first, correct, unknown, second]));
+        var math = revised.Questions.Single(q => q.Question.Id == first.Id);
         var response = await DataAsync<JsonElement>(await caller.GetAsync(root + "/summary"));
         var groups = response.GetProperty("groups").EnumerateArray().ToArray();
         Assert.Equal(new[] { 6, 8 }, groups.Select(g => g.GetProperty("summary").GetProperty("grade").GetInt32()));
@@ -105,7 +102,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             Assert.Equal(HttpStatusCode.OK, (await caller.GetAsync(image)).StatusCode);
         }
         await using var db = database.CreateContext();
-        Assert.Equal(6, (await db.MistakeItems.SingleAsync(i => i.Id == corrected.Question.ItemId)).Grade);
+        Assert.Equal(6, (await db.MistakeItems.SingleAsync(i => i.Id == math.ItemId)).Grade);
     }
 
     [Theory]
@@ -123,13 +120,13 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
         var drafts = job.Questions.Select(q => q.Question with { Subject = subject }).ToList();
-        var revised = await service.ReviseAsync(access, job.Id,
-            new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Set canonical curriculum subject", drafts));
+        var revised = await database.AdoptWorksheetAsync(service, access, job.Id,
+            new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), job.Version, "Set canonical curriculum subject", drafts));
         var grouped = await DataAsync<JsonElement>(await caller.GetAsync($"/api/intake/extractions/{job.Id}/summary"));
         var summary = Assert.Single(grouped.GetProperty("groups").EnumerateArray()).GetProperty("summary");
         Assert.Equal(subject, summary.GetProperty("subject").GetInt32());
@@ -141,12 +138,12 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
     }
 
     [Fact]
-    public async Task RetiredCorrection_PreservesConfirmedContentAndOtherSubjects()
+    public async Task RemovedCorrectionRoute_PreservesConfirmedContentAndOtherSubjects()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         var target = job.Questions[0];
         var other = job.Questions[1];
         var detailRoute = $"/api/mistakes/{target.ItemId}";
@@ -182,11 +179,8 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal((int)ReviewStatus.Confirmed, confirmed.GetProperty("reviewStatus").GetInt32());
         Assert.Equal("", confirmed.GetProperty("rootCause").GetString());
         Assert.Equal(pending.GetProperty("content").GetRawText(), confirmed.GetProperty("content").GetRawText());
-        var request = new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Change confirmed answer",
-            target.Question with { StudentAnswer = "4" });
-        using var retired = await caller.PutAsJsonAsync(route, request);
-        Assert.Equal(HttpStatusCode.Gone, retired.StatusCode);
-        Assert.Contains("manual_revision_retired", await retired.Content.ReadAsStringAsync());
+        using var retired = await caller.PutAsJsonAsync(route, new { question = target.Question with { StudentAnswer = "4" } });
+        Assert.Equal(HttpStatusCode.NotFound, retired.StatusCode);
         var full = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal(job.Version, full.Version);
         Assert.Equal(QuestionState(job.Questions), QuestionState(full.Questions));
@@ -203,7 +197,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var anonymous = factory.CreateClient(new() { AllowAutoRedirect = false });
         using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
         var session = await factory.SeedSessionAsync(admin);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         var target = job.Questions[0];
         var detail = $"/api/mistakes/{target.ItemId}";
         var originalAnalysis = (await DataAsync<JsonElement>(await caller.GetAsync(detail))).GetProperty("content").GetRawText();
@@ -273,7 +267,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         var target = job.Questions[0];
         var route = $"/api/intake/extractions/{job.Id}/questions/{target.Question.Id}/adjust";
         var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), job.Version, target.ItemId!.Value, "请把验算也裁进来");
@@ -302,7 +296,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         var (target, other) = (job.Questions[0], job.Questions[1]);
         var root = $"/api/intake/extractions/{job.Id}/questions/{target.Question.Id}";
         var request = new ExtractionMistakeRemovalRequest(job.Version, target.ItemId!.Value, (int)ReviewStatus.PendingReview);
@@ -341,7 +335,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
@@ -349,7 +343,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var root = $"/api/intake/extractions/{job.Id}";
         var correct = math.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "Visible answer 2 matches" };
 
-        var collected = await service.ReviseQuestionAsync(access, job.Id, math.Question.Id,
+        var collected = await database.AdoptQuestionAsync(service, access, job.Id, math.Question.Id,
             new(Guid.NewGuid(), job.Version, "Seed collected question", correct with { IncludedByRequest = true }));
 
         Assert.Equal(math.ItemId, collected.Question!.ItemId);
@@ -378,7 +372,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = Caller(factory);
-        var job = await SeedAsync(factory);
+        var job = await SeedAsync(factory, database);
         var route = $"/api/intake/extractions/{job.Id}/reanalyze";
         var request = new ExtractionReanalysisRequest(Guid.NewGuid(), job.Version,
             "第二页没有新题，" + ExtractionHostFixture.ControlledAnalysis.NothingToChange, [2]);
@@ -417,7 +411,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         return client;
     }
 
-    private static async Task<ExtractionJobView> SeedAsync(ExtractionHostFixture factory)
+    private static async Task<ExtractionJobView> SeedAsync(ExtractionHostFixture factory, PostgresTestDatabase database)
     {
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
@@ -426,7 +420,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             [new() { ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() }]));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(access, queued.Id);
-        return await service.ReviseAsync(access, job.Id, new(Guid.NewGuid(), job.Version, "Add another subject",
+        return await database.AdoptWorksheetAsync(service, access, job.Id, new(Guid.NewGuid(), job.Version, "Add another subject",
             [job.Questions[0].Question, job.Questions[0].Question with { Id = Guid.NewGuid(), Subject = 3, Statement = "Private other-subject question" }]));
     }
 

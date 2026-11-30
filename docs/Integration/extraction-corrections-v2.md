@@ -1,17 +1,14 @@
-# 纠偏、建议与补图 v2
+# 试卷分析、建议与补图
 
-现行 v5 合同已停用本文所述手动写入。单题和整组 PUT、采纳建议时提交自定义题目列表均返回 HTTP 410。业务端和管理后台通过单题 `adjust` 或整卷 `reanalyze` 提交提示。下文保留 v2 历史行为。
-
-
-机器合同：`GET /contracts/emenda-extraction-v2.json`。v1 的发布字节不变，响应带 v2 后继链接。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
+现行机器契约为 [emenda-extraction-v6](emenda-extraction-v6.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
 
 ## 版本与裁图
 
-保留原图、已接受补图和题目/错题稳定 ID。当前判为 `incorrect`、判为 `unknown`（无法判断）或主动收录（`includedByRequest: true`）的题都算错题：识别完成时就有待审核条目和正式裁图（跨页题各部分按阅读顺序），用同样的「确认错题 / 不是错题 / 修改」处理，没有单独的「待判定」类型：AI 拿不准的题也是错题，计入总题数，同时截图并生成待审核条目，由人确认或用「不是错题」删除；漏掉的错题用「补充分析提示」补回，重复同一提示不会再建第二条。结果概览的 `incorrect` 计数只数判为 incorrect 的题，界面上的错题数取 `mistakeCount`，等于错题清单里的题数，包含主动收录的正确题。此规则上线前已完成的上传，无法判断的题要等下一次重建结果（单题修改、调整、补充分析等）才生成裁图和条目；当时因改判为 unknown 而被系统自动驳回的条目，届时重新变为待审核（审核人驳回的不变）；「不是错题」原样重发其他题，不会给它们生成没有裁图的条目。其他正确、撤回、删除项没有正式裁图。主动收录只能用于判为 `correct` 的题：判定和依据保持不变，同样生成待审核条目，按正常流程确认；清单中计一道错题，原作答仍保留「正确」。为 false 时字段省略。当前题目的各部分按阅读顺序返回。
+保留原图、已接受补图和题目/错题稳定 ID。当前判为 `incorrect`、判为 `unknown`（无法判断）或主动收录（`includedByRequest: true`）的题都算错题：识别完成时就有待审核条目和正式裁图（跨页题各部分按阅读顺序），用同样的「确认错题 / 不是错题 / 修改」处理，没有单独的「待判定」类型：AI 拿不准的题也是错题，计入总题数，同时截图并生成待审核条目，由人确认或用「不是错题」删除；漏掉的错题用「补充分析提示」补回，重复同一提示不会再建第二条。结果概览的 `incorrect` 计数只数判为 incorrect 的题，界面上的错题数取 `mistakeCount`，等于错题清单里的题数，包含主动收录的正确题。此规则上线前已完成的上传，无法判断的题要等下一次重建结果（单题调整、补充分析等）才生成裁图和条目；当时因改判为 unknown 而被系统自动驳回的条目，届时重新变为待审核（审核人驳回的不变）；「不是错题」原样重发其他题，不会给它们生成没有裁图的条目。其他正确、撤回、删除项没有正式裁图。主动收录只能用于判为 `correct` 的题：判定和依据保持不变，同样生成待审核条目，按正常流程确认；清单中计一道错题，原作答仍保留「正确」。为 false 时字段省略。当前题目的各部分按阅读顺序返回。
 
 正式发布使旧几何退役：旧版本/裁图 GET 返回 `410 version_retired`。同键重放仍返回当次接受的版本号，但已过期时 `superseded=true`，题目为空/null；再读取当前任务。版本列表只留操作者、原因、模型、请求键和时间。禁止恢复旧版本几何。
 
-局部改框使用 [单题 PUT](extraction-question-revision.md)；整组 PUT 仅由拥有全集的 BFF 合成。整卷题数没有固定上限；保留图片数、尺寸、每题区域与字节预算。
+局部裁图问题通过单题调整提交提示。整卷题数没有固定上限；保留图片数、尺寸、每题区域与字节预算。
 
 ## 自然语言建议
 
@@ -34,13 +31,13 @@ UUID 和版本必须换成当前读出的真实值，不可用示例写业务数
 
 生成只创建持久候选，不写正式裁图、不创建错题、不修改审核。`GET .../{id}/proposals` 列出未处理建议，`GET .../{id}/proposals/{proposalId}` 读候选或终态回执。`Generating` 进行中重发原请求不会重复推理；租约过期后同键可有限重试。新一轮使用新请求键和 `previousProposalId`，继承同范围的未处理候选。不同题目的候选可并存；正式版本变化后都失效。
 
-`POST .../{id}/proposals/{proposalId}/adopt`：`{requestKey,expectedVersion,questions?}`。可选 `questions` 用于微调候选框与内容；局部采纳由服务端合成全集，保持其他题和审核不变。返回接受版本回执；只有这一步生成正式裁图及错题，仍不代表教师确认。`POST .../discard` 丢弃并清空候选几何；重复丢弃幂等。过期、外部任务/题/原图、越范围 ID 和同键变载荷被拒绝。
+`POST .../{id}/proposals/{proposalId}/adopt`：`{requestKey,expectedVersion}`。服务端读取已存储的候选结果。局部采纳由服务端合成全集，保持其他题和审核不变。返回接受版本回执；只有这一步生成正式裁图及错题，仍不代表教师确认。`POST .../discard` 丢弃并清空候选几何；重复丢弃幂等。过期、外部任务/题/原图、越范围 ID 和同键变载荷被拒绝。
 
 ## 单题调整（直接生效）
 
 `POST .../{id}/questions/{questionId}/adjust`：`{requestKey,expectedVersion,itemId,instruction}`。对应门户「调整」：针对一道**待审核**错题，用一句话说明怎么改；AI 读取该任务全部原图，结果校验通过后直接发布，不经过建议/采纳。`instruction` 去除首尾空白后 1–2000 字。BFF 先校验学生及该题学科权限；调整不能改变学科，因此不会越出已授权范围。
 
-成功返回 `200`，`data` 同单题 PUT 回执：`{id,studentId,version,question}`。题目 ID、错题 ID、题号和年级不变（题号、年级用单题 PUT 修改），仍为 `PendingReview`；版本号加一。被替换且不再有引用的裁图进入回收队列；其他题、原图和共享图片不动。同键同载荷重放返回原回执，不重新推理、不重复写入，也不会冲掉之后的确认；同键不同载荷 `409 request_payload_conflict`。
+成功返回 `200`，`data`  为 `{id,studentId,version,question}`。题目 ID、错题 ID、题号和年级不变，仍为 `PendingReview`；版本号加一。被替换且不再有引用的裁图进入回收队列；其他题、原图和共享图片不动。同键同载荷重放返回原回执，不重新推理、不重复写入，也不会冲掉之后的确认；同键不同载荷 `409 request_payload_conflict`。
 
 推理前、发布时（与确认审核同一把任务锁、同一事务）都检查：目标题仍被收录，绑定的错题仍属于该学生、该任务、该题和学科，且仍为 `PendingReview`。确认审核不推进版本号，因此 AI 运行期间被确认、删除或换绑时返回 `409`，不发布调整；为此生成的新裁图立即回收。原图超过 30 张（补图累积）时，先发送该题所在原图，其余按顺序补足 30 张。
 
@@ -86,7 +83,7 @@ The success receipt is `{jobId,studentId,questionId,itemId,version,cleanupComple
 | 状态 | `errorCode` | 情况 |
 |---|---|---|
 | 400 | `invalid_request` | 缺字段、提示为空或超过 2000 字、`allowedSubjects` 为空或含 1–9 以外的值 |
-| 422 | `reanalysis_out_of_scope` | 待审核条目会因此不再收录（撤回请用「不是错题」或单题 PUT）；修改后或新增的题不在 `allowedSubjects` 内 |
+| 422 | `reanalysis_out_of_scope` | 待审核条目会因此不再收录（撤回请用「不是错题」）；修改后或新增的题不在 `allowedSubjects` 内 |
 | 422 | `clarification_required` | 新题覆盖某道现有题某个区域超过该区域面积的 20%（可能是同一道题被重复识别）；修改后的题新覆盖另一题区域超过 20%（规则同单题调整）；两道题内容完全相同 |
 | 409 | `version_conflict` / `review_conflict` / `request_payload_conflict` / `processing_in_progress` | 版本过期或推理期间任务变化；任务正在识别中；要修改的错题已被确认；同键不同载荷 |
 | 404 | `not_found` | 任务不属于调用方 |
@@ -100,7 +97,7 @@ The success receipt is `{jobId,studentId,questionId,itemId,version,cleanupComple
 
 `POST .../{id}/questions/{questionId}/supplements/{supplementId}/images` 使用 multipart：`requestKey`、`expectedVersion`、`itemId` 和重复 `images`/`images[]` 文件。每次最多 30 张，JPEG/PNG、每张 15 MiB，遵循初次上传的像素与总字节限制。绑定原任务、原题及原错题；原始字节相同则复用，新增原图追加到任务来源。
 
-上传中断后，用原请求键及完全相同的顺序/字节重发，恢复未完成对象，不新建题。接受后保留同一错题、清除待补提示并继续待审核；用 AI 建议或单题 PUT 更新分组。`GET .../supplements/{supplementId}` 可读补图请求/接受回执。不同操作者的准入由 BFF 校验真实学生/学科权限，不能因为客户端持有 ID 就放行。
+上传中断后，用原请求键及完全相同的顺序/字节重发，恢复未完成对象，不新建题。接受后保留同一错题、清除待补提示并继续待审核；通过补充分析提示或 AI 建议更新分组。`GET .../supplements/{supplementId}` 可读补图请求/接受回执。不同操作者的准入由 BFF 校验真实学生/学科权限，不能因为客户端持有 ID 就放行。
 
 ## 运维迁移
 

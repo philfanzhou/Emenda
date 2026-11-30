@@ -118,13 +118,6 @@ public static partial class ExtractionEndpoints
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service,
                 Emenda.Database.MistakeDbContext db, Emenda.Domain.Services.IMistakeDomainService mistakes, CancellationToken ct) =>
                 await ReviewAsync(http, administrator, id, questionId, service, db, mistakes, ct));
-        IResult ManualRevisionRetired(HttpContext http)
-        {
-            _ = Access(http, administrator);
-            return Error("manual_revision_retired", StatusCodes.Status410Gone);
-        }
-        group.MapPut("/{id:guid}/questions", ManualRevisionRetired);
-        group.MapPut("/{id:guid}/questions/{questionId:guid}", ManualRevisionRetired);
         MapCorrectionRoutes(group, images, administrator);
     }
 

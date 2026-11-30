@@ -6,25 +6,23 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    private sealed record ProposalAcceptance(Guid Id, string Hash);
-
     public async Task<ExtractionProposalAdoptionView> AdoptProposalAsync(ExtractionAccess access, Guid id, Guid proposalId,
         ExtractionProposalAdoptionRequest request, CancellationToken ct = default)
     {
         if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 1 || proposalId == Guid.Empty)
             throw new ExtractionException("invalid_request");
-        if (request.Questions is not null) throw new ExtractionException("manual_revision_retired", 410);
+        // Existing adoption receipts include this null field in their hash.
+        var hash = Payload.HashJson(new { proposalId, request = new { request.RequestKey, request.ExpectedVersion, questions = (object?)null } });
         var accepted = await ReviseCoreAsync(access, id,
-            new(request.RequestKey, request.ExpectedVersion, "adopt_proposal", []), null, ct,
-            new(proposalId, Payload.HashJson(new { proposalId, request })));
+            new(request.RequestKey, request.ExpectedVersion, "adopt_proposal", [], hash, "proposal"), null, ct, proposalId);
         await CollectJobAsync(id, ct);
         return new(proposalId, id, request.RequestKey, accepted.Version, accepted.Superseded);
     }
 
     private static async Task<List<ExtractionQuestionDraft>> ProposalRevisionAsync(MistakeDbContext db, Guid jobId,
-        int version, ExtractionSnapshot prior, ProposalAcceptance acceptance, CancellationToken ct)
+        int version, ExtractionSnapshot prior, Guid proposalId, CancellationToken ct)
     {
-        var proposal = await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == acceptance.Id && p.JobId == jobId, ct)
+        var proposal = await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == jobId, ct)
             ?? throw new ExtractionException("not_found", 404);
         if (proposal.Status != "Pending" || proposal.ExpectedVersion != version)
             throw new ExtractionException("proposal_not_pending", 409);

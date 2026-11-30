@@ -109,7 +109,7 @@ public sealed class ImageVariantWorkflowPostgresTests
         await Backlog(db).RunOnceAsync(64, default);
         var old = job.Questions.Single(q => q.Images.Count > 0);
         var oldCrop = old.Images[0].Path;
-        var revised = await service.ReviseQuestionAsync(Caller, job.Id, old.Question.Id, new(Guid.NewGuid(), job.Version, "Narrow",
+        var revised = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, new(Guid.NewGuid(), job.Version, "Narrow",
             old.Question with { Regions = [old.Question.Regions[0] with { X1 = .5 }, .. old.Question.Regions.Skip(1)] }));
         var replacement = revised.Question!.Images[0].Path;
         Assert.NotEqual(oldCrop, replacement);

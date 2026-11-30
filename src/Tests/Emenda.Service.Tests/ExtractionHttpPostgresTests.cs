@@ -57,12 +57,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(picture.DetailUrl, picture.DisplayUrl);
         using var enlarged = await caller.GetAsync(picture.FullscreenUrl);
         Assert.Equal("image/jpeg", enlarged.Content.Headers.ContentType?.MediaType);
-        var crop = new ExtractionRevisionRequest(Guid.NewGuid(), result.Version, "Narrow the crop",
-            [question with { Regions = [question.Regions.Single() with { X1 = .5 }] }]);
-        var route = $"/api/intake/extractions/{job.Id}/questions";
         using var anonymousAdmin = factory.CreateClient(new() { AllowAutoRedirect = false });
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymousAdmin.PutAsJsonAsync(route, crop)).StatusCode);
-        Assert.Equal(HttpStatusCode.Gone, (await caller.PutAsJsonAsync(route, crop)).StatusCode);
         var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), result.Version, result.Questions.Single().ItemId!.Value,
             ExtractionHostFixture.ControlledAnalysis.AdjustAnswer);
         var adjust = $"/admin/api/extractions/{job.Id}/questions/{question.Id}/adjust";
@@ -87,13 +82,13 @@ public sealed class ExtractionHttpPostgresTests
             var client = prefix.StartsWith("/admin") ? admin : caller;
             foreach (var suffix in new[] { "questions", $"questions/{question.Id}" })
             {
-                using var retired = await client.PutAsJsonAsync($"{prefix}/{job.Id}/{suffix}", crop);
-                Assert.Equal(HttpStatusCode.Gone, retired.StatusCode);
-                Assert.Contains("manual_revision_retired", await retired.Content.ReadAsStringAsync());
+                using var retired = await client.PutAsJsonAsync($"{prefix}/{job.Id}/{suffix}", new { questions = new[] { question } });
+                Assert.Equal(HttpStatusCode.NotFound, retired.StatusCode);
             }
             using var overridden = await client.PostAsJsonAsync($"{prefix}/{job.Id}/proposals/{Guid.NewGuid()}/adopt",
-                new ExtractionProposalAdoptionRequest(Guid.NewGuid(), result.Version, [question]));
-            Assert.Equal(HttpStatusCode.Gone, overridden.StatusCode);
+                new { requestKey = Guid.NewGuid(), expectedVersion = result.Version, questions = new[] { question } });
+            Assert.Equal(HttpStatusCode.BadRequest, overridden.StatusCode);
+            Assert.Contains("invalid_request", await overridden.Content.ReadAsStringAsync());
         }
         var revised = await Data<ExtractionQuestionRevisionView>(await admin.PostAsJsonAsync(adjust, request));
         Assert.Equal(result.Version + 1, revised.Version);
@@ -206,7 +201,7 @@ public sealed class ExtractionHttpPostgresTests
         var ownerAccess = new ExtractionAccess("http-tests", "http-tests");
         var initial = await service.GetAsync(ownerAccess, job.Id);
         var first = initial.Questions.Single().Question;
-        var mixed = await service.ReviseAsync(ownerAccess, job.Id, new(Guid.NewGuid(), initial.Version, "Mixed worksheet",
+        var mixed = await database.AdoptWorksheetAsync(service, ownerAccess, job.Id, new(Guid.NewGuid(), initial.Version, "Mixed worksheet",
             [first, first with { Id = Guid.NewGuid(), Statement = "Second question", Regions = [first.Regions[0] with { X1 = .5 }] }]));
         var retained = mixed.Questions[0];
         using var owner = factory.CreateClient();

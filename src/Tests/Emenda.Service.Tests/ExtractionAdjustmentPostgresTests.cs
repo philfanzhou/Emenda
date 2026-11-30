@@ -177,7 +177,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         var q12 = job.Questions[0];
         var page2 = job.Sources[1].Id;
         // q12 already shares 30% of q13's region (page 2, y 0–.5) before the adjustment.
-        var shared = await service.ReviseQuestionAsync(Caller, job.Id, q12.Question.Id, new(Guid.NewGuid(), job.Version, "Shared band",
+        var shared = await db.AdoptQuestionAsync(service, Caller, job.Id, q12.Question.Id, new(Guid.NewGuid(), job.Version, "Shared band",
             q12.Question with { Regions = [q12.Question.Regions[0], new(page2, 0, .35, 1, 1)] }));
         var version = shared.Version;
         analyzer.Revise = q => [q with { Regions = [q.Regions[0], new(page2, 0, .3, 1, 1)] }];

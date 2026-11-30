@@ -66,8 +66,8 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |
 | GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
-| PUT | `/{id}/questions` | 已停用，返回 410 `manual_revision_retired` |
-| PUT | `/{id}/questions/{questionId}` | 已停用，返回 410 `manual_revision_retired` |
+| POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
+| POST | `/{id}/reanalyze` | 提交提示，重新分析整卷 |
 
 管理员在 `/admin/extractions` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
 
@@ -80,15 +80,13 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 历史对象盘点与清理使用 `AWSSDK.S3 4.0.102.1` 的版本分页接口，同时处理版本标记和删除标记；避免 MinIO 7.0.0 枚举器漏页。其余对象操作仍用原 MinIO 适配器。沿用现有 endpoint、密钥与 path-style 配置，并查询桶实际 region 后签名；不新增部署配置。枚举失败或分页不完整不返回成功，删除仍逐精确键、逐版本进行。
 
-学生或管理该学生的老师、助教重裁时，由业务后端根据任务实际关联的 `studentId` 和目标题学科校验当前用户权限，服务密钥不发给浏览器。单题入口提交 `{requestKey,expectedVersion,reason,question}`，`question.id` 必须与路径一致；只提交该题的完整内容及全部区域，不需提交其他学科。服务端从当前版本合成完整修订，其他题和审核结果不变。响应为 `{success:true,data:{id,studentId,version,question}}`，其中 `question` 为包含 `question/itemId/itemDeleted/images` 的目标题视图。同一错题保留原 `itemId`，保存裁切不等于确认；确认应使用返回的新版本调用审核接口。
-
-同键、同目标和同内容重放返回首次接受的目标版本，不覆盖后来修改；更换操作、目标或内容时返回 `409 request_payload_conflict`。新请求使用过期版本返回 `409 version_conflict`；不存在、撤回或其他调用方的目标返回 404。改判正确或无法判断沿用历史 `Rejected` 表示退出错题审核，不产生补图任务。新增漏题、合并或拆分仍使用完整集合接口，由 BFF 在服务端读取并保留未涉及题目，禁止将按学科筛选的列表当作全集提交。完整调用示例见 [单题纠偏](../Integration/extraction-question-revision.md)。
+业务后端按任务实际关联的 `studentId` 和目标题学科校验权限。单题提示请求包含 `requestKey`、`expectedVersion`、`itemId` 和 `instruction`。确认审核时使用返回的新版本。
 
 schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。`CleanupLegacyObjects=false` 默认不删存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
 
 管理页「试卷分析」（`/admin/extractions`）按学生查询上传任务，对照原图、裁图和版本回执核对结果。任务完成后，在「重新分析」中输入提示并提交到 `POST /{id}/reanalyze`。对于已有的待审核错题，在「修改这道题」中输入提示并提交到 `POST /{id}/questions/{questionId}/adjust`。两者发布 AI 分析结果，页面随后重新读取当前任务。
 
-机器接口与管理接口均已停用手动题目写入。历史建议仍可按服务端存储的候选原样采纳；附带自定义题目列表的采纳请求返回 410。
+采纳建议时仅提交 `requestKey` 和 `expectedVersion`，服务端发布已存储的 AI 候选结果。
 
 同键同内容上传不会重复建题；同键不同学生、年级或有序图片内容返回 409 `source_conflict`。修订同 requestKey 同载荷重放接受版本，不同载荷 409 `request_payload_conflict`；版本过期 409 `version_conflict`。失败重试 UUID 持久保留，重复该 UUID 不增加任务。
 

@@ -70,8 +70,8 @@ public sealed class ExtractionDeletionPostgresTests
         Assert.Equal("Pending", receipt.Status);
         Assert.Equal(receipt, await service.DeleteAsync(Admin, job.Id));
         Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(Admin, job.Id))).Status);
-        Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.ReviseAsync(Admin, job.Id,
-            new(Guid.NewGuid(), job.Version, "Late correction", [first.Question])))).Status);
+        Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.AdoptProposalAsync(Admin, job.Id, Guid.NewGuid(),
+            new(Guid.NewGuid(), job.Version)))).Status);
         Assert.Empty(await service.ListAsync(Admin, "student"));
 
         await service.RunCleanupAsync();
