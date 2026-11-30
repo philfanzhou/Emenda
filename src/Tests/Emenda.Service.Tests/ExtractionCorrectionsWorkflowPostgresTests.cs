@@ -294,7 +294,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         using var image = new ImageMagick.MagickImage(ExtractionHttpPostgresTests.TestPng());
         image.Resize(20, 10);
         image.Colorize(new ImageMagick.MagickColor((byte)(n * 40), 20, 40), new ImageMagick.Percentage(100));
-        return new() { FileName = "page.png", ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };
+        return new() { ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };
     }
 
     private sealed class Analyzer : IQuestionAnalysisClient

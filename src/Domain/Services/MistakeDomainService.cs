@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging;
 using Emenda.Domain.Models;
 using Emenda.Domain.Repositories;
 
@@ -25,8 +24,7 @@ public class MistakeDomainService : IMistakeDomainService
     public MistakeDomainService(
         IMistakeItemRepository mistakeItemRepository,
         IProcessLogRepository processLogRepository,
-        IUnitOfWork unitOfWork,
-        ILogger<MistakeDomainService> logger)
+        IUnitOfWork unitOfWork)
     {
         _items = mistakeItemRepository;
         _logs = processLogRepository;
@@ -51,7 +49,7 @@ public class MistakeDomainService : IMistakeDomainService
         return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size);
     }
 
-    public async Task<MistakeItemModel?> ReviewMistakeItemAsync(Guid id, int reviewStatus, string? reviewerId, string? rootCause, int? grade = null, int? subject = null, string? reviewReason = null)
+    public async Task<MistakeItemModel?> ReviewMistakeItemAsync(Guid id, int reviewStatus, string? reviewerId, string? rootCause, int? grade = null, int? subject = null)
     {
         var item = await _items.GetByIdAsync(id);
         if (item == null) return null;
@@ -65,8 +63,6 @@ public class MistakeDomainService : IMistakeDomainService
         {
             throw new MistakeValidationException("审核结果只能是确认或退回");
         }
-
-        if (reviewReason?.Length > 2000) throw new MistakeValidationException("审核说明最多2000个字符");
 
         item.ReviewStatus = reviewStatus;
         item.ReviewerId = reviewerId;
@@ -90,9 +86,7 @@ public class MistakeDomainService : IMistakeDomainService
         var action = confirmed
             ? ProcessAction.ReviewConfirmed
             : ProcessAction.ReviewRejected;
-        var detail = confirmed
-            ? "Mistake item confirmed"
-            : string.IsNullOrWhiteSpace(reviewReason) ? "Mistake item rejected" : "Mistake item rejected: " + reviewReason;
+        var detail = confirmed ? "Mistake item confirmed" : "Mistake item rejected";
 
         await AddLogAsync(item.Id, action, detail, item.StudentId);
         await _unitOfWork.SaveChangesAsync();

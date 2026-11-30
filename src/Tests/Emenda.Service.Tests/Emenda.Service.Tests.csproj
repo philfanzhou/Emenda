@@ -21,7 +21,6 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <InternalsVisibleTo Include="Emenda.Provider.Tests" />
   </ItemGroup>
 
   <ItemGroup>

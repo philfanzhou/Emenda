@@ -57,7 +57,7 @@ public static partial class ExtractionEndpoints
             || !Guid.TryParse(form["requestKey"], out var key) || !Guid.TryParse(form["itemId"], out var item)
             || !int.TryParse(form["expectedVersion"], NumberStyles.None, CultureInfo.InvariantCulture, out var version))
             throw new ExtractionException("invalid_request");
-        var images = await ReadImagesAsync(form, "supplement", ct);
+        var images = await ReadImagesAsync(form, ct);
         return new(key, version, item, images);
     }
 }

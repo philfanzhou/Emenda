@@ -357,7 +357,7 @@ public sealed class ExtractionDeletionPostgresTests
         using var image = new ImageMagick.MagickImage(ExtractionHttpPostgresTests.TestPng());
         image.Resize(20, 10);
         image.Colorize(new ImageMagick.MagickColor((byte)(n * 23), 40, 80), new ImageMagick.Percentage(100));
-        return new() { FileName = "synthetic.png", ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };
+        return new() { ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };
     }
 
     private sealed class Analyzer(int count, Func<Task>? before = null) : IQuestionAnalysisClient

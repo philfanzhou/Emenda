@@ -135,8 +135,7 @@ public class LocalFileOssService : IOssService
             {
                 ObjectPath = relativePath,
                 Size = fi.Length,
-                LastModified = fi.LastWriteTimeUtc,
-                IsZombie = false
+                LastModified = fi.LastWriteTimeUtc
             });
         }
 

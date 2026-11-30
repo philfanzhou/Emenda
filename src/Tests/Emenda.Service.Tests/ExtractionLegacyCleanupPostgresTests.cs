@@ -260,7 +260,7 @@ public sealed class ExtractionLegacyCleanupPostgresTests
 
     private static async Task<ExtractionJobView> SubmitAsync(ExtractionService service)
     {
-        var image = new ExtractionImage { FileName = "synthetic.png", ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() };
+        var image = new ExtractionImage { ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() };
         var staged = await service.SubmitImagesAsync(Caller, "student", [image]);
         await service.RunQueuedAsync(default);
         return await service.GetAsync(Caller, staged.Id);
