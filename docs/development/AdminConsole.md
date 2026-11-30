@@ -1,15 +1,16 @@
 # Admin Console
 
-Emenda standalone deployments ship a built-in admin console at `GET /admin`: a
-server-rendered page whose only sign-in is the **SignaCore hosted login**
-(authorization-code + PKCE through the official `SignaCore.Client.AspNetCore`
-package, the same integration pattern as Lexarbor and Doctheca). After signing
-in with an account that carries the configured role (default `admin`), the
-console displays and manages the caller credentials
-(`X-Emenda-Api-Key`) that calling systems use against `/api/*`.
+The built-in console supports standard OpenID Connect and the SignaCore hosted login.
+Administrators enter at `/admin`. All four pages share a session.
 
-The console is part of every Emenda deployment; it becomes usable once the SignaCore
-hosted-login settings are configured.
+| Page | Operations |
+|---|---|
+| `/admin` | Browse uploaded worksheets by student ID, open the grading workspace, delete a task and inspect its cleanup receipt. Confirmed mistakes survive task deletion. |
+| `/admin/mistakes` | Search mistakes across callers, inspect answers, reviewer, evidence and images, and delete a mistake with its process logs. |
+| `/admin/extractions` | Review and correct question groups and regions, request AI corrections or supplements, inspect version history, and retry failed jobs. |
+| `/admin/callers` | Manage caller credentials and extraction-operation grants. |
+
+Both registries use exact student IDs, a newest-first order and 20 rows per page.
 
 ## Configuration
 
@@ -18,17 +19,37 @@ wired through `start.sh`):
 
 | Key | Required | Purpose |
 |---|---|---|
-| `Emenda:Admin:Oidc:Authority` | yes | SignaCore base URI, e.g. `http://192.168.55.10:5002` |
-| `Emenda:Admin:Oidc:ClientId` | yes | The Confidential application's AppId registered in SignaCore |
+| `Emenda:Admin:Oidc:Provider` | no | `Standard` for OIDC discovery and code flow. The compatibility default is `SignaCore`. |
+| `Emenda:Admin:Oidc:RoleClaim` | no | Standard provider's ID-token claim name, such as `role` (default) or `roles`. |
+| `Emenda:Admin:Oidc:Authority` | yes | Provider issuer URL, including its tenant or realm path where applicable |
+| `Emenda:Admin:Oidc:ClientId` | yes | Confidential web application's registered client ID |
 | `Emenda:Admin:Oidc:ClientSecret` | yes | The application's client secret |
 | `Emenda:Admin:Oidc:RedirectUri` | yes | Exact callback, `<origin>/admin/auth/oidc/callback` |
 | `Emenda:Admin:Oidc:PostLogoutRedirectUri` | yes | `<origin>/admin/auth/oidc/logout/return` (same origin as the redirect) |
-| `Emenda:Admin:RequiredRole` | no | Role claim required in the access token (default `admin`) |
+| `Emenda:Admin:RequiredRole` | no | Required role value. Defaults to `admin`. |
 | `Emenda:Security:DynamicCallers:Path` | no | Dynamic caller file path (default `./data/emenda-callers.json`; `start.sh` pins `/app/data/emenda-callers.json`) |
 
 Missing Oidc keys never block startup: the public API keeps running, `GET /admin`
 shows the not-configured card and every `/admin/auth/oidc/*` endpoint answers a
 fixed 503.
+
+### Registering a standard OIDC provider
+
+Set `Emenda__Admin__Oidc__Provider=Standard` (or `EMENDA_ADMIN_OIDC_PROVIDER=Standard`
+with `start.sh`). Register a confidential web client with authorization code,
+PKCE S256, and the `openid profile` scopes. Configure its issuer, client ID and
+secret. Register both HTTPS callback URLs from the table. Configure the provider
+to emit the required administrator role in the signed ID token for this client.
+Set `EMENDA_ADMIN_OIDC_ROLE_CLAIM=roles` if the issuer emits a `roles` array.
+When terminating HTTPS at a reverse proxy with `start.sh`, set
+`EMENDA_FORWARDED_HEADERS=true`. Have the proxy overwrite `X-Forwarded-Proto`
+and restrict direct access to the HTTP listener so the host sees the public
+HTTPS scheme when issuing the antiforgery cookie.
+
+The ASP.NET Core OIDC handler validates the provider response. Emenda checks the role
+before issuing a 30-minute server-side session. Logout ends that session and uses
+the discovered end-session endpoint with the client ID and registered return URI
+when the provider offers RP-initiated logout.
 
 ### Registering SignaCore
 
@@ -183,7 +204,7 @@ operations access.
   (`emendaAdminSession`); access/ID tokens and the client secret stay
   server-side, and administrator passwords are only entered on SignaCore's
   own page.
-- A session may only be established when the validated access token carries
+- In SignaCore mode a session may only be established when the validated access token carries
   the required role; every other outcome (denial, exception, timeout) fails
   closed.
 - Session-authenticated unsafe methods require the antiforgery pair
@@ -192,7 +213,7 @@ operations access.
 - The console page sends `Cache-Control: no-store`; created keys are shown
   once and never persisted in the browser.
 
-Both admin pages call logout with `fetch`. The host response writer returns
+The admin pages call logout with `fetch`. In SignaCore mode the host response writer returns
 `200 {"logoutUrl":"..."}` containing the SDK-verified prepared-logout destination;
 the browser must navigate to it at the top level. Returning the SDK's default
 302 here would redirect the fetch across origins instead of completing browser
@@ -218,7 +239,6 @@ and host instances, deletion tombstones, failed-write consistency, and explicit
 503 responses without static fallback for missing/corrupt state. Missing-file
 and complete-volume loss tests also assert that management cannot bootstrap
 over lost revocations. Tests pin direct-edit/repair restart requirements.
-No real OIDC server is used: seeded session tickets replace hosted login and
-the test backchannel rejects network access. The hosted-login protocol remains
-owned by the official package and must be verified against SignaCore at
-deployment time.
+Standard-provider tests use local discovery, signing keys and a token endpoint
+to exercise the authorization code exchange, role gate, CSRF enforcement and
+logout. SignaCore tests use seeded session tickets and a controlled backchannel.

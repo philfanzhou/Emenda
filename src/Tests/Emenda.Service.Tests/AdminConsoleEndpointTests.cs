@@ -25,7 +25,7 @@ namespace Emenda.Service.Tests;
 /// ticket (CSRF-protected caller management that immediately drives the
 /// product caller authentication).
 /// </summary>
-public sealed class AdminConsoleEndpointTests
+public sealed partial class AdminConsoleEndpointTests
 {
     private const string CallerName = "admin-console-tests";
     private const string CallerKey = "admin-console-test-api-key-0123456789";
@@ -389,6 +389,7 @@ public sealed class AdminConsoleEndpointTests
         "Emenda__Security__Callers__0__ApiKey",
         "Emenda__Security__DynamicCallers__Path",
         "Emenda__Admin__Oidc__Authority",
+        "Emenda__Admin__Oidc__Provider",
         "Emenda__Admin__Oidc__ClientId",
         "Emenda__Admin__Oidc__ClientSecret",
         "Emenda__Admin__Oidc__RedirectUri",
@@ -451,7 +452,8 @@ public sealed class AdminConsoleEndpointTests
             Path.Combine(Path.GetTempPath(), $"emenda-admin-tests-{Guid.NewGuid():N}");
 
         public AdminConsoleWebApplicationFactory(
-            bool configured = false, bool initializeStore = true, string? callerState = null, HttpMessageHandler? backchannel = null)
+            bool configured = false, bool initializeStore = true, string? callerState = null, HttpMessageHandler? backchannel = null,
+            bool standard = false)
         {
             _configured = configured;
             _backchannel = backchannel;
@@ -465,15 +467,16 @@ public sealed class AdminConsoleEndpointTests
             Environment.SetEnvironmentVariable("Emenda__Security__DynamicCallers__Path",
                 configured ? Path.Combine(_dataRoot, "emenda-callers.json") : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__Authority",
-                configured ? "http://127.0.0.1:5111" : null);
+                standard ? TestOidcProvider.Issuer : configured ? "http://127.0.0.1:5111" : null);
+            Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__Provider", standard ? "Standard" : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__ClientId",
                 configured ? "emenda-admin-console-tests" : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__ClientSecret",
                 configured ? "test-secret-value" : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__RedirectUri",
-                configured ? "http://127.0.0.1:5010/admin/auth/oidc/callback" : null);
+                standard ? "https://localhost/admin/auth/oidc/callback" : configured ? "http://127.0.0.1:5010/admin/auth/oidc/callback" : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__PostLogoutRedirectUri",
-                configured ? "http://127.0.0.1:5010/admin/auth/oidc/logout/return" : null);
+                standard ? "https://localhost/admin/auth/oidc/logout/return" : configured ? "http://127.0.0.1:5010/admin/auth/oidc/logout/return" : null);
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__Emenda",
                 "Host=127.0.0.1;Port=5432;Database=emenda_admin_tests;Username=emenda;Password=admin-tests-only");
@@ -509,6 +512,9 @@ public sealed class AdminConsoleEndpointTests
                     Path.Combine(dataRoot, "oss")));
                 if (_configured)
                 {
+                    if (_backchannel is TestOidcProvider provider)
+                        services.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
+                            "Emenda.OpenIdConnect", options => options.BackchannelHttpHandler = provider);
                     // Keep the hosted-login backchannel away from any real network: the
                     // seeded ticket path never performs discovery, but a stray call must
                     // not hang the test host.

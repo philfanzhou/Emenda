@@ -29,6 +29,12 @@ public static class MistakeImageEndpoints
         http.Response.Headers.XContentTypeOptions = "nosniff";
         var caller = http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] as string;
         if (string.IsNullOrWhiteSpace(caller)) return Error("caller_required", 401);
+        return await ReadImageCoreAsync(new ExtractionAccess(caller, caller), id, index, size, db, oss, extraction, loggers, ct);
+    }
+
+    internal static async Task<IResult> ReadImageCoreAsync(ExtractionAccess access, Guid id, int index, string? size,
+        MistakeDbContext db, IOssService oss, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
+    {
         if (ImageVariants.Normalize(size) is not { } display) return Error("invalid_size", 400);
         try
         {
@@ -39,7 +45,6 @@ public static class MistakeImageEndpoints
             if (item.SourceKind == MistakeSource.Extraction)
             {
                 if (MistakeSource.ExtractionJobId(item) is not { } jobId) return Error("not_found", 404);
-                var access = new ExtractionAccess(caller, caller);
                 ExtractionJobView job;
                 try { job = await extraction.GetAsync(access, jobId, ct); }
                 catch (ExtractionException missing) when (missing.Status == 404)

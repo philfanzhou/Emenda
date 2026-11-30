@@ -119,6 +119,8 @@ docker run -d \
   -e Emenda__Security__DynamicCallers__Path="/app/data/emenda-callers.json" \
   -e Emenda__Admin__RequiredRole="${EMENDA_ADMIN_REQUIRED_ROLE:-admin}" \
   -e Emenda__Admin__Oidc__Authority="${EMENDA_ADMIN_AUTHORITY:-}" \
+  -e Emenda__Admin__Oidc__Provider="${EMENDA_ADMIN_OIDC_PROVIDER:-SignaCore}" \
+  -e Emenda__Admin__Oidc__RoleClaim="${EMENDA_ADMIN_OIDC_ROLE_CLAIM:-role}" \
   -e Emenda__Admin__Oidc__ClientId="${EMENDA_ADMIN_CLIENT_ID:-}" \
   -e Emenda__Admin__Oidc__ClientSecret="${EMENDA_ADMIN_CLIENT_SECRET:-}" \
   -e Emenda__Admin__Oidc__RedirectUri="${EMENDA_ADMIN_REDIRECT_URI:-}" \
