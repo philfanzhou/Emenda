@@ -1185,7 +1185,7 @@
         }
       ],
       "post": {
-        "description": "Append JPEG/PNG originals to the same item, with requestKey, expectedVersion, itemId and ordered-byte hash binding. Retry partial storage with the same payload/key. Original sources are deduplicated and accepted sources retained permanently. The same question/item remains PendingReview; use AI suggestion or partial revision to update the visible grouping.",
+        "description": "Append JPEG/PNG originals to the same item, with requestKey, expectedVersion, itemId and ordered-byte hash binding. Retry partial storage with the same payload/key. Original sources are deduplicated and accepted sources retained permanently. The same question/item remains PendingReview; use an AI suggestion or a single-question adjustment to update the visible grouping.",
         "responses": {
           "200": {
             "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
@@ -2001,7 +2001,7 @@
         }
       ],
       "post": {
-        "description": "Append JPEG/PNG originals to the same item, with requestKey, expectedVersion, itemId and ordered-byte hash binding. Retry partial storage with the same payload/key. Original sources are deduplicated and accepted sources retained permanently. The same question/item remains PendingReview; use AI suggestion or partial revision to update the visible grouping.",
+        "description": "Append JPEG/PNG originals to the same item, with requestKey, expectedVersion, itemId and ordered-byte hash binding. Retry partial storage with the same payload/key. Original sources are deduplicated and accepted sources retained permanently. The same question/item remains PendingReview; use an AI suggestion or a single-question adjustment to update the visible grouping.",
         "responses": {
           "200": {
             "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
@@ -2204,77 +2204,6 @@
                     1
                   ],
                   "description": "PendingReview."
-                }
-              }
-            }
-          }
-        }
-      },
-      "QuestionRevision": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "type": "object",
-              "required": [
-                "requestKey",
-                "expectedVersion",
-                "reason",
-                "question"
-              ],
-              "properties": {
-                "requestKey": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "expectedVersion": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "reason": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
-                },
-                "question": {
-                  "$ref": "#/components/schemas/Question"
-                }
-              }
-            }
-          }
-        }
-      },
-      "ExtractionRevision": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "type": "object",
-              "required": [
-                "requestKey",
-                "expectedVersion",
-                "reason",
-                "questions"
-              ],
-              "properties": {
-                "requestKey": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "expectedVersion": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "reason": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2000
-                },
-                "questions": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Question"
-                  }
                 }
               }
             }
@@ -2633,7 +2562,7 @@
             "nullable": true,
             "minimum": 1,
             "maximum": 12,
-            "description": "Content grade independent of the student. Absent means unknown when reading and preserves an existing grade for direct corrections."
+            "description": "Content grade independent of the student. Absent means unknown when reading and preserves an existing grade for single-question adjustments."
           },
           "statement": {
             "type": "string",

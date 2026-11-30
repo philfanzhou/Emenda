@@ -53,15 +53,10 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
             .GetProperty("items").EnumerateArray());
         Assert.Empty((await DataAsync(await foreign.GetAsync($"/api/mistakes/by-upload/{item.SourceUploadId}")))
             .GetProperty("items").EnumerateArray());
-        Assert.Single((await DataAsync(await owner.GetAsync($"{route}/process-logs"))).GetProperty("logs").EnumerateArray());
-        Assert.Empty((await DataAsync(await foreign.GetAsync($"{route}/process-logs"))).GetProperty("logs").EnumerateArray());
 
         Assert.Equal(HttpStatusCode.NotFound, (await foreign.PutAsJsonAsync(route, new { grade = 5 })).StatusCode);
         var deniedDelete = await DataAsync(await foreign.DeleteAsync(route));
         Assert.False(deniedDelete.GetProperty("success").GetBoolean());
-        var deniedLog = await DataAsync(await foreign.PostAsJsonAsync($"{route}/process-logs",
-            new { studentId = Student, action = 1, details = "foreign write" }));
-        Assert.False(deniedLog.GetProperty("success").GetBoolean());
 
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PutAsJsonAsync(route,
             new { studentId = "retargeted-student" })).StatusCode);

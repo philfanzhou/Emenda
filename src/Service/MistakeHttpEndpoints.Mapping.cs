@@ -80,17 +80,4 @@ public static partial class MistakeHttpEndpoints
         return new MistakeContentDto(1, Text("statement"), Text("studentAnswer"), Text("referenceAnswer"),
             Text("explanation"), Text("evidence"), points, images);
     }
-
-    private static ProcessLogDto ToDto(ProcessLogModel log)
-    {
-        return new ProcessLogDto
-        {
-            Id = log.Id.ToString(),
-            MistakeItemId = log.MistakeItemId.ToString(),
-            Action = (ProcessAction)log.Action,
-            Details = log.Details ?? string.Empty,
-            CreatedAt = FormatCreatedAt(log.CreatedAt),
-            StudentId = log.StudentId ?? string.Empty
-        };
-    }
 }

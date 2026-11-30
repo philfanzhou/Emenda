@@ -226,54 +226,6 @@ public class MistakeDomainServiceTests
         _mockItemRepo.Verify(x => x.GetListAsync("", 0, 0, 0, 1, 100), Times.Once);
     }
 
-    // === LogMistakeProcess 补充测试 ===
-
-    [Fact]
-    public async Task LogMistakeProcessAsync_WhenItemExists_ShouldReturnTrue()
-    {
-        var itemId = Guid.NewGuid();
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(new MistakeItemModel { Id = itemId });
-
-        var result = await _service.LogMistakeProcessAsync(itemId, "student-1", ProcessAction.Analyzed, "Analysis complete");
-
-        result.Should().BeTrue();
-        _mockLogRepo.Verify(x => x.AddAsync(It.Is<ProcessLogModel>(log =>
-            log.MistakeItemId == itemId &&
-            log.Action == (int)ProcessAction.Analyzed &&
-            log.Details == "Analysis complete"), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task LogMistakeProcessAsync_WhenItemNotExists_ShouldReturnFalse()
-    {
-        var itemId = Guid.NewGuid();
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync((MistakeItemModel?)null);
-
-        var result = await _service.LogMistakeProcessAsync(itemId, "student-1", ProcessAction.Analyzed, "test");
-
-        result.Should().BeFalse();
-        _mockLogRepo.Verify(x => x.AddAsync(It.IsAny<ProcessLogModel>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    // === GetMistakeProcessHistory 补充测试 ===
-
-    [Fact]
-    public async Task GetMistakeProcessHistoryAsync_ShouldReturnLogs()
-    {
-        var itemId = Guid.NewGuid();
-        var logs = new List<ProcessLogModel>
-        {
-            new() { Id = Guid.NewGuid(), MistakeItemId = itemId, Action = (int)ProcessAction.Created },
-            new() { Id = Guid.NewGuid(), MistakeItemId = itemId, Action = (int)ProcessAction.ReviewConfirmed }
-        };
-        _mockLogRepo.Setup(x => x.GetByMistakeItemIdAsync(itemId)).ReturnsAsync(logs);
-
-        var result = await _service.GetMistakeProcessHistoryAsync(itemId);
-
-        result.Should().HaveCount(2);
-    }
-
-
     // === DeleteMistakeItem 补充测试 ===
 
     [Fact]
