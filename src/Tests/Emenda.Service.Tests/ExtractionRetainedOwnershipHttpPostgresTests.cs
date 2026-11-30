@@ -128,11 +128,12 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         Assert.Null(await repository.GetByIdAsync(item.Id));
         Assert.False(await repository.UpdateAsync(tracked));
         Assert.False(await repository.DeleteAsync(item.Id));
-        Assert.False(await repository.ExistsBySourceUploadIdAsync(item.SourceUploadId));
+        Assert.Empty(await repository.GetBySourceUploadIdAsync(item.SourceUploadId));
         Assert.NotNull(await repository.GetByIdAsync(legacy.Id));
         Assert.Equal(legacy.Id, Assert.Single(await db.MistakeItems.ToListAsync()).Id);
         db.CallerScope = "http-tests";
         Assert.NotNull(await repository.GetByIdAsync(item.Id));
+        Assert.Equal(item.Id, Assert.Single(await repository.GetBySourceUploadIdAsync(item.SourceUploadId)).Id);
     }
 
     private static async Task<MistakeItemEntity> SeedAsync(PostgresTestDatabase database, bool archived, string owner)

@@ -83,13 +83,13 @@ textarea { min-height:60px; resize:vertical; }
 </style>
 </head>
 <body>
-{{ConsoleLayout.Header(intake: true)}}
+{{ConsoleLayout.Header("/admin/extractions")}}
 <main id="main-content">
   <div id="message" class="notice" role="status" aria-live="polite" hidden></div>
   <section id="login" class="panel login-hero" hidden>
     <h2>管理员登录</h2>
-    <p id="loginHelp">使用现有 SignaCore 管理员会话，原图与纠偏操作仅对管理员开放。</p>
-    <a class="button" href="/admin/auth/oidc/start?returnUrl=%2Fadmin%2Fextractions" target="_blank" rel="noopener">在新标签使用 SignaCore 登录</a>
+    <p id="loginHelp">登录后可查看试卷原图、审核判题结果和修改分组。</p>
+    <a class="button primary" href="/admin/auth/oidc/start?returnUrl=%2Fadmin%2Fextractions" target="_blank" rel="noopener">在新标签登录</a>
     <button id="checkSession" type="button">重新检查会话</button>
   </section>
   <div id="console" hidden>
@@ -206,7 +206,7 @@ textarea { min-height:60px; resize:vertical; }
       if (!response.data || !response.data.authenticated) { showLogin(); return; }
       state.authenticated = true; $('who').textContent = response.data.username || '管理员'; $('login').hidden = true; $('console').hidden = false; $('logout').hidden = false;
       await loadList();
-    } catch (error) { showLogin(error.status === 503 ? '管理端未配置 SignaCore，暂时无法使用。' : '无法恢复管理员会话：' + error.message); }
+    } catch (error) { showLogin(error.status === 503 ? '管理端尚未配置统一身份登录。' : '无法恢复管理员会话：' + error.message); }
   }
   $('checkSession').onclick = checkSession;
   $('logout').onclick = async function () {
@@ -224,6 +224,11 @@ textarea { min-height:60px; resize:vertical; }
     if (hasUnsavedDraft()) { event.preventDefault(); event.returnValue = ''; }
   });
   let listEpoch = 0;
+  const entry = new URLSearchParams(location.search);
+  let linkedJob = entry.get('job');
+  state.filter = (entry.get('studentId') || '').slice(0,36);
+  state.page = Math.max(1, Math.min(Number.parseInt(entry.get('page'), 10) || 1, 100000));
+  $('filterStudent').value = state.filter;
   async function loadList(refreshDetail = true) {
     if (state.busy) return;
     const epoch = ++listEpoch;
@@ -234,12 +239,14 @@ textarea { min-height:60px; resize:vertical; }
       const body = await request(ROOT + '/summary?' + query);
       if (epoch !== listEpoch) return;
       if (!body.data.items.length && state.page > 1) {
-        state.page--; await loadList(refreshDetail); return;
+        state.page = 1; await loadList(refreshDetail); return;
       }
       state.list = body.data.items; renderList();
       $('listMessage').textContent = state.list.length ? '' : '未找到入库任务。';
       $('previous').disabled = state.page <= 1; $('next').disabled = !body.data.nextPage; $('pageLabel').textContent = '第 ' + state.page + ' 页';
-      if (!state.list.some(job => job.id === state.selectedId)) {
+      if (linkedJob) {
+        const id = linkedJob; linkedJob = null; await selectJob(id);
+      } else if (!state.list.some(job => job.id === state.selectedId)) {
         if (state.list.length) await selectJob(state.list[0].id);
         else {
           stopPolling(); state.loading++; state.selectedId = null; state.job = null;
@@ -801,7 +808,7 @@ textarea { min-height:60px; resize:vertical; }
     }); history.append(list);
     root.append(history);
   }
-  const authErrors = { signInFailed:'登录失败，请重新登录。', notAdmin:'当前账户没有管理员权限。', identityUnavailable:'无法连接 SignaCore，请稍后重试。' };
+  const authErrors = { signInFailed:'登录失败，请重新登录。', notAdmin:'当前账户没有管理员权限。', identityUnavailable:'无法连接身份服务，请稍后重试。' };
   const authError = new URLSearchParams(location.search).get('authError'); if (authError) notice('message', authErrors[authError] || '登录失败。', 'error');
   checkSession();
 })();

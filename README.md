@@ -33,10 +33,11 @@ with `./start.sh` (or the same environment variables):
 | `EMENDA_API_KEY` | yes | Per-caller credential value (`Emenda__Security__Callers__0__ApiKey`) |
 | `EMENDA_CALLER_NAME` | no | Stable caller name for audit and the intake idempotency namespace (default `platform`) |
 | `OSS_INTERNAL_ENDPOINT` / `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` / `OSS_BUCKET_NAME` / `OSS_PUBLIC_BASE_URL` | yes | S3-compatible object storage (`Oss__*`) |
-| `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` / `EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI` | no | SignaCore hosted login for the admin console (`Emenda__Admin__Oidc__*`) |
+| `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` / `EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI` | no | Identity provider and registered callbacks for the admin console (`Emenda__Admin__Oidc__*`) |
+| `EMENDA_ADMIN_OIDC_PROVIDER` / `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | Use `Standard` for a general OIDC provider. Existing deployments default to `SignaCore`. The standard ID-token role claim defaults to `role`. |
 
-The optional **admin console** at `GET /admin` uses SignaCore administrator login and
-manages dynamic credentials. Before a **new installation**, explicitly initialize the
+The **admin console** at `GET /admin` lists upload jobs and mistakes, supports exact
+student ID filters, detail and deletion, and manages caller credentials. Before a **new installation**, explicitly initialize the
 persistent caller file with `./start.sh --init-callers` using the same image/data mount as
 the service, then run `./start.sh`. Initialization never overwrites an existing file.
 Missing or invalid configured credential state fails closed with HTTP 503; restore lost
@@ -57,7 +58,7 @@ pending-review items only for source-backed incorrect attempts. It supports one 
 with multiple questions and one question spanning multiple images. Correct and unknown
 results remain available without creating mistakes.
 
-The desktop SignaCore workspace **错题入库** at `/admin/extractions` lists client-submitted jobs and provides original-image region
+The **试卷纠偏** workspace at `/admin/extractions` lists client-submitted jobs and provides original-image region
 editing, grouping and judgment correction, version history and explicit failed-job retry.
 The feature defaults off; see [Automatic extraction](docs/modules/AutomaticExtraction.md)
 and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before enabling it.

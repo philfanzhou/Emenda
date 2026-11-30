@@ -49,6 +49,7 @@ public static class AdminConsoleRegistration
         var settings = AdminConsoleSettings.Read(configuration);
         services.AddSingleton(settings);
         if (!settings.Available) return services;
+        if (settings.StandardOidc) return StandardOidc.Add(services, settings);
 
         services.AddSignaCoreHostedLogin(options =>
         {
