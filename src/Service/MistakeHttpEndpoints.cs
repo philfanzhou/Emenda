@@ -72,7 +72,7 @@ public static partial class MistakeHttpEndpoints
         [FromQuery] int size,
         IMistakeDomainService mistakeService)
     {
-        (page, size) = NormalizePage(page, size);
+        (page, size) = MistakeListPaging.Normalize(page, size);
 
         var (items, totalCount) = await mistakeService.GetMistakeItemListAsync(
             studentId ?? string.Empty,
@@ -85,15 +85,12 @@ public static partial class MistakeHttpEndpoints
         return MistakeHttpResponse.Ok(BuildPageResult(items, totalCount, page, size));
     }
 
-    private static (int Page, int Size) NormalizePage(int page, int size) =>
-        (Math.Max(1, page), size <= 0 ? 10 : Math.Min(size, 100));
-
     private static PageMetaDto PageMeta(int page, int size, int totalCount) => new()
     {
         Page = page,
         Size = size,
         TotalCount = totalCount,
-        TotalPages = (totalCount + size - 1) / size
+        TotalPages = MistakeListPaging.TotalPages(totalCount, size)
     };
 
     private static MistakeItemPageResult BuildPageResult(
