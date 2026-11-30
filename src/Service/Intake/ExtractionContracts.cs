@@ -60,10 +60,6 @@ public sealed record ExtractionJobView(Guid Id, string StudentId, int Grade, str
     [JsonIgnore]
     public List<ExtractionQuestionView> DismissedQuestions { get; init; } = [];
 }
-public sealed record ExtractionRevisionRequest(Guid RequestKey, int ExpectedVersion, string Reason,
-    List<ExtractionQuestionDraft> Questions);
-public sealed record ExtractionQuestionRevisionRequest(Guid RequestKey, int ExpectedVersion, string Reason,
-    ExtractionQuestionDraft Question);
 public sealed record ExtractionQuestionRevisionView(Guid Id, string StudentId, int Version,
     ExtractionQuestionView? Question)
 {
@@ -91,8 +87,8 @@ public sealed record ExtractionProposalView(Guid Id, Guid JobId, Guid RequestKey
 {
     public ExtractionProposalRequest? Request { get; init; }
 }
-public sealed record ExtractionProposalAdoptionRequest(Guid RequestKey, int ExpectedVersion,
-    List<ExtractionQuestionDraft>? Questions = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ExtractionProposalAdoptionRequest(Guid RequestKey, int ExpectedVersion);
 public sealed record ExtractionProposalAdoptionView(Guid Id, Guid JobId, Guid RequestKey, int Version, bool Superseded);
 public sealed record ExtractionReviewRequest(int ExpectedVersion, Guid ItemId, int ReviewStatus,
     string ReviewerId, string? ReturnReason);

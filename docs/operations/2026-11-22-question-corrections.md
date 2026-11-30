@@ -12,7 +12,7 @@
 | #21 当前裁图与回收 | 仅当前错题产图；共享区域复用；旧快照/日志/检查点退役；上传前登记；持久回收与退避；对象引用数据库栅栏；S3 内容版本删除 | 明确确认存量范围后，部署迁移并核对 S3 实际回收及待重试数 |
 | #22 解除整卷题数上限 | 两端和分发补丁移除 32 题限制；40 题顺序保留；32→33 幂等添加且仅一次确认；截断拒绝 | 部署分析器上的真实 40 题试卷，以及门户 PR !328 的画框添第 33 题并单次确认 |
 
-机器合同升级为 [emenda-extraction-v2.json](../Integration/emenda-extraction-v2.json)，发布过的 v1 字节未修改。完整调用和行为变化见 [纠偏与补图](../Integration/extraction-corrections-v2.md)、[单题 PUT](../Integration/extraction-question-revision.md)。
+机器合同升级为 [emenda-extraction-v2.json](../Integration/emenda-extraction-v2.json)，发布过的 v1 字节未修改。完整调用和行为变化见 [纠偏与补图](../Integration/extraction-corrections-v2.md)。
 
 ## 验证证据
 

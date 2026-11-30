@@ -28,7 +28,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         var (q12, q13) = (job.Questions[0], job.Questions[1]);
         var item = q12.ItemId!.Value;
         // Question 12 continues onto page 2, which question 13 also uses; one extra page was supplied for 12 only.
-        var multipart = await service.ReviseQuestionAsync(Caller, job.Id, q12.Question.Id, new(Guid.NewGuid(), job.Version,
+        var multipart = await db.AdoptQuestionAsync(service, Caller, job.Id, q12.Question.Id, new(Guid.NewGuid(), job.Version,
             "continues on page 2", q12.Question with { Regions = [q12.Question.Regions[0], new(job.Sources[1].Id, 0, .5, 1, 1)] }));
         var supplement = await service.RequestSupplementAsync(Caller, job.Id, q12.Question.Id,
             new(Guid.NewGuid(), multipart.Version, item, "请补拍验算"));
@@ -190,7 +190,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         await using (var context = db.CreateContext()) Assert.False(await context.MistakeItems.AnyAsync());
 
         // Rebuilding the snapshot crops it and creates its pending item.
-        var revised = await service.ReviseQuestionAsync(Caller, job.Id, q13.Question.Id,
+        var revised = await db.AdoptQuestionAsync(service, Caller, job.Id, q13.Question.Id,
             new(Guid.NewGuid(), removed.Version, "题干补全", after.Question with { Statement = "Question 13 in full" }));
         var collected = revised.Question!;
         Assert.NotNull(collected.ItemId);
@@ -218,7 +218,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
 
         // A rebuild that leaves question 13 unchanged still crops it and reopens the same item for review.
         var unchanged = Assert.Single((await service.GetAsync(Caller, job.Id)).Questions).Question;
-        var rebuilt = await service.ReviseAsync(Caller, job.Id, new(Guid.NewGuid(), removed.Version, "重建", [unchanged]));
+        var rebuilt = await db.AdoptWorksheetAsync(service, Caller, job.Id, new(Guid.NewGuid(), removed.Version, "重建", [unchanged]));
         var view = Assert.Single(rebuilt.Questions);
         Assert.Equal(q13.ItemId, view.ItemId);
         Assert.True(await db.Files.ObjectExistsAsync(Assert.Single(view.Images).Path));

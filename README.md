@@ -66,9 +66,9 @@ and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before
 ### HTTP contracts
 
 The lifecycle contract is [mistake-http-v12](docs/Integration/mistake-http-v12.json) and the
-extraction contract is [emenda-extraction-v5](docs/Integration/emenda-extraction-v5.json);
+extraction contract is [emenda-extraction-v6](docs/Integration/emenda-extraction-v6.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
-documents (`mistake-http-v1` through `v11`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v4`) stay available as historical versions.
+documents (`mistake-http-v1` through `v11`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v5`) stay available as historical versions.
 
 ### Conversation collection retired (schema v31, contract v11)
 
@@ -129,7 +129,7 @@ Schema v20 adds persistent AI proposals, original-question supplements and crop 
 Only current incorrect items have formal crops; originals and accepted supplements stay.
 Old geometry, checkpoints and log crop snapshots are retired irreversibly while version
 and idempotency receipts remain. Object references are fenced against physical cleanup.
-Read [v2 corrections](docs/Integration/extraction-corrections-v2.md) before deployment:
+Read [extraction corrections](docs/Integration/extraction-corrections-v2.md) before deployment:
 the existing-data geometry migration requires a reviewed inventory and authorization,
 even when `CleanupLegacyObjects` is false. Shared test/production acceptance is separate
 from a successful build.

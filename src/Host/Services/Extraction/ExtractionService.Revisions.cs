@@ -9,40 +9,18 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    internal async Task<ExtractionJobView> ReviseAsync(ExtractionAccess access, Guid id,
-        ExtractionRevisionRequest request, CancellationToken ct = default)
-    {
-        var result = await ReviseCoreAsync(access, id, request, null, ct);
-        await CollectJobAsync(id, ct);
-        return result;
-    }
-
-    internal async Task<ExtractionQuestionRevisionView> ReviseQuestionAsync(ExtractionAccess access, Guid id,
-        Guid questionId, ExtractionQuestionRevisionRequest request, CancellationToken ct = default)
-    {
-        if (request is null || request.ExpectedVersion < 1 || request.Question is null ||
-            questionId == Guid.Empty || request.Question.Id != questionId)
-            throw new ExtractionException("invalid_request");
-        var result = await ReviseCoreAsync(access, id,
-            new(request.RequestKey, request.ExpectedVersion, request.Reason, [request.Question]), questionId, ct);
-        await CollectJobAsync(id, ct);
-        return new(result.Id, result.StudentId, result.Version,
-            result.Questions.SingleOrDefault(q => q.Question.Id == questionId)) { Superseded = result.Superseded };
-    }
+    private sealed record AnalysisRevision(Guid RequestKey, int ExpectedVersion, string Reason,
+        List<ExtractionQuestionDraft> Questions, string Hash, string Model);
 
     private async Task<ExtractionJobView> ReviseCoreAsync(ExtractionAccess access, Guid id,
-        ExtractionRevisionRequest request, Guid? questionId, CancellationToken ct, ProposalAcceptance? acceptance = null,
-        PendingTarget? pending = null)
+        AnalysisRevision request, Guid? questionId, CancellationToken ct, Guid? proposalId = null,
+        List<(Guid QuestionId, Guid ItemId)>? pending = null)
     {
-        if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 0 ||
-            string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 2000)
-            throw new ExtractionException("invalid_request");
-        // Keep existing whole-set receipts byte-compatible; bind partial receipts to their target.
-        var hash = acceptance?.Hash ?? pending?.Hash ?? (questionId.HasValue ? Payload.HashJson(new { questionId, request }) : Payload.HashJson(request));
+        var hash = request.Hash;
         await using var jobLock = await SerializeJobAsync(id, ct);
         List<ExtractionQuestionDraft> drafts;
         ExtractionJobEntity initial;
-        ExtractionSnapshot? prior;
+        ExtractionSnapshot prior;
         await using (var db = Open())
         {
             initial = await FindAsync(db, access, id, ct);
@@ -55,33 +33,31 @@ public sealed partial class ExtractionService
             await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (initial.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
             if (initial.Status is not ("Succeeded" or "Failed")) throw new ExtractionException("processing_in_progress", 409);
-            prior = initial.Version == 0 ? null : Payload.Read<ExtractionSnapshot>(
-                (await db.ExtractionRevisions.AsNoTracking().SingleAsync(r => r.JobId == id && r.Version == initial.Version, ct)).SnapshotJson);
-            if (prior is not null) prior = await WithDeletionStateAsync(db, prior, ct);
-            if (questionId.HasValue && prior?.Questions.Any(q => q.Question.Id == questionId) != true)
-                throw new ExtractionException("not_found", 404);
-            drafts = questionId.HasValue
-                ? prior!.Questions.Select(q => q.Question.Id == questionId ? request.Questions.Single() : q.Question).ToList()
-                : request.Questions;
-            if (acceptance is not null)
-                drafts = await ProposalRevisionAsync(db, id, initial.Version, prior ?? new([]), acceptance, ct);
-            else if (prior is not null && drafts is not null)
+            prior = await CurrentSnapshotAsync(db, initial, ct);
+            if (proposalId is { } candidate)
+                drafts = await ProposalRevisionAsync(db, id, initial.Version, prior, candidate, ct);
+            else
             {
-                // Legacy Portal corrections omit grade. Keep inferred grades on existing groups.
+                if (questionId.HasValue && !prior.Questions.Any(q => q.Question.Id == questionId))
+                    throw new ExtractionException("not_found", 404);
+                drafts = questionId.HasValue
+                    ? prior.Questions.Select(q => q.Question.Id == questionId ? request.Questions.Single() : q.Question).ToList()
+                    : request.Questions;
+                // Preserve inferred grades when the AI omits them.
                 var priorGrades = prior.Questions.ToDictionary(q => q.Question.Id, q => q.Question.Grade);
                 drafts = drafts.Select(q => q is not null && q.Grade is null && priorGrades.GetValueOrDefault(q.Id) is { } grade
                     ? q with { Grade = grade } : q!).ToList();
             }
-            if (prior is not null && drafts is not null && !questionId.HasValue)
+            if (!questionId.HasValue)
             {
-                // Whole-set clients cannot restate withdrawn cards from the detail response.
+                // A whole-worksheet result may omit dismissed questions.
                 var supplied = drafts.Where(q => q is not null).Select(q => q.Id).ToHashSet();
                 drafts = drafts.Concat(prior.Questions.Where(q => q.Question.Dismissed && !supplied.Contains(q.Question.Id))
                     .Select(q => q.Question)).ToList();
             }
             Rules.ValidateQuestions(drafts, Sources(initial), automatic: false);
-            var dismissed = prior?.Questions.Where(q => q.Question.Dismissed).Select(q => q.Question.Id).ToHashSet();
-            if (drafts.Any(q => q.Dismissed && dismissed?.Contains(q.Id) != true))
+            var dismissed = prior.Questions.Where(q => q.Question.Dismissed).Select(q => q.Question.Id).ToHashSet();
+            if (drafts.Any(q => q.Dismissed && !dismissed.Contains(q.Id)))
                 throw new ExtractionException("invalid_questions");
         }
         var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct);
@@ -98,12 +74,12 @@ public sealed partial class ExtractionService
         if (current.Version != request.ExpectedVersion || current.Status is not ("Succeeded" or "Failed"))
             throw new ExtractionException("version_conflict", 409);
         // Confirmation does not advance the version; recheck the live item under the shared job lock.
-        foreach (var (target, item) in pending?.Items ?? [])
-            await RequirePendingAsync(publish, current, prior!, target, item, ct);
+        foreach (var (target, item) in pending ?? [])
+            await RequirePendingAsync(publish, current, prior, target, item, ct);
         await PublishRevisionAsync(publish, current, snapshot, prior, request.RequestKey, hash,
-            access.Actor, request.Reason, "manual", ct, adjustedQuestionId: pending is null ? null : questionId);
-        if (acceptance is not null)
-            await publish.ExtractionProposals.Where(p => p.Id == acceptance.Id && p.JobId == id)
+            access.Actor, request.Reason, request.Model, ct, adjustedQuestionId: questionId);
+        if (proposalId.HasValue)
+            await publish.ExtractionProposals.Where(p => p.Id == proposalId && p.JobId == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, "Accepted"), ct);
         await tx.CommitAsync(ct);
         return await ViewAsync(publish, current, null, ct);

@@ -70,8 +70,8 @@ public sealed partial class ExtractionService
         ExtractionJobView result;
         try
         {
-            result = await ReviseCoreAsync(access, id, new(key, request.ExpectedVersion, instruction, merged), null, ct,
-                pending: new(hash, changedItems));
+            result = await ReviseCoreAsync(access, id, new(key, request.ExpectedVersion, instruction, merged, hash, analyzed.Model), null, ct,
+                pending: changedItems);
         }
         catch (ExtractionException)
         {

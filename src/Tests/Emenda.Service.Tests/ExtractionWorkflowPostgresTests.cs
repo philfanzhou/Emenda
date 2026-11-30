@@ -105,9 +105,9 @@ public sealed class ExtractionWorkflowPostgresTests
         }
         var missed = Question("incorrect", [new(job.Sources[0].Id, .5, 0, 1, 1)]) with
         { Id = Guid.NewGuid(), QuestionNumber = "33", Statement = "Question 33" };
-        var request = new ExtractionRevisionRequest(Guid.NewGuid(), 1, "Mark missed question 33", [.. job.Questions.Select(q => q.Question), missed]);
-        var updated = await service.ReviseAsync(Caller, job.Id, request);
-        var replay = await service.ReviseAsync(Caller, job.Id, request);
+        var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Mark missed question 33", [.. job.Questions.Select(q => q.Question), missed]);
+        var updated = await database.AdoptWorksheetAsync(service, Caller, job.Id, request);
+        var replay = await database.AdoptWorksheetAsync(service, Caller, job.Id, request);
         var read = await service.GetAsync(Caller, job.Id);
 
         updated.Version.Should().Be(2);
@@ -179,14 +179,14 @@ public sealed class ExtractionWorkflowPostgresTests
         }
         var oldBytes = (await service.ReadCropAsync(Admin, job.Id, q.Question.Id, 1, 0)).Bytes;
         var changed = q.Question with { Regions = [new(job.Sources[0].Id, .5, 0, 1, 1)] };
-        var request = new ExtractionRevisionRequest(Guid.NewGuid(), 1, "Fix truncated diagram", [changed]);
-        var corrected = await service.ReviseAsync(Caller, job.Id, request);
+        var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Fix truncated diagram", [changed]);
+        var corrected = await database.AdoptWorksheetAsync(service, Caller, job.Id, request);
         corrected.Version.Should().Be(2);
         corrected.Questions.Single().ItemId.Should().Be(itemId);
-        (await service.ReviseAsync(Caller, job.Id, request)).Version.Should().Be(2);
+        (await database.AdoptWorksheetAsync(service, Caller, job.Id, request)).Version.Should().Be(2);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Admin, job.Id, q.Question.Id, 1, 0))).Status.Should().Be(410);
         (await service.ReadCropAsync(Admin, job.Id, q.Question.Id, 2, 0)).Bytes.Should().NotEqual(oldBytes);
-        (await Assert.ThrowsAsync<ExtractionException>(() => service.ReviseAsync(Caller, job.Id, request with { RequestKey = Guid.NewGuid() }))).Code.Should().Be("version_conflict");
+        (await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptWorksheetAsync(service, Caller, job.Id, request with { RequestKey = Guid.NewGuid() }))).Code.Should().Be("version_conflict");
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
@@ -194,10 +194,10 @@ public sealed class ExtractionWorkflowPostgresTests
             item.RootCause.Should().BeNull();
             (await db.ProcessLogs.AnyAsync(l => l.Details!.Contains("teacher cause"))).Should().BeTrue();
         }
-        var removed = await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 2, "Merged into another collection", []));
+        var removed = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Merged into another collection", []));
         removed.Questions.Should().BeEmpty();
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Admin, job.Id, 1))).Code.Should().Be("version_retired");
-        (await service.ReviseAsync(Admin, job.Id, request)).Version.Should().Be(2, "exact request replay returns its accepted version, not latest state");
+        (await service.AdoptProposalAsync(Admin, job.Id, request.RequestKey, new(request.RequestKey, request.ExpectedVersion))).Version.Should().Be(2, "exact request replay returns its accepted version, not latest state");
     }
 
     [Fact]
@@ -212,7 +212,7 @@ public sealed class ExtractionWorkflowPostgresTests
             db.MistakeItems.Remove(await db.MistakeItems.SingleAsync());
             await db.SaveChangesAsync();
         }
-        var corrected = await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 1, "Restore crop only", [q.Question with { Explanation = "Updated" }]));
+        var corrected = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Restore crop only", [q.Question with { Explanation = "Updated" }]));
         corrected.Questions.Single().ItemDeleted.Should().BeTrue();
         corrected.Questions.Single().ItemId.Should().Be(q.ItemId);
         await using var check = database.CreateContext();
@@ -344,9 +344,9 @@ public sealed class ExtractionWorkflowPostgresTests
             item.ReviewStatus = 2; item.RootCause = "confirmed cause"; item.ReviewerId = "teacher";
             await db.SaveChangesAsync();
         }
-        var renumber = new ExtractionRevisionRequest(Guid.NewGuid(), 1, "Correct printed number",
+        var renumber = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Correct printed number",
             [question.Question with { QuestionNumber = "三、2（1）" }]);
-        var numbered = await service.ReviseAsync(Admin, job.Id, renumber);
+        var numbered = await database.AdoptWorksheetAsync(service, Admin, job.Id, renumber);
         numbered.Questions.Single().Question.Id.Should().Be(question.Question.Id);
         numbered.Questions.Single().ItemId.Should().Be(question.ItemId);
         numbered.Questions.Single().Images.Select(i => i.Path).Should().Equal(question.Images.Select(i => i.Path));
@@ -356,7 +356,7 @@ public sealed class ExtractionWorkflowPostgresTests
             item.ReviewStatus.Should().Be(2, "a printed label correction does not change the solved question");
             item.RootCause.Should().Be("confirmed cause");
         }
-        var reordered = await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 2, "Reverse reading order",
+        var reordered = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Reverse reading order",
             [numbered.Questions.Single().Question with { Regions = question.Question.Regions.AsEnumerable().Reverse().ToList() }]));
         reordered.Version.Should().Be(3);
         reordered.Questions.Single().Question.QuestionNumber.Should().Be("三、2（1）");
@@ -367,7 +367,7 @@ public sealed class ExtractionWorkflowPostgresTests
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 0))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 2))).Status.Should().Be(410);
-        (await service.ReviseAsync(Admin, job.Id, renumber)).Version.Should().Be(2);
+        (await service.AdoptProposalAsync(Admin, job.Id, renumber.RequestKey, new(renumber.RequestKey, renumber.ExpectedVersion))).Version.Should().Be(2);
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
@@ -377,7 +377,7 @@ public sealed class ExtractionWorkflowPostgresTests
     }
 
     [Fact]
-    public async Task ManualMergeAndSplit_KeepPrintedLabelsSeparateFromStableIdentity()
+    public async Task ProposalMergeAndSplit_KeepPrintedLabelsSeparateFromStableIdentity()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer(request => new("test-model", request.Images.Select((image, index) =>
@@ -393,7 +393,7 @@ public sealed class ExtractionWorkflowPostgresTests
         var target = job.Questions[0].Question;
         var joined = target with { Statement = "Complete cross-page question",
             Regions = job.Questions.SelectMany(q => q.Question.Regions).ToList() };
-        var merged = await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 1, "Confirmed continuation", [joined]));
+        var merged = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Confirmed continuation", [joined]));
         merged.Questions.Single().Question.Id.Should().Be(target.Id);
         merged.Questions.Single().Question.QuestionNumber.Should().Be("12");
         merged.Questions.Single().Question.Regions.Select(i => i.SourceId).Should().Equal(job.Sources.Select(s => s.Id));
@@ -401,7 +401,7 @@ public sealed class ExtractionWorkflowPostgresTests
             "an unknown cross-page question is a mistake with every part cropped in reading order");
         merged.Questions.Single().ItemId.Should().Be(job.Questions[0].ItemId);
         var splitId = Guid.NewGuid();
-        var split = await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 2, "Separate unrelated second page",
+        var split = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Separate unrelated second page",
             [joined with { Regions = [joined.Regions[0]] }, joined with { Id = splitId, QuestionNumber = null,
                 Statement = "Separate unknown question", Regions = [joined.Regions[1]] }]));
         split.Questions.Select(q => q.Question.Id).Should().Equal(target.Id, splitId);
@@ -411,7 +411,7 @@ public sealed class ExtractionWorkflowPostgresTests
     }
 
     [Fact]
-    public async Task InvalidManualNumbers_DoNotPublishOrMutateHistory_AndUnknownRemainsNull()
+    public async Task InvalidProposedNumbers_DoNotPublishOrMutateHistory_AndUnknownRemainsNull()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var service = Service(database, DefaultAnalyzer());
@@ -420,47 +420,15 @@ public sealed class ExtractionWorkflowPostgresTests
         draft.QuestionNumber.Should().BeNull();
         foreach (var value in new[] { "", " ", " 12", "12 ", "12\n（1）", "12\u007f1", new string('题', 65) })
         {
-            var error = await Assert.ThrowsAsync<ExtractionException>(() => service.ReviseAsync(Admin, job.Id,
+            var error = await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptWorksheetAsync(service, Admin, job.Id,
                 new(Guid.NewGuid(), 1, "Invalid label", [draft with { QuestionNumber = value }])));
             error.Code.Should().Be("invalid_questions");
         }
         (await service.GetAsync(Caller, job.Id)).Version.Should().Be(1);
-        var accepted = await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 1, "Known label",
+        var accepted = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Known label",
             [draft with { QuestionNumber = new string('题', 64) }]));
         accepted.Questions.Single().Question.QuestionNumber.Should().Be(new string('题', 64));
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
-    }
-
-    [Fact]
-    public async Task NumberlessLegacyRevisionReceipt_KeepsItsPayloadHashAndCanReplayAfterNumbering()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        var service = Service(database, DefaultAnalyzer());
-        var job = await Completed(service);
-        var q = job.Questions.Single().Question;
-        var request = new ExtractionRevisionRequest(Guid.NewGuid(), 1, "Pre-numbering correction", [q]);
-        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
-        // This is the exact pre-extension wire shape, without a questionNumber property.
-        var legacyBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            request.RequestKey, request.ExpectedVersion, request.Reason,
-            Questions = new[] { new { q.Id, q.Subject, q.Statement, q.StudentAnswer, q.ReferenceAnswer,
-                q.Explanation, q.Outcome, q.Evidence, q.Regions } }
-        }, json);
-        var legacyRequest = System.Text.Json.JsonSerializer.Deserialize<ExtractionRevisionRequest>(legacyBytes, json)!;
-        (await service.ReviseAsync(Admin, job.Id, legacyRequest)).Version.Should().Be(2);
-        await using (var db = database.CreateContext())
-        {
-            var receipt = await db.ExtractionRevisions.SingleAsync(r => r.JobId == job.Id && r.Version == 2);
-            receipt.PayloadHash.Should().Be(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(legacyBytes)),
-                "adding a missing/null optional number must not invalidate historical request receipts");
-        }
-        await service.ReviseAsync(Admin, job.Id, new(Guid.NewGuid(), 2, "Read printed label", [q with { QuestionNumber = "12" }]));
-        var replay = await service.ReviseAsync(Admin, job.Id, legacyRequest);
-        replay.Version.Should().Be(2);
-        replay.Superseded.Should().BeTrue();
-        replay.Questions.Should().BeEmpty();
-        (await service.GetAsync(Caller, job.Id)).Questions.Single().Question.QuestionNumber.Should().Be("12");
     }
 
     private static ExtractionService Service(PostgresTestDatabase database, Analyzer analyzer, LayoutClient? layout = null) =>

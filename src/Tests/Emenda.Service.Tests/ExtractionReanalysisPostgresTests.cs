@@ -302,7 +302,7 @@ public sealed class ExtractionReanalysisPostgresTests
         var job = await Completed(service);
         var q12 = job.Questions[0];
         // Marking question 12 correct rejects its item without a reviewer.
-        var corrected = await service.ReviseQuestionAsync(Caller, job.Id, q12.Question.Id, new(Guid.NewGuid(), job.Version, "判对了",
+        var corrected = await db.AdoptQuestionAsync(service, Caller, job.Id, q12.Question.Id, new(Guid.NewGuid(), job.Version, "判对了",
             q12.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "Visible answer 2 matches" }));
         Assert.Empty(corrected.Question!.Images);
         var page1 = job.Sources[0].Id;

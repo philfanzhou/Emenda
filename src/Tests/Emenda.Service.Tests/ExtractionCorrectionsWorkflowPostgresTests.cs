@@ -28,9 +28,9 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Empty(job.Questions[2].Images);
         var old = job.Questions[0];
         db.Oss.Setup(o => o.DeleteIfExistsAsync(It.IsAny<string>())).ReturnsAsync(false);
-        var correction = new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Complete second part",
+        var correction = new StoredCandidate<ExtractionQuestionDraft>(Guid.NewGuid(), job.Version, "Complete second part",
             old.Question with { Regions = [old.Question.Regions[0], old.Question.Regions[1] with { X1 = .5 }] });
-        var result = await service.ReviseQuestionAsync(Caller, job.Id, old.Question.Id, correction);
+        var result = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, correction);
         Assert.NotNull(result.Question);
         Assert.Equal(old.ItemId, result.Question.ItemId);
         Assert.Equal(old.Images[0], result.Question.Images[0]);
@@ -54,13 +54,14 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.True(await db.Files.ObjectExistsAsync(old.Images[0].Path));
         foreach (var source in job.Sources) Assert.True(await db.Files.ObjectExistsAsync(source.Path));
         var classified = correction with { RequestKey = Guid.NewGuid(), ExpectedVersion = result.Version,
-            Question = result.Question.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "Actually wrote 2" } };
-        var removed = await service.ReviseQuestionAsync(Caller, job.Id, old.Question.Id, classified);
+            Result = result.Question.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "Actually wrote 2" } };
+        var removed = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, classified);
         Assert.Empty(removed.Question!.Images);
         Assert.False(await db.Files.ObjectExistsAsync(old.Images[0].Path));
         await using var check = db.CreateContext();
         Assert.Empty((await check.MistakeItems.SingleAsync()).SourceRegions);
-        Assert.True((await service.ReviseQuestionAsync(Caller, job.Id, old.Question.Id, correction)).Superseded);
+        Assert.True((await service.AdoptProposalAsync(Caller, job.Id, correction.RequestKey,
+            new(correction.RequestKey, correction.ExpectedVersion))).Superseded);
     }
 
     [Fact]
@@ -72,14 +73,14 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         var job = await Completed(service);
         Assert.Equal(job.Questions[0].Images, job.Questions[1].Images);
         var retained = job.Questions[0].Images[0].Path;
-        var request = new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Remove one shared reference", [job.Questions[1].Question]);
-        var revised = await service.ReviseAsync(Caller, job.Id, request);
+        var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), job.Version, "Remove one shared reference", [job.Questions[1].Question]);
+        var revised = await db.AdoptWorksheetAsync(service, Caller, job.Id, request);
         Assert.True(await db.Files.ObjectExistsAsync(retained));
         await using (var context = db.CreateContext())
             await context.Database.ExecuteSqlRawAsync("CREATE FUNCTION fail_revision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected_publish_failure'; END $$; CREATE TRIGGER fail_revision BEFORE INSERT ON extraction_revision FOR EACH ROW EXECUTE FUNCTION fail_revision();");
         var changed = revised.Questions[0].Question with { Statement = "This correction must not publish",
             Regions = [revised.Questions[0].Question.Regions[0] with { X1 = .5 }] };
-        await Assert.ThrowsAnyAsync<Exception>(() => service.ReviseAsync(Caller, job.Id,
+        await Assert.ThrowsAnyAsync<Exception>(() => db.AdoptWorksheetAsync(service, Caller, job.Id,
             new(Guid.NewGuid(), revised.Version, "Fail after storage", [changed])));
         Assert.Equal(revised.Version, (await service.GetAsync(Caller, job.Id)).Version);
         Assert.True(await db.Files.ObjectExistsAsync(retained));
@@ -156,11 +157,12 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Empty((await service.GetProposalAsync(Caller, job.Id, proposal.Id)).Questions);
         Assert.Equal(refinement.Id, Assert.Single(await Service(db, analyzer).ListProposalsAsync(Caller, job.Id)).Id);
         var accept = new ExtractionProposalAdoptionRequest(Guid.NewGuid(), job.Version);
-        var overridden = accept with { Questions = [refinement.Questions.Single() with { Statement = "Client replacement" }] };
-        var rejected = await Assert.ThrowsAsync<ExtractionException>(() => service.AdoptProposalAsync(Caller, job.Id, refinement.Id, overridden));
-        Assert.Equal((410, "manual_revision_retired"), (rejected.Status, rejected.Code));
-        Assert.Equal(job.Version, (await service.GetAsync(Caller, job.Id)).Version);
         var adopted = await service.AdoptProposalAsync(Caller, job.Id, refinement.Id, accept);
+        // v5 hashed the optional Questions member even when callers omitted it.
+        var v5Hash = Payload.HashJson(new { proposalId = refinement.Id, request = new
+            { accept.RequestKey, accept.ExpectedVersion, Questions = (List<ExtractionQuestionDraft>?)null } });
+        await using (var context = db.CreateContext())
+            Assert.Equal(v5Hash, (await context.ExtractionRevisions.SingleAsync(r => r.RequestKey == accept.RequestKey)).PayloadHash);
         var replay = await service.AdoptProposalAsync(Caller, job.Id, refinement.Id, accept);
         Assert.Equal(adopted, replay);
         var read = await service.GetAsync(Caller, job.Id);
@@ -219,7 +221,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         await service.DiscardProposalAsync(Caller, job.Id, candidate.Id);
         Assert.Empty((await service.GetProposalAsync(Caller, job.Id, candidate.Id)).Questions);
         var pending = await service.GenerateProposalAsync(Caller, job.Id, request with { RequestKey = Guid.NewGuid() });
-        await service.ReviseAsync(Caller, job.Id, new(Guid.NewGuid(), job.Version, "Another correction", []));
+        await db.AdoptWorksheetAsync(service, Caller, job.Id, new(Guid.NewGuid(), job.Version, "Another correction", []));
         Assert.Equal("Expired", (await service.GetProposalAsync(Caller, job.Id, pending.Id)).Status);
         Assert.Equal(409, (await Assert.ThrowsAsync<ExtractionException>(() => service.AdoptProposalAsync(Caller, job.Id, pending.Id,
             new(Guid.NewGuid(), job.Version)))).Status);
@@ -242,7 +244,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
             return deleted;
         });
         var changed = target.Question with { Regions = [target.Question.Regions[0] with { X0 = .1 }, .. target.Question.Regions.Skip(1)] };
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ReviseQuestionAsync(Caller, job.Id,
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => database.AdoptQuestionAsync(service, Caller, job.Id,
             target.Question.Id, new(Guid.NewGuid(), job.Version, "Retire and cancel receipt", changed), cancel.Token));
         await using (var db = database.CreateContext())
         {

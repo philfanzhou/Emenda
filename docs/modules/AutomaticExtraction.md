@@ -22,7 +22,7 @@
 
 该字段为兼容性扩展，无新增数据库迁移。旧快照及已接受模型检查点缺失题号时按未知读取；未知题号序列化时省略，保留旧版无题号修订的载荷哈希与幂等身份。
 
-提取结果逐题记录内容 `grade`（1–12）；缺失表示未知。错题记录使用题目年级，未知用 `0`，不会用上传时的学生年级代替。旧 Portal 纠偏不带 `grade` 时，已有题目保留当前年级。
+提取结果逐题记录内容 `grade`（1–12）；缺失表示未知。错题记录使用题目年级，未知用 `0`，不会用上传时的学生年级代替。单题 AI 调整保留已有题目的年级。
 
 Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 English, 4 Physics, 5 Chemistry, 6 Biology, 7 History, 8 Geography, 9 Politics. Grouped responses pair those IDs with the corresponding Chinese names, including 历史/地理/政治 for 7/8/9. The AI provider must emit the same IDs; Emenda persists them without renumbering. A label or classifier correction does not automatically rewrite old task snapshots, confirmed mistakes or reviews. Historical classification corrections require inspecting their source content first.
 
@@ -66,8 +66,8 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |
 | GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
-| PUT | `/{id}/questions` | 已停用，返回 410 `manual_revision_retired` |
-| PUT | `/{id}/questions/{questionId}` | 已停用，返回 410 `manual_revision_retired` |
+| POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
+| POST | `/{id}/reanalyze` | 提交提示，重新分析整卷 |
 
 管理员在 `/admin/extractions` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
 
@@ -80,15 +80,13 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 历史对象盘点与清理使用 `AWSSDK.S3 4.0.102.1` 的版本分页接口，同时处理版本标记和删除标记；避免 MinIO 7.0.0 枚举器漏页。其余对象操作仍用原 MinIO 适配器。沿用现有 endpoint、密钥与 path-style 配置，并查询桶实际 region 后签名；不新增部署配置。枚举失败或分页不完整不返回成功，删除仍逐精确键、逐版本进行。
 
-学生或管理该学生的老师、助教重裁时，由业务后端根据任务实际关联的 `studentId` 和目标题学科校验当前用户权限，服务密钥不发给浏览器。单题入口提交 `{requestKey,expectedVersion,reason,question}`，`question.id` 必须与路径一致；只提交该题的完整内容及全部区域，不需提交其他学科。服务端从当前版本合成完整修订，其他题和审核结果不变。响应为 `{success:true,data:{id,studentId,version,question}}`，其中 `question` 为包含 `question/itemId/itemDeleted/images` 的目标题视图。同一错题保留原 `itemId`，保存裁切不等于确认；确认应使用返回的新版本调用审核接口。
-
-同键、同目标和同内容重放返回首次接受的目标版本，不覆盖后来修改；更换操作、目标或内容时返回 `409 request_payload_conflict`。新请求使用过期版本返回 `409 version_conflict`；不存在、撤回或其他调用方的目标返回 404。改判正确或无法判断沿用历史 `Rejected` 表示退出错题审核，不产生补图任务。新增漏题、合并或拆分仍使用完整集合接口，由 BFF 在服务端读取并保留未涉及题目，禁止将按学科筛选的列表当作全集提交。完整调用示例见 [单题纠偏](../Integration/extraction-question-revision.md)。
+业务后端按任务实际关联的 `studentId` 和目标题学科校验权限。单题提示请求包含 `requestKey`、`expectedVersion`、`itemId` 和 `instruction`。确认审核时使用返回的新版本。
 
 schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。`CleanupLegacyObjects=false` 默认不删存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
 
 管理页「试卷分析」（`/admin/extractions`）按学生查询上传任务，对照原图、裁图和版本回执核对结果。任务完成后，在「重新分析」中输入提示并提交到 `POST /{id}/reanalyze`。对于已有的待审核错题，在「修改这道题」中输入提示并提交到 `POST /{id}/questions/{questionId}/adjust`。两者发布 AI 分析结果，页面随后重新读取当前任务。
 
-机器接口与管理接口均已停用手动题目写入。历史建议仍可按服务端存储的候选原样采纳；附带自定义题目列表的采纳请求返回 410。
+采纳建议时仅提交 `requestKey` 和 `expectedVersion`，服务端发布已存储的 AI 候选结果。
 
 同键同内容上传不会重复建题；同键不同学生、年级或有序图片内容返回 409 `source_conflict`。修订同 requestKey 同载荷重放接受版本，不同载荷 409 `request_payload_conflict`；版本过期 409 `version_conflict`。失败重试 UUID 持久保留，重复该 UUID 不增加任务。
 
@@ -104,13 +102,13 @@ schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回�
 
 先持久绑定上传载荷，再写入并回读校验原图；存储失败可以用原 sourceKey 和原字节重新提交。后台以数据库时钟、租约、心跳、owner 和 fence 领取任务；进程中断后过期任务可重新领取，迟到 worker 不能发布。已接受布局与模型结果保存为检查点，裁剪或入库失败后重试不重新调用已经接受的模型。上游响应丢失仍可能重复推理，不承诺跨服务 exactly-once。
 
-最终错题、过程日志、题目映射、版本和任务状态在一个 PostgreSQL 事务提交。对象写入前持久登记；未发布对象由回收任务重试清理，正常重试可重建同一内容键。人工修订使用 expectedVersion、requestKey 和短事务发布。共享区域按几何与内容摘要复用；补图与审核使用同一版本锁。
+最终错题、过程日志、题目映射、版本和任务状态在一个 PostgreSQL 事务提交。对象写入前持久登记；未发布对象由回收任务重试清理，正常重试可重建同一内容键。AI 调整和建议采纳使用 expectedVersion、requestKey 和短事务发布。共享区域按几何与内容摘要复用；补图与审核使用同一版本锁。
 
 ## 验证边界
 
-使用任务自有 PostgreSQL 15 数据库验证 schema 升级、不可变历史、并发领取、载荷重放、裁剪失败恢复、人工修订、旧图读取和删除墓碑。使用受控模型验证两端 JSON 合同，不代表真实模型质量验收。实际上线还需按学科和题型人工标注，测量误收、漏收、无法判断比例、组题完整率、裁剪质量、耗时和成本。
+使用任务自有 PostgreSQL 15 数据库验证 schema 升级、不可变历史、并发领取、载荷重放、裁剪失败恢复、AI 调整与建议采纳、旧图读取和删除墓碑。使用受控模型验证两端 JSON 合同，不代表真实模型质量验收。实际上线还需按学科和题型人工标注，测量误收、漏收、无法判断比例、组题完整率、裁剪质量、耗时和成本。
 
-## 本次本地验证记录
+## 历史版本的本地验证记录
 
 - Release 构建通过，0 警告、0 错误。
 - 新能力 40 项定向测试通过：PostgreSQL 15.19 的迁移与不可变历史、异步任务与 fencing、并发重放、裁剪失败检查点恢复、纠偏与历史图片、删除墓碑、真实 Host 认证及 CSRF、客户端 wire 校验、EXIF 和整批图片预算。
