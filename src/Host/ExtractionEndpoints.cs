@@ -26,6 +26,9 @@ public static partial class ExtractionEndpoints
         services.AddSingleton<IOptions<ExtractionOptions>>(Options.Create(settings));
         services.AddHttpClient<IQuestionAnalysisClient, AiTutorQuestionClient>(client => client.Timeout = Timeout.InfiniteTimeSpan)
             .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(AiTutorQuestionClient.CreateHandler);
+        services.AddSingleton(StudentOriginalSettings.Read(configuration));
+        services.AddHttpClient<IStudentOriginals, StudentOriginalClient>().RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddScoped<ExtractionService>();
         services.AddScoped<IExtractionService>(sp => sp.GetRequiredService<ExtractionService>());
         services.AddScoped<IExtractionDeletionService>(sp => sp.GetRequiredService<ExtractionService>());

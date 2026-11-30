@@ -45,7 +45,8 @@ public sealed partial class ExtractionService
         foreach (var id in jobs) await CollectJobAsync(id, ct);
     }
 
-    private static IEnumerable<string> StorageFamily(string path) => ThumbnailHelper.GetAllThumbnailPaths(path).Prepend(path);
+    private static IEnumerable<string> StorageFamily(string path) => StudentOriginalReference.From(path) is not null
+        ? [path] : ThumbnailHelper.GetAllThumbnailPaths(path).Prepend(path);
 
     private static Task<List<string>> RetainedReferencesAsync(MistakeDbContext db, string[] paths, CancellationToken ct) =>
         db.Database.SqlQuery<string>($"""
@@ -84,12 +85,33 @@ public sealed partial class ExtractionService
         var now = await NowAsync(db, ct);
         var objects = await db.ExtractionObjects.Where(o => o.JobId == id && o.NextAttempt <= now
             && (!o.Legacy || options.Value.CleanupLegacyObjects)).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(100).ToListAsync(ct);
+        var unresolvedAttach = false;
+        if (job is not null && objects.Any(o => StudentOriginalReference.From(o.Path) is not null))
+        {
+            // Interrupted supplement uploads can have acquired the same hold before their response was saved.
+            var stages = await db.ExtractionSupplements.AsNoTracking().Where(s => s.JobId == id && s.Status == "Staging")
+                .Select(s => s.SourcesJson).ToListAsync(ct);
+            foreach (var page in stages.SelectMany(json => Sources(job, json)))
+            {
+                if (StudentOriginalReference.From(page.Path) is not { } shared) continue;
+                unresolvedAttach |= shared.Image == Guid.Empty;
+                referenced.Add(page.Path);
+            }
+        }
         foreach (var entry in objects)
         {
             ct.ThrowIfCancellationRequested();
             await using var objectTransaction = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({entry.Path},0))", ct);
             // The database triggers fence new references against this final check and deletion.
+            if (unresolvedAttach && StudentOriginalReference.From(entry.Path) is not null)
+            {
+                entry.Pending = true;
+                entry.NextAttempt = now.AddMinutes(1);
+                await db.SaveChangesAsync(ct);
+                await objectTransaction.CommitAsync(ct);
+                continue;
+            }
             if (referenced.Contains(entry.Path) ||
                 (await RetainedReferencesAsync(db, StorageFamily(entry.Path).ToArray(), ct)).Count != 0)
             {
@@ -113,7 +135,13 @@ public sealed partial class ExtractionService
             var removed = false;
             try
             {
-                if (safe && original) removed = await oss.DeleteExtractionOriginalAsync(entry.Path);
+                if (StudentOriginalReference.From(entry.Path) is { } shared && shared.Job == id && shared.Image != Guid.Empty &&
+                    (deleted || job?.StudentId == shared.Student))
+                {
+                    await SharedOriginals.ReleaseAsync(shared.Student, id, shared.Image, ct);
+                    removed = true;
+                }
+                else if (safe && original) removed = await oss.DeleteExtractionOriginalAsync(entry.Path);
                 else if (safe && derived) removed = await oss.DeleteDerivedAsync(entry.Path);
                 else logger.LogWarning("Extraction cleanup refused an out-of-scope object for {JobId}", id);
             }

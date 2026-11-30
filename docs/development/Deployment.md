@@ -28,6 +28,22 @@ runs in the default `Production` ASP.NET Core environment and keeps the dynamic 
 | Layout detection | `EMENDA_LAYOUT_ENABLED`; then `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY` (required), `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:*` ([StructaDoc](../Integration/StructaDoc.md)) |
 | Portal student assertions | `EMENDA_STUDENT_ASSERTION_ISSUER`; then `EMENDA_STUDENT_ASSERTION_AUDIENCE`, `EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE` (a PEM file; required), `EMENDA_STUDENT_ASSERTION_CALLER` (default the caller name) | `Emenda:Security:PortalStudentAssertions:0:*` ([Integration](../Integration/README.md)) |
 
+### Optional Student-managed originals
+
+Standalone installations need no Student endpoint or key. To enroll new **assertion-verified** worksheet jobs, first configure Student's shared-original endpoints, student allowlist and ADR-0014 public key ring. Then configure the existing Portal assertion and extraction capabilities and set:
+
+| `start.sh` variable | Host key under `Emenda:SharedOriginals` | Value |
+|---|---|---|
+| `EMENDA_SHARED_ORIGINALS_ENABLED` | `Enabled` | `true` enables new intake; default `false` |
+| `EMENDA_SHARED_ORIGINALS_STUDENTS` | `EnabledStudents:<index>` | Space-separated exact student IDs; no wildcards |
+| `EMENDA_SHARED_ORIGINALS_STUDENT_URL` | `StudentBaseUrl` | Trusted Student HTTPS origin; certificate must validate in the container |
+| `EMENDA_SHARED_ORIGINALS_KEY_ID` | `EmendaKeyId` | Dedicated RSA signing key's `kid` in Student's local public ring |
+| `EMENDA_SHARED_ORIGINALS_KEY_FILE` | `EmendaKeyPath` | Absolute path to a private PEM file (RSA ≥ 2048, mode 0600 in a private directory), mounted read-only. Do not reuse Portal, Tutor or OSS keys. |
+
+Emenda signs a fresh 60-second `originals.hold` token for each Student call: `iss=urn:ruoyu:mistake`, `aud=urn:ruoyu:student-integration`, `sub=ruoyu.mistake`. Host settings `Issuer`, `Audience`, `Subject` can match a customized Student deployment. Rotate by adding the new public key on Student first, switching Emenda, then retiring the old trust after the token lifetime and clock skew (at least 65 seconds). No redirect, anonymous retry, or shared bucket configuration is used.
+
+To stop enrolling, set `Enabled=false` **and retain the HTTPS origin and key**. Complete any staging retries before removing the student from Student's own enrollment. Existing jobs retain their source format; managed pages still need the Student reader and release service. Do not downgrade to a version that reads every `sources_json.path` as a local OSS key. Back up Student's registry, holds and bucket as well as Emenda's database and crops. See [storage and failure handling](../Integration/Storage.md#student-managed-extraction-originals).
+
 `start.sh` is the deployment entry point for Emenda; product repositories only call its API and do not start it.
 Each optional capability stays off unless its switch is set, and the script refuses to start when the switch is set
 but a required setting is missing.

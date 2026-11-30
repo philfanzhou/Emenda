@@ -276,6 +276,78 @@ public sealed class ExtractionDeletionPostgresTests
     }
 
 
+    [Fact]
+    public async Task StudentOriginals_RetryAndSupplementUseExactJobHold_ConfirmedCropSurvivesRelease()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var student = new Mock<IStudentOriginals>(MockBehavior.Strict);
+        var originals = new Dictionary<Guid, byte[]>();
+        var jobId = Guid.Empty;
+        var corrupted = true;
+        var releaseUnavailable = true;
+        student.Setup(s => s.Enrolled("student")).Returns(true);
+        student.Setup(s => s.AttachAsync("student", It.IsAny<Guid>(), It.IsAny<ExtractionSource>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid job, ExtractionSource source, byte[] bytes, CancellationToken _) => {
+                if (jobId == Guid.Empty) jobId = job;
+                Assert.Equal(jobId, job);
+                var image = new Guid(SHA256.HashData(bytes).AsSpan(0,16));
+                originals[image] = bytes; return Task.FromResult(image);
+            });
+        student.Setup(s => s.ReadAsync("student", It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<ExtractionSource>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid job, Guid image, ExtractionSource _, CancellationToken _) => {
+                Assert.Equal(jobId, job); return Task.FromResult(corrupted ? new byte[] {1} : originals[image]);
+            });
+        student.Setup(s => s.ReleaseAsync("student", It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid job, Guid image, CancellationToken _) => {
+                Assert.Equal(jobId, job);
+                if (releaseUnavailable) throw new IOException("temporary release failure");
+                Assert.True(originals.Remove(image)); return Task.CompletedTask;
+            });
+        var service = new ExtractionService(new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options,
+            database.Oss.Object, new Analyzer(1), new LayoutClient(), Options.Create(new ExtractionOptions {Enabled=true}), NullLogger<ExtractionService>.Instance, student.Object);
+        var png = Image(4);
+        await Assert.ThrowsAsync<ExtractionException>(() => service.SubmitImagesAsync(Caller, "student", [png]));
+        Assert.Equal("Staging", (await service.GetAsync(Caller, jobId)).Status);
+        var unknown = await Assert.ThrowsAsync<ExtractionException>(() => service.DeleteAsync(Admin,jobId));
+        Assert.Equal("original_attach_pending",unknown.Code);
+        corrupted = false;
+        var job = await service.SubmitImagesAsync(Caller,"student",[png]);
+        Assert.Equal(jobId,job.Id);
+        var source = Assert.Single(job.Sources);
+        Assert.Equal(png.Content,(await service.ReadSourceAsync(Caller,jobId,source.Id)).Bytes);
+        Assert.Equal("image/jpeg",(await service.ReadSourceAsync(Caller,jobId,source.Id,"thumbnail")).ContentType);
+        await Assert.ThrowsAsync<ExtractionException>(() => service.ReadSourceAsync(new("another","another"),jobId,source.Id));
+        Assert.Empty(await database.Files.ListExtractionObjectsAsync(jobId));
+        await service.RunQueuedAsync(default);
+        job = await service.GetAsync(Caller,jobId);
+        var q = Assert.Single(job.Questions); var item = q.ItemId!.Value;
+        var supp = await service.RequestSupplementAsync(Caller,jobId,q.Question.Id,new(Guid.NewGuid(),job.Version,item,"more"));
+        var added = await service.AppendSupplementAsync(Caller,jobId,q.Question.Id,supp.Id,new(Guid.NewGuid(),supp.Version,item,[png,Image(5)]));
+        Assert.Equal(2,added.Sources.Count); Assert.Equal(2,originals.Count);
+        var crop = await service.ReadCropAsync(Caller,jobId,q.Question.Id,added.Version,0);
+        await using (var db=database.CreateContext()) {
+            var row=await db.MistakeItems.SingleAsync(i => i.Id==item); row.ReviewStatus=(int)ReviewStatus.Confirmed;
+            row.ReviewerId="reviewer"; row.RootCause="confirmed"; await db.SaveChangesAsync();
+        }
+        await service.DeleteAsync(Admin,jobId); await service.RunCleanupAsync();
+        Assert.Equal("Failed", (await service.GetDeletionAsync(Admin,jobId)).Status);
+        releaseUnavailable = false;
+        await service.DeleteAsync(Admin,jobId); await service.RunCleanupAsync();
+        Assert.Equal("Completed", (await service.GetDeletionAsync(Admin,jobId)).Status);
+        Assert.Empty(originals);
+        Assert.Equal(crop.Bytes, await service.ReadRetainedCropAsync(Caller,item,0,default));
+        database.Oss.Verify(o => o.DeleteExtractionOriginalAsync(It.IsAny<string>()),Times.Never);
+
+        // A malformed retained row must never read or write another service's cached variant.
+        const string foreign = "uploads/originals/other/foreign.png";
+        await using (var db=database.CreateContext()) {
+            var retained=await db.MistakeItems.SingleAsync(i => i.Id==item);
+            retained.SourceRegions.Single().SourceImagePath=foreign; await db.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<ExtractionException>(() => service.ReadRetainedCropAsync(Caller,item,0,"small",default));
+        database.Oss.Verify(o => o.ObjectExistsAsync(It.Is<string>(p => p.StartsWith("uploads/"))),Times.Never);
+    }
+
     private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
         new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);

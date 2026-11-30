@@ -64,6 +64,11 @@ public sealed partial class ExtractionService
                     Dismissed = target.Question.Outcome != "correct", Regions = retainedRegions };
                 var remaining = new ExtractionSnapshot(snapshot.Questions.Select(q => q.Question.Id == questionId
                     ? new ExtractionQuestionView(retained, null, false, []) : q).ToList());
+                var removedPages = (await db.ExtractionSupplements.Where(s => s.JobId == id && s.QuestionId == questionId)
+                    .Select(s => s.SourcesJson).ToListAsync(ct)).SelectMany(json => Sources(job, json));
+                var releases = CleanupSourcePaths(removedPages.Where(s => StudentOriginalReference.From(s.Path) is not null))
+                    .Except(sources.Select(s => s.Path), StringComparer.Ordinal).ToArray();
+                await RegisterJobObjectsAsync(db, id, releases, ct);
                 job.SourcesJson = Payload.Serialize(sources);
                 await db.ExtractionSupplements.Where(s => s.JobId == id && s.QuestionId == questionId).ExecuteDeleteAsync(ct);
                 await db.MistakeItems.Where(i => i.Id == request.ItemId).ExecuteDeleteAsync(ct);
@@ -102,7 +107,8 @@ public sealed partial class ExtractionService
         var prefix = $"{JobStoragePrefix(job.Id)}supplements/";
         var owned = rows.Where(r => r.QuestionId == questionId)
             .SelectMany(r => Payload.Read<List<ExtractionSource>>(r.SourcesJson))
-            .Where(s => s.Path.StartsWith(prefix, StringComparison.Ordinal)).Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
+            .Where(s => s.Path.StartsWith(prefix, StringComparison.Ordinal) || StudentOriginalReference.From(s.Path)?.Supplement == true)
+            .Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
         owned.ExceptWith(rows.Where(r => r.QuestionId != questionId)
             .SelectMany(r => Payload.Read<List<ExtractionSource>>(r.SourcesJson)).Select(s => s.Path));
         var used = remaining.Questions.SelectMany(q => q.Question.Regions).Select(r => r.SourceId).ToHashSet();

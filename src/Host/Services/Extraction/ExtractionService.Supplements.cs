@@ -102,19 +102,25 @@ public sealed partial class ExtractionService
                     RequestKey = request.RequestKey, PayloadHash = hash, ExpectedVersion = job.Version,
                     ParentId = parent.Id, Status = "Staging", CreatedAt = await NowAsync(db, ct) };
                 var sources = new List<ExtractionSource>();
+                var existingPages = Sources(job);
+                var managedJob = existingPages.Any(s => StudentOriginalReference.From(s.Path) is not null);
                 foreach (var image in request.Images)
                 {
                     var sha = Payload.HashBytes(image.Content);
                     if (sources.Any(s => s.Sha256 == sha && s.ContentType == image.ContentType)) continue;
-                    var original = Sources(job).FirstOrDefault(s => s.Sha256 == sha && s.ContentType == image.ContentType);
+                    var original = existingPages.FirstOrDefault(s => s.Sha256 == sha && s.ContentType == image.ContentType);
                     if (original is not null) { sources.Add(original); continue; }
+                    if (managedJob && !SharedOriginals.Enrolled(job.StudentId)) throw new ExtractionException("shared_original_intake_disabled", 503);
                     QuestionImage.Metadata metadata;
                     try { metadata = QuestionImage.Inspect(image.Content, image.ContentType); }
                     catch (Exception error) when (error is ArgumentException or ImageMagick.MagickException or InvalidDataException)
                     { throw new ExtractionException("invalid_image"); }
                     var sourceId = Guid.NewGuid();
                     var extension = image.ContentType == "image/png" ? "png" : "jpg";
-                    sources.Add(new(sourceId, $"mistakes/extractions/{id:N}/supplements/{staged.Id:N}/originals/{sourceId:N}.{extension}",
+                    var path = managedJob
+                        ? new StudentOriginalReference(job.StudentId, id, true, Guid.Empty).Path
+                        : $"mistakes/extractions/{id:N}/supplements/{staged.Id:N}/originals/{sourceId:N}.{extension}";
+                    sources.Add(new(sourceId, path,
                         image.ContentType, image.Content.Length, sha, metadata.DisplayWidth, metadata.DisplayHeight, metadata.Orientation));
                 }
                 staged.SourcesJson = Payload.Serialize(sources);
@@ -122,11 +128,19 @@ public sealed partial class ExtractionService
                 await db.SaveChangesAsync(ct);
             }
             else staged = existing;
-            foreach (var source in Payload.Read<List<ExtractionSource>>(staged.SourcesJson))
+            var pages = Sources(job, staged.SourcesJson);
+            for (var i = 0; i < pages.Count; i++)
             {
-                if (!Sources(job).Any(s => s.Id == source.Id)) await TrackObjectAsync(id, source.Path, ct);
-                var image = request.Images.First(i => Payload.HashBytes(i.Content) == source.Sha256 && i.ContentType == source.ContentType);
-                await StoreAsync(source.Path, image.Content, source.ContentType, ct);
+                var source = pages[i];
+                if (StudentOriginalReference.From(source.Path) is null && !Sources(job).Any(s => s.Id == source.Id))
+                    await TrackObjectAsync(id, source.Path, ct);
+                var image = request.Images.First(input => Payload.HashBytes(input.Content) == source.Sha256 && input.ContentType == source.ContentType);
+                pages[i] = await StoreSourceAsync(source, image.Content, ct);
+                if (pages[i] != source)
+                {
+                    staged.SourcesJson = Payload.Serialize(pages);
+                    await db.SaveChangesAsync(ct);
+                }
             }
         }
         await using var publish = Open();

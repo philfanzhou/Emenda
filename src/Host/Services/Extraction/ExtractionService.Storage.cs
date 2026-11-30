@@ -31,9 +31,31 @@ public sealed partial class ExtractionService
         }
     }
 
+    private IStudentOriginals SharedOriginals => studentOriginals ?? throw new ExtractionException("student_original_unavailable", 503);
+
+    private async Task<ExtractionSource> StoreSourceAsync(ExtractionSource source, byte[] bytes, CancellationToken ct)
+    {
+        if (StudentOriginalReference.From(source.Path) is not { } shared)
+        {
+            await StoreAsync(source.Path, bytes, source.ContentType, ct);
+            return source;
+        }
+        if (shared.Image == Guid.Empty)
+        {
+            var image = await SharedOriginals.AttachAsync(shared.Student, shared.Job, source, bytes, ct);
+            if (image == Guid.Empty) throw StudentOriginalReference.Invalid();
+            source = source with {Path = (shared with {Image=image}).Path};
+        }
+        await VerifiedSourceAsync(source, ct);
+        return source;
+    }
+
     private async Task<byte[]> VerifiedSourceAsync(ExtractionSource source, CancellationToken ct)
     {
-        var bytes = await ReadObjectAsync(source.Path, Rules.MaxImageBytes, ct);
+        var bytes = StudentOriginalReference.From(source.Path) is { } shared
+            ? shared.Image != Guid.Empty ? await SharedOriginals.ReadAsync(shared.Student, shared.Job, shared.Image, source, ct)
+                : throw new ExtractionException("original_attach_pending",503)
+            : await ReadObjectAsync(source.Path, Rules.MaxImageBytes, ct);
         if (bytes.LongLength != source.Length || Payload.HashBytes(bytes) != source.Sha256)
             throw new ExtractionException("source_bytes_conflict", 503);
         return bytes;
@@ -88,6 +110,7 @@ public sealed partial class ExtractionService
             ?? throw new ExtractionException("not_found", 404);
         if (index < 0 || index >= question.Images.Count) throw new ExtractionException("not_found", 404);
         var crop = question.Images[index];
+        if (!IsJobObjectPath(id, crop.Path)) throw new ExtractionException("not_found", 404);
         if (display != ImageVariants.Full)
             return (await VariantAsync(crop.Path, display, token => VerifiedCropAsync(crop, token), ct), ImageVariants.ContentType);
         return (await VerifiedCropAsync(crop, ct), "image/png");
@@ -105,7 +128,12 @@ public sealed partial class ExtractionService
     private async Task<byte[]> VariantAsync(string parentPath, string size, Func<CancellationToken, Task<byte[]>> parent,
         CancellationToken ct)
     {
-        try { return await ImageVariants.ReadOrCreateAsync(oss, parentPath, size, parent, ct); }
+        try
+        {
+            if (StudentOriginalReference.From(parentPath) is not null)
+                return ImageVariants.Render(await parent(ct))[size];
+            return await ImageVariants.ReadOrCreateAsync(oss, parentPath, size, parent, ct);
+        }
         catch (Exception error) when (error is ImageMagick.MagickException or InvalidDataException)
         {
             logger.LogWarning("Image variant rendering failed {ErrorType}", error.GetType().Name);

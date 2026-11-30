@@ -25,6 +25,11 @@ public sealed partial class ExtractionService
                 files[crop.Path] = new(crop.Path, "image/png", crop.Length, crop.Sha256);
         foreach (var item in retained)
         {
+            // Confirmed items produced by extraction retain local crops, not Student originals.
+            // Do not release the job if a nonstandard record still references a shared parent.
+            if (item.SourceRegions.Any(r => StudentOriginalReference.From(r.SourceImagePath) is not null ||
+                r.SourceImagePath.StartsWith("uploads/originals/", StringComparison.Ordinal)))
+                throw new ExtractionException("retained_shared_original", 409);
             var paths = item.SourceRegions.Select(r => r.SourceImagePath)
                 .Where(p => p.StartsWith(JobStoragePrefix(job.Id), StringComparison.Ordinal)).Distinct(StringComparer.Ordinal);
             var manifest = new List<RetainedFile>();

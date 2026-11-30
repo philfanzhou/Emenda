@@ -10,7 +10,7 @@ namespace Emenda.Host.Services.Extraction;
 public sealed partial class ExtractionService(
     DbContextOptions<MistakeDbContext> databaseOptions, IOssService oss,
     IQuestionAnalysisClient analysis, Layout.ILayoutDetectionClient layout,
-    IOptions<ExtractionOptions> options, ILogger<ExtractionService> logger) : IExtractionService, IExtractionDeletionService
+    IOptions<ExtractionOptions> options, ILogger<ExtractionService> logger, IStudentOriginals? studentOriginals = null) : IExtractionService, IExtractionDeletionService
 {
     private const string AdministratorOwner = "admin:";
     private static string Owner(ExtractionAccess access) => access.Administrator ? AdministratorOwner : "caller:" + access.Caller;
@@ -20,8 +20,18 @@ public sealed partial class ExtractionService(
         db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({Payload.LockKey(key)})", ct);
     private static Task<DateTimeOffset> NowAsync(MistakeDbContext db, CancellationToken ct) =>
         db.Database.SqlQuery<DateTimeOffset>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(ct);
-    private static List<ExtractionSource> Sources(ExtractionJobEntity job) =>
-        Payload.Read<List<ExtractionSource>>(job.SourcesJson);
+    private static List<ExtractionSource> Sources(ExtractionJobEntity job) => Sources(job, job.SourcesJson);
+
+    private static List<ExtractionSource> Sources(ExtractionJobEntity job, string json)
+    {
+        var sources = Payload.Read<List<ExtractionSource>>(json);
+        foreach (var source in sources)
+        {
+            if (StudentOriginalReference.From(source.Path) is { } shared) shared.CheckOwner(job.Id, job.StudentId);
+            else if (!IsJobObjectPath(job.Id, source.Path)) throw StudentOriginalReference.Invalid();
+        }
+        return sources;
+    }
 
     private static async Task<ExtractionJobEntity> FindAsync(MistakeDbContext db, ExtractionAccess access,
         Guid id, CancellationToken ct)
@@ -108,7 +118,12 @@ public sealed partial class ExtractionService(
                     { throw new ExtractionException("invalid_image"); }
                     var sourceId = Guid.NewGuid();
                     var extension = images[i].ContentType == "image/png" ? "png" : "jpg";
-                    originals.Add(new(sourceId, $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{extension}",
+                    // Only the assertion-verified images route omits the grade/source key. Never
+                    // enroll a student named in the legacy multipart fields.
+                    var path = grade is null && studentOriginals?.Enrolled(studentId) == true
+                        ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Path
+                        : $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{extension}";
+                    originals.Add(new(sourceId, path,
                         images[i].ContentType, images[i].Content.Length, identity[i].Hash,
                         metadata.DisplayWidth, metadata.DisplayHeight, metadata.Orientation));
                 }
@@ -116,7 +131,7 @@ public sealed partial class ExtractionService(
                 db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = sourceKey,
                     PayloadHash = payloadHash, ContentHash = contentHash, StudentId = studentId, Grade = grade,
                     SourcesJson = Payload.Serialize(originals), CreatedAt = now, UpdatedAt = now, Status = "Staging" });
-                db.ExtractionObjects.AddRange(originals.Select(s => new ExtractionObjectEntity
+                db.ExtractionObjects.AddRange(originals.Where(s => StudentOriginalReference.From(s.Path) is null).Select(s => new ExtractionObjectEntity
                     { JobId = jobId, Path = s.Path, Pending = true, NextAttempt = now }));
                 await db.SaveChangesAsync(ct);
             }
@@ -129,10 +144,17 @@ public sealed partial class ExtractionService(
         var job = await staged.ExtractionJobs.SingleOrDefaultAsync(j => j.Id == jobId, ct)
             ?? throw new ExtractionException("job_deleted", 410);
         if (job.Status != "Staging") return await ViewAsync(staged, job, null, ct);
-        foreach (var source in Sources(job))
+        var sources = Sources(job);
+        for (var i = 0; i < sources.Count; i++)
         {
-            var index = identity.FindIndex(i => i.Hash == source.Sha256 && i.ContentType == source.ContentType);
-            await StoreAsync(source.Path, images[index].Content, source.ContentType, ct);
+            var source = sources[i];
+            var index = identity.FindIndex(input => input.Hash == source.Sha256 && input.ContentType == source.ContentType);
+            sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
+            if (sources[i] != source)
+            {
+                job.SourcesJson = Payload.Serialize(sources);
+                await staged.SaveChangesAsync(ct);
+            }
         }
         await using var queue = Open();
         await using var queued = await queue.Database.BeginTransactionAsync(ct);
