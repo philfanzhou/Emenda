@@ -17,7 +17,7 @@
 | 功能域 | 需求 | 详细文档 |
 |--------|------|----------|
 | MistakeDispatch | 提交错题分发 | modules/MistakeDispatch/SubmitMistakeUpload/ |
-| MistakeReview | 审核错题条目 | [modules/MistakeReview/ReviewMistakeItem/](../modules/MistakeReview/ReviewMistakeItem.md) |
+| MistakeReview | 审核错题条目 | [按版本审核](../modules/AutomaticExtraction.md#pre-merge-isolation-and-version-bound-review)（旧按条目审核已在 mistake-http-v12 移除） |
 | MistakeReview | 完成整批审核 | modules/MistakeReview/CompleteUploadReview/ |
 | MistakeManagement | 查询错题条目 | [modules/MistakeManagement/GetMistakeItem/](../modules/MistakeManagement/GetMistakeItem/01-FEATURE.md) |
 | MistakeManagement | 按上传记录查询错题 | [modules/MistakeManagement/GetMistakeItemsByUpload/](../modules/MistakeManagement/GetMistakeItemsByUpload/01-FEATURE.md) |
@@ -25,8 +25,8 @@
 | MistakeManagement | 手动添加错题条目 | modules/MistakeManagement/AddMistakeItem/ |
 | MistakeManagement | 更新错题条目 | [modules/MistakeManagement/UpdateMistakeItem/](../modules/MistakeManagement/UpdateMistakeItem/01-FEATURE.md) |
 | MistakeManagement | 删除错题条目 | [modules/MistakeManagement/DeleteMistakeItem/](../modules/MistakeManagement/DeleteMistakeItem/01-FEATURE.md) |
-| MistakeProcessLogging | 记录处理日志 | [modules/MistakeProcessLogging/LogMistakeProcess/](../modules/MistakeProcessLogging/LogMistakeProcess/01-FEATURE.md) |
-| MistakeProcessLogging | 查询处理历史 | [modules/MistakeProcessLogging/GetMistakeProcessHistory/](../modules/MistakeProcessLogging/GetMistakeProcessHistory/01-FEATURE.md) |
+| MistakeProcessLogging | 记录处理日志 | modules/MistakeProcessLogging/LogMistakeProcess/（HTTP 入口已在 mistake-http-v12 移除） |
+| MistakeProcessLogging | 查询处理历史 | modules/MistakeProcessLogging/GetMistakeProcessHistory/（已在 mistake-http-v12 移除） |
 | ImagePathQuery | 获取所有引用图片路径 | [modules/ImagePathQuery/GetAllReferencedImagePaths/](../modules/ImagePathQuery/GetAllReferencedImagePaths/01-FEATURE.md) |
 
 ## 外部集成需求

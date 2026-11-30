@@ -92,17 +92,6 @@ public class MistakeItemPageResult
     public PageMetaDto PageMeta { get; set; } = new();
 }
 
-public class ReviewMistakeItemRequest
-{
-    public string Id { get; set; } = string.Empty;
-    public ReviewStatus ReviewStatus { get; set; }
-    public string ReviewerId { get; set; } = string.Empty;
-    public string? RootCause { get; set; }
-    public int Grade { get; set; }
-    public int Subject { get; set; }
-    public string? ReturnReason { get; set; }
-}
-
 public class ReviewMistakeItemResponse
 {
     public bool Success { get; set; }
@@ -119,29 +108,6 @@ public class UpdateMistakeItemRequest
     public int Subject { get; set; }
     public int Grade { get; set; }
     public List<SourceRegionDto> SourceRegions { get; set; } = new();
-}
-
-public class LogMistakeProcessRequest
-{
-    public string MistakeItemId { get; set; } = string.Empty;
-    public string StudentId { get; set; } = string.Empty;
-    public ProcessAction Action { get; set; }
-    public string? Details { get; set; }
-}
-
-public class ProcessLogDto
-{
-    public string Id { get; set; } = string.Empty;
-    public string MistakeItemId { get; set; } = string.Empty;
-    public ProcessAction Action { get; set; }
-    public string Details { get; set; } = string.Empty;
-    public string CreatedAt { get; set; } = string.Empty;
-    public string StudentId { get; set; } = string.Empty;
-}
-
-public class ProcessLogListResponse
-{
-    public List<ProcessLogDto> Logs { get; set; } = new();
 }
 
 // ===== OSS Proxy DTOs =====

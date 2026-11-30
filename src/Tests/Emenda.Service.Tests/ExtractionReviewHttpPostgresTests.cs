@@ -40,10 +40,10 @@ public sealed class ExtractionReviewHttpPostgresTests
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         using (var json = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()))
             Assert.Equal("version_conflict", json.RootElement.GetProperty("errorCode").GetString());
+        // The unversioned per-item review route is retired (mistake-http-v12).
         using var legacy = await caller.PostAsJsonAsync($"/api/mistakes/{question.ItemId}/review",
             new { reviewStatus, reviewerId = "teacher", rootCause = "Unversioned decision", returnReason = request.ReturnReason });
-        Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
-        Assert.Contains("extraction_review_endpoint_required", await legacy.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, legacy.StatusCode);
         using var invalidReviewer = await caller.PostAsJsonAsync(route,
             request with { ExpectedVersion = current.Version, ReviewerId = new string('r', 37) });
         Assert.Equal(HttpStatusCode.BadRequest, invalidReviewer.StatusCode);
@@ -72,9 +72,10 @@ public sealed class ExtractionReviewHttpPostgresTests
         Assert.Equal(savedCause, item.GetProperty("rootCause").GetString());
         if (reviewStatus == 3)
         {
-            using var logs = await caller.GetAsync($"/api/mistakes/{question.ItemId}/process-logs");
-            Assert.Equal(HttpStatusCode.OK, logs.StatusCode);
-            Assert.Contains("Retained rejection reason", await logs.Content.ReadAsStringAsync());
+            // The rejection reason is kept in the item's process log.
+            await using var logs = database.CreateContext();
+            Assert.Contains(await logs.ProcessLogs.IgnoreQueryFilters().Where(log => log.MistakeItemId == question.ItemId)
+                .Select(log => log.Details).ToListAsync(), details => details != null && details.Contains("Retained rejection reason"));
         }
         using var repeated = await caller.PostAsJsonAsync(route,
             request with { ExpectedVersion = current.Version, ReviewStatus = 3, ReturnReason = "Cannot reject a completed review" });

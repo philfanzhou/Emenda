@@ -129,21 +129,6 @@ public class MistakeDomainService : IMistakeDomainService
         return await _items.GetByIdAsync(id) ?? item;
     }
 
-    public async Task<bool> LogMistakeProcessAsync(Guid mistakeItemId, string studentId, ProcessAction action, string details)
-    {
-        var item = await _items.GetByIdAsync(mistakeItemId);
-        if (item == null) return false;
-
-        await AddLogAsync(mistakeItemId, action, details, studentId);
-        await _unitOfWork.SaveChangesAsync();
-        return true;
-    }
-
-    public async Task<List<ProcessLogModel>> GetMistakeProcessHistoryAsync(Guid mistakeItemId)
-    {
-        return await _logs.GetByMistakeItemIdAsync(mistakeItemId);
-    }
-
     private async Task AddLogAsync(Guid mistakeItemId, ProcessAction action, string details, string? studentId)
     {
         var processLog = new ProcessLogModel
