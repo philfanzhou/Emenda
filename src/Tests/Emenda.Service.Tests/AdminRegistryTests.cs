@@ -5,9 +5,12 @@ using System.Text;
 using System.Text.Json;
 using Emenda.Database;
 using Emenda.Database.Entities;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
@@ -15,6 +18,23 @@ namespace Emenda.Service.Tests;
 
 public sealed partial class AdminConsoleEndpointTests
 {
+    [Fact]
+    public async Task StandardProvider_AdmitsNewSessionAtCapacityAndKeepsRemovedTicketRevoked()
+    {
+        using var factory = new AdminConsoleWebApplicationFactory(true, standard: true);
+        var store = factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+            .Get("Emenda.Cookie").SessionStore!;
+        var ticket = new AuthenticationTicket(new System.Security.Claims.ClaimsPrincipal(),
+            new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30) }, "Emenda.Cookie");
+        var keys = new List<string>();
+        for (var i = 0; i < 257; i++) keys.Add(await store.StoreAsync(ticket));
+        Assert.NotNull(await store.RetrieveAsync(keys[^1]));
+        Assert.Equal(256, (await Task.WhenAll(keys.Select(key => store.RetrieveAsync(key)))).Count(t => t != null));
+        await store.RemoveAsync(keys[^1]);
+        await store.RenewAsync(keys[^1], ticket);
+        Assert.Null(await store.RetrieveAsync(keys[^1]));
+    }
+
     [Theory]
     [InlineData("admin")]
     [InlineData("student")]

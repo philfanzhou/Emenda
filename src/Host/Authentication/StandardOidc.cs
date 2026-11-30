@@ -145,21 +145,38 @@ internal static class StandardOidc
 internal sealed class AdminTicketStore : ITicketStore, IDisposable
 {
     private readonly MemoryCache tickets = new(new MemoryCacheOptions { SizeLimit = AdminConsoleRegistration.TicketCapacity });
+    private readonly Lock mutations = new();
 
-    public async Task<string> StoreAsync(AuthenticationTicket ticket)
+    public Task<string> StoreAsync(AuthenticationTicket ticket)
     {
-        var key = Guid.NewGuid().ToString("N");
-        await RenewAsync(key, ticket);
-        return key;
+        lock (mutations)
+        {
+            // A full MemoryCache silently declines new entries. Make room before issuing the cookie.
+            if (tickets.Count >= AdminConsoleRegistration.TicketCapacity)
+                tickets.Compact(1d / AdminConsoleRegistration.TicketCapacity);
+            var key = Guid.NewGuid().ToString("N");
+            Save(key, ticket);
+            return Task.FromResult(key);
+        }
     }
 
     public Task RenewAsync(string key, AuthenticationTicket ticket)
     {
-        tickets.Set(key, ticket, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = ticket.Properties.ExpiresUtc });
+        lock (mutations)
+        {
+            if (tickets.TryGetValue(key, out _)) Save(key, ticket);
+        }
         return Task.CompletedTask;
     }
 
+    private void Save(string key, AuthenticationTicket ticket) =>
+        tickets.Set(key, ticket, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = ticket.Properties.ExpiresUtc });
+
     public Task<AuthenticationTicket?> RetrieveAsync(string key) => Task.FromResult(tickets.Get<AuthenticationTicket>(key));
-    public Task RemoveAsync(string key) { tickets.Remove(key); return Task.CompletedTask; }
+    public Task RemoveAsync(string key)
+    {
+        lock (mutations) tickets.Remove(key);
+        return Task.CompletedTask;
+    }
     public void Dispose() => tickets.Dispose();
 }

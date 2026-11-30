@@ -239,7 +239,7 @@ textarea { min-height:60px; resize:vertical; }
       const body = await request(ROOT + '/summary?' + query);
       if (epoch !== listEpoch) return;
       if (!body.data.items.length && state.page > 1) {
-        state.page--; await loadList(refreshDetail); return;
+        state.page = 1; await loadList(refreshDetail); return;
       }
       state.list = body.data.items; renderList();
       $('listMessage').textContent = state.list.length ? '' : '未找到入库任务。';
