@@ -26,11 +26,8 @@ public static partial class MistakeHttpEndpoints
         group.MapGet("/mistakes/{id:guid}", GetMistakeItem);
         group.MapGet("/mistakes/by-upload/{sourceUploadId}", GetMistakeItemsByUpload);
         group.MapGet("/mistakes", GetMistakeItemList);
-        group.MapPost("/mistakes/{id:guid}/review", ReviewMistakeItem);
         group.MapPut("/mistakes/{id:guid}", UpdateMistakeItem);
         group.MapDelete("/mistakes/{id:guid}", DeleteMistakeItem);
-        group.MapPost("/mistakes/{id:guid}/process-logs", LogMistakeProcess);
-        group.MapGet("/mistakes/{id:guid}/process-logs", GetMistakeProcessHistory);
         group.MapPost("/mistakes/presigned-url", GetPresignedUrl);
         return app;
     }
@@ -104,49 +101,6 @@ public static partial class MistakeHttpEndpoints
         return result;
     }
 
-    // POST /api/mistakes/{id:guid}/review
-    // Rejection is persisted locally (status + process log); images stay in place.
-    private static async Task<IResult> ReviewMistakeItem(
-        Guid id,
-        [FromBody] ReviewMistakeItemRequest request,
-        IMistakeDomainService mistakeService,
-        ILoggerFactory loggerFactory)
-    {
-        var logger = loggerFactory.CreateLogger("MistakeHttpEndpoints");
-        if (request.ReviewStatus != ReviewStatus.Confirmed && request.ReviewStatus != ReviewStatus.Rejected)
-            return MistakeHttpResponse.BadRequest("审核结果只能是确认或退回");
-
-        var beforeReview = await mistakeService.GetMistakeItemAsync(id);
-        if (beforeReview?.SourceKind == MistakeSourceKinds.Extraction)
-            return ErrorKind("extraction_review_endpoint_required", 409);
-
-        try
-        {
-            var item = await mistakeService.ReviewMistakeItemAsync(
-                id,
-                (int)request.ReviewStatus,
-                request.ReviewerId,
-                request.RootCause,
-                request.Grade > 0 ? request.Grade : null,
-                request.Subject > 0 ? request.Subject : null);
-
-            if (item == null)
-                return MistakeHttpResponse.Ok(new ReviewMistakeItemResponse { Success = false, ErrorMessage = "错题不存在" });
-
-            logger.LogInformation("ReviewMistakeItem: {Status} MistakeItem {ItemId}", request.ReviewStatus, item.Id);
-            return MistakeHttpResponse.Ok(new ReviewMistakeItemResponse
-            {
-                Success = true,
-                SourceUploadId = item.SourceUploadId ?? string.Empty,
-                StudentId = item.StudentId ?? string.Empty
-            });
-        }
-        catch (MistakeValidationException ex)
-        {
-            return MistakeHttpResponse.BadRequest(ex.Message);
-        }
-    }
-
     // PUT /api/mistakes/{id:guid}
     private static async Task<IResult> UpdateMistakeItem(
         Guid id,
@@ -207,34 +161,6 @@ public static partial class MistakeHttpEndpoints
         {
             return MistakeHttpResponse.BadRequest(ex.Message);
         }
-    }
-
-    // POST /api/mistakes/{id:guid}/process-logs
-    private static async Task<IResult> LogMistakeProcess(
-        Guid id,
-        [FromBody] LogMistakeProcessRequest request,
-        IMistakeDomainService mistakeService)
-    {
-        if (!Enum.IsDefined(request.Action))
-            return MistakeHttpResponse.BadRequest("Unknown process action.");
-        var success = await mistakeService.LogMistakeProcessAsync(
-            id,
-            request.StudentId,
-            request.Action,
-            request.Details ?? string.Empty);
-
-        return MistakeHttpResponse.Ok(new { success = success });
-    }
-
-    // GET /api/mistakes/{id:guid}/process-logs
-    private static async Task<IResult> GetMistakeProcessHistory(
-        Guid id,
-        IMistakeDomainService mistakeService)
-    {
-        var logs = await mistakeService.GetMistakeProcessHistoryAsync(id);
-        var response = new ProcessLogListResponse();
-        response.Logs.AddRange(logs.Select(ToDto));
-        return MistakeHttpResponse.Ok(response);
     }
 
     private static bool IsInFolder(string objectPath, string folder)

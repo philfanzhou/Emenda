@@ -60,9 +60,9 @@ Host ──▶ Service ──▶ Domain ──▶ Contract
 | 功能域 | 详细设计 |
 |--------|----------|
 | MistakeDispatch | SubmitMistakeUpload |
-| MistakeReview | [ReviewMistakeItem](../modules/MistakeReview/ReviewMistakeItem.md) · ~~CompleteUploadReview~~ *(已废弃)* |
+| MistakeReview | [Version-bound review](../modules/AutomaticExtraction.md#pre-merge-isolation-and-version-bound-review) · ~~ReviewMistakeItem~~ *(mistake-http-v12 已移除)* · ~~CompleteUploadReview~~ *(已废弃)* |
 | MistakeManagement | [GetMistakeItem](../modules/MistakeManagement/GetMistakeItem/03-DESIGN.md) · [GetMistakeItemsByUpload](../modules/MistakeManagement/GetMistakeItemsByUpload/03-DESIGN.md) · [GetMistakeItemList](../modules/MistakeManagement/GetMistakeItemList/03-DESIGN.md) · AddMistakeItem · [UpdateMistakeItem](../modules/MistakeManagement/UpdateMistakeItem/03-DESIGN.md) · [DeleteMistakeItem](../modules/MistakeManagement/DeleteMistakeItem/03-DESIGN.md) |
-| MistakeProcessLogging | [LogMistakeProcess](../modules/MistakeProcessLogging/LogMistakeProcess/03-DESIGN.md) · [GetMistakeProcessHistory](../modules/MistakeProcessLogging/GetMistakeProcessHistory/03-DESIGN.md) |
+| MistakeProcessLogging | ~~LogMistakeProcess~~ · ~~GetMistakeProcessHistory~~ *(mistake-http-v12 已移除；日志仍在内部写入)* |
 | ImagePathQuery | [GetAllReferencedImagePaths](../modules/ImagePathQuery/GetAllReferencedImagePaths/03-DESIGN.md) |
 | 数据库设计 | [database/](../database/) |
 | 外部集成设计 | [Integration/](../Integration/) |

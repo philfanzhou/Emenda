@@ -48,15 +48,12 @@ public sealed class MistakeHttpContractWireTests
         var page = await Send("GET", "/api/mistakes?page=0&size=200&subject=0&grade=0&reviewStatus=0");
         page.GetProperty("data").GetProperty("pageMeta").GetProperty("size").GetInt32().Should().Be(100);
         await Send("PUT", "/api/mistakes/" + id, new { sourceRegions = Array.Empty<object>(), subject = 2 });
-        await Send("POST", "/api/mistakes/" + id + "/review", new { reviewStatus = 2, reviewerId = "synthetic-actor" });
-        await Send("POST", "/api/mistakes/" + id + "/process-logs", new { studentId = "synthetic-student", action = 2 });
-        await Send("GET", "/api/mistakes/" + id + "/process-logs");
         await Send("POST", "/api/mistakes/presigned-url", new { objectPath = "mistakes/synthetic.png", expirySeconds = 0 });
         await Send("DELETE", "/api/mistakes/" + id);
         var missingDelete = await Send("DELETE", "/api/mistakes/" + id);
         missingDelete.GetProperty("success").GetBoolean().Should().BeTrue();
         missingDelete.GetProperty("data").GetProperty("success").GetBoolean().Should().BeFalse();
-        visited.Should().HaveCount(9);
+        visited.Should().HaveCount(6);
     }
 
     [Theory]
@@ -64,8 +61,6 @@ public sealed class MistakeHttpContractWireTests
     [InlineData("GET", "/api/mistakes?page=bad&size=10&subject=0&grade=0&reviewStatus=0", null, 400)]
     [InlineData("GET", "/api/mistakes/not-a-guid", null, 404)]
     [InlineData("GET", "/api/mistakes/00000000-0000-0000-0000-000000000001", null, 404)]
-    [InlineData("POST", "/api/mistakes/00000000-0000-0000-0000-000000000001/review", "{", 400)]
-    [InlineData("POST", "/api/mistakes/00000000-0000-0000-0000-000000000001/review", "{\"reviewStatus\":999}", 400)]
     [InlineData("POST", "/api/mistakes/presigned-url", "{\"objectPath\":\"uploads/wrong.png\"}", 400)]
     public async Task ApplicationAndFrameworkErrorsPreserveTheirDifferentContentShapesAsync(string method, string path, string? body, int expected)
     {

@@ -28,23 +28,6 @@ public class ProcessLogRepository : IProcessLogRepository
         await _dbContext.ProcessLogs.AddAsync(entity, ct);
     }
 
-    public async Task<List<ProcessLogModel>> GetByMistakeItemIdAsync(Guid mistakeItemId)
-    {
-        var items = await _dbContext.ProcessLogs
-            .Where(p => p.MistakeItemId == mistakeItemId)
-            .OrderBy(p => p.CreatedAt)
-            .ToListAsync();
-        return items.Select(e => new ProcessLogModel
-        {
-            Id = e.Id,
-            MistakeItemId = e.MistakeItemId,
-            StudentId = e.StudentId,
-            Action = e.Action,
-            Details = e.Details,
-            CreatedAt = e.CreatedAt
-        }).ToList();
-    }
-
     public async Task RemoveByMistakeItemIdAsync(Guid mistakeItemId)
     {
         var entities = await _dbContext.ProcessLogs
