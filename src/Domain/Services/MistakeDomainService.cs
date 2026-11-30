@@ -44,7 +44,7 @@ public class MistakeDomainService : IMistakeDomainService
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(
         string studentId, int subject, int grade, int reviewStatus, int page, int size)
     {
-        (page, size) = NormalizePage(page, size);
+        (page, size) = MistakeListPaging.Normalize(page, size);
 
         return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size);
     }
@@ -143,9 +143,6 @@ public class MistakeDomainService : IMistakeDomainService
     {
         return await _logs.GetByMistakeItemIdAsync(mistakeItemId);
     }
-
-    private static (int Page, int Size) NormalizePage(int page, int size) =>
-        (Math.Max(1, page), size <= 0 ? 10 : Math.Min(size, 100));
 
     private async Task AddLogAsync(Guid mistakeItemId, ProcessAction action, string details, string? studentId)
     {
