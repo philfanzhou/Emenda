@@ -100,9 +100,12 @@ public class MistakeItemRepository : IMistakeItemRepository
         else if (reviewStatus > 0) query = query.Where(m => m.ReviewStatus == reviewStatus);
 
         var totalCount = await query.CountAsync();
+        var offset = MistakeListPaging.Offset(page, size);
+        if (offset > int.MaxValue) return ([], totalCount);
+
         var items = await query
             .OrderByDescending(m => m.CreatedAt)
-            .Skip((page - 1) * size)
+            .Skip((int)offset)
             .Take(size)
             .ToListAsync();
 

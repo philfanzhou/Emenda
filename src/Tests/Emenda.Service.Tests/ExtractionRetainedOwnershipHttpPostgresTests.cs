@@ -42,6 +42,10 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         Assert.Equal(HttpStatusCode.NotFound, (await foreign.GetAsync(route)).StatusCode);
         var listPath = $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page=1&size=20";
         Assert.Single((await DataAsync(await owner.GetAsync(listPath))).GetProperty("items").EnumerateArray());
+        var distantPage = await DataAsync(await owner.GetAsync(
+            $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page={int.MaxValue}&size=20"));
+        Assert.Empty(distantPage.GetProperty("items").EnumerateArray());
+        Assert.Equal(1, distantPage.GetProperty("pageMeta").GetProperty("totalCount").GetInt32());
         var foreignList = await DataAsync(await foreign.GetAsync(listPath));
         Assert.Empty(foreignList.GetProperty("items").EnumerateArray());
         Assert.Equal(0, foreignList.GetProperty("pageMeta").GetProperty("totalCount").GetInt32());
