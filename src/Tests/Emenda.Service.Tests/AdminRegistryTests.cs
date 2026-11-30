@@ -21,7 +21,7 @@ public sealed partial class AdminConsoleEndpointTests
     [Fact]
     public async Task StandardProvider_AdmitsNewSessionAtCapacityAndKeepsRemovedTicketRevoked()
     {
-        using var factory = new AdminConsoleWebApplicationFactory(true, standard: true);
+        using var factory = new AdminConsoleWebApplicationFactory(true);
         var store = factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
             .Get("Emenda.Cookie").SessionStore!;
         var ticket = new AuthenticationTicket(new System.Security.Claims.ClaimsPrincipal(),
@@ -36,15 +36,17 @@ public sealed partial class AdminConsoleEndpointTests
     }
 
     [Theory]
-    [InlineData("admin")]
-    [InlineData("student")]
-    public async Task StandardProvider_CodeFlowGatesRegistryAndProtectsDeletion(string role)
+    [InlineData("admin", null, false)]
+    [InlineData("student", null, false)]
+    [InlineData("admin", "Standard", false)]
+    [InlineData("admin", "SignaCore", true)]
+    public async Task StandardProvider_CodeFlowGatesRegistryAndProtectsDeletion(string role, string? providerName, bool useHttp)
     {
-        using var provider = new TestOidcProvider(role);
-        using var factory = new AdminConsoleWebApplicationFactory(true, backchannel: provider, standard: true);
+        using var provider = new TestOidcProvider(role, useHttp);
+        using var factory = new AdminConsoleWebApplicationFactory(true, backchannel: provider, providerName: providerName);
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
-            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+            BaseAddress = new Uri(provider.CallbackOrigin), AllowAutoRedirect = false
         });
         const string api = "/admin/api/mistakes";
         const string auth = "/admin/auth/oidc";
@@ -52,13 +54,13 @@ public sealed partial class AdminConsoleEndpointTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(auth + "/start?returnUrl=https://elsewhere.example")).StatusCode);
         using var start = await client.GetAsync(auth + "/start?returnUrl=/admin/mistakes");
         var authorize = start.Headers.Location!;
-        Assert.Equal(TestOidcProvider.Issuer + "/authorize", authorize.GetLeftPart(UriPartial.Path));
+        Assert.Equal(provider.Issuer + "/authorize", authorize.GetLeftPart(UriPartial.Path));
         var query = QueryHelpers.ParseQuery(authorize.Query);
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.Equal("code", query["response_type"].ToString());
         provider.Nonce = query["nonce"]!;
         provider.Challenge = query["code_challenge"]!;
-        using var callback = await client.GetAsync(auth + "/callback?code=test-code&state=" + Uri.EscapeDataString(query["state"]!));
+        using var callback = await client.GetAsync(auth + "/callback?code=test-code&iss=" + Uri.EscapeDataString(provider.Issuer) + "&state=" + Uri.EscapeDataString(query["state"]!));
         if (role != "admin")
         {
             Assert.Equal("/admin?authError=notAdmin", callback.Headers.Location?.OriginalString);
@@ -89,13 +91,59 @@ public sealed partial class AdminConsoleEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{api}/{item.Id}")).StatusCode);
         using var logout = await client.PostAsync(auth + "/logout", null);
         var result = await logout.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.StartsWith(TestOidcProvider.Issuer + "/end?", result.GetProperty("logoutUrl").GetString());
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        Assert.Null(logout.Headers.Location);
+        Assert.True(logout.Headers.CacheControl?.NoStore);
+        var end = new Uri(result.GetProperty("logoutUrl").GetString()!);
+        Assert.Equal(provider.Issuer + "/end", end.GetLeftPart(UriPartial.Path));
+        var logoutParameters = QueryHelpers.ParseQuery(end.Query);
+        Assert.Equal(provider.IdToken, logoutParameters["id_token_hint"].ToString());
+        Assert.Equal(provider.CallbackOrigin + auth + "/logout/return", logoutParameters["post_logout_redirect_uri"].ToString());
+        Assert.Equal(new[] { "id_token_hint", "post_logout_redirect_uri", "state" }, logoutParameters.Keys.Order().ToArray());
+        var returnPath = auth + "/logout/return?state=" + Uri.EscapeDataString(logoutParameters["state"]!);
+        using var otherBrowser = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = client.BaseAddress!, AllowAutoRedirect = false
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, (await otherBrowser.GetAsync(returnPath)).StatusCode);
+        using var returned = await client.GetAsync(returnPath);
+        Assert.Equal("/admin?authResult=signedOut", returned.Headers.Location?.OriginalString);
+        var originalCookie = logout.Headers.GetValues("Set-Cookie").Single(value => value.StartsWith("emendaAdminSession-logout-return="));
+        using var replay = new HttpRequestMessage(HttpMethod.Get, returnPath);
+        replay.Headers.Add("Cookie", originalCookie.Split(';')[0]);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(replay)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(api)).StatusCode);
     }
 
-    private sealed class TestOidcProvider(string role) : HttpMessageHandler
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task CallbackRequiresAdvertisedIssuerAndSignedIdToken(bool includeIssuer, bool unsigned)
     {
-        public const string Issuer = "https://identity.example";
+        using var provider = new TestOidcProvider("admin", unsigned: unsigned);
+        using var factory = new AdminConsoleWebApplicationFactory(true, backchannel: provider);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri(provider.CallbackOrigin), AllowAutoRedirect = false
+        });
+        const string auth = "/admin/auth/oidc";
+        using var start = await client.GetAsync(auth + "/start");
+        var query = QueryHelpers.ParseQuery(start.Headers.Location!.Query);
+        provider.Nonce = query["nonce"]!;
+        provider.Challenge = query["code_challenge"]!;
+        var callback = auth + "/callback?code=test-code&state=" + Uri.EscapeDataString(query["state"]!);
+        if (includeIssuer) callback = QueryHelpers.AddQueryString(callback, "iss", provider.Issuer);
+
+        using var response = await client.GetAsync(callback);
+        Assert.Equal("/admin?authError=signInFailed", response.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(auth + "/session")).StatusCode);
+    }
+
+    private sealed class TestOidcProvider(string role, bool useHttp = false, bool hasLogout = true, bool unsigned = false) : HttpMessageHandler
+    {
+        public string Issuer { get; } = useHttp ? "http://identity.example" : "https://identity.example";
+        public string CallbackOrigin { get; } = useHttp ? "http://localhost" : "https://localhost";
+        public string? IdToken { get; private set; }
         private readonly RSA rsa = RSA.Create(2048);
         public string Nonce { get; set; } = "";
         public string Challenge { get; set; } = "";
@@ -108,21 +156,22 @@ public sealed partial class AdminConsoleEndpointTests
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/.well-known/openid-configuration":
-                    reply = new { issuer = Issuer, authorization_endpoint = Issuer + "/authorize", token_endpoint = Issuer + "/token",
-                        jwks_uri = Issuer + "/keys", end_session_endpoint = Issuer + "/end",
+                    reply = new { issuer = Issuer, authorization_response_iss_parameter_supported = true, authorization_endpoint = Issuer + "/authorize", token_endpoint = Issuer + "/token",
+                        jwks_uri = Issuer + "/keys", end_session_endpoint = hasLogout ? Issuer + "/end" : null,
                         id_token_signing_alg_values_supported = new[] { "RS256" }, response_types_supported = new[] { "code" } };
                     break;
                 case "/keys": reply = new { keys = new[] { new { kty = "RSA", kid = jwk.Kid, n = jwk.N, e = jwk.E } } }; break;
                 case "/token":
                     var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(ct));
                     Assert.Equal(Challenge, Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"]!))));
-                    Assert.Equal("https://localhost/admin/auth/oidc/callback", form["redirect_uri"].ToString());
+                    Assert.Equal(CallbackOrigin + "/admin/auth/oidc/callback", form["redirect_uri"].ToString());
                     var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
                     {
                         Issuer = Issuer, Audience = "emenda-admin-console-tests",
                         Claims = new Dictionary<string,object> { ["sub"] = "operator-1", ["name"] = "管理员", ["role"] = role, ["nonce"] = Nonce },
-                        SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256)
+                        SigningCredentials = unsigned ? null : new SigningCredentials(key, SecurityAlgorithms.RsaSha256)
                     });
+                    IdToken = token;
                     reply = new { access_token = "opaque-access", token_type = "Bearer", id_token = token };
                     break;
                 default: throw new InvalidOperationException("Unexpected OIDC endpoint.");

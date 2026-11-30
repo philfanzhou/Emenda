@@ -1,15 +1,9 @@
 namespace Emenda.Host.Authentication;
 
-/// <summary>
-/// Fixed public identifiers of the Emenda admin console's SignaCore
-/// hosted-login slice. The OIDC protocol itself lives in the official
-/// <c>SignaCore.Client.AspNetCore</c> package; these names stay stable so the
-/// browser-facing contract (cookie and header names, route paths) is owned by
-/// this product.
-/// </summary>
+/// <summary>Browser routes, cookie names and authorization policy for the admin console.</summary>
 public static class AdminConsoleConstants
 {
-    /// <summary>The hosted-login route prefix the package endpoints are mounted under.</summary>
+    /// <summary>The route prefix for the console login and session endpoints.</summary>
     public const string Prefix = "/admin/auth/oidc";
 
     public const string CallbackPath = "/admin/auth/oidc/callback";
@@ -22,7 +16,7 @@ public static class AdminConsoleConstants
 
     public const string CsrfHeader = "X-CSRF-TOKEN";
 
-    /// <summary>The admin console page a completed prepared logout returns to.</summary>
+    /// <summary>The admin console page a completed logout returns to.</summary>
     public const string ConsolePath = "/admin";
 
     /// <summary>The authorization policy protecting every admin console endpoint.</summary>
@@ -33,10 +27,7 @@ public static class AdminConsoleConstants
 
 /// <summary>
 /// Bound and validated configuration of the admin console slice
-/// (<c>Emenda:Admin</c>). The availability precheck runs before the official
-/// client package is registered: without the required keys the package is
-/// never wired, the console page answers a fixed 503 result, and the public
-/// API keeps running.
+/// (<c>Emenda:Admin</c>). Missing keys disable admin login while the public API keeps running.
 /// </summary>
 public sealed record AdminConsoleSettings(
     bool Available,
@@ -48,7 +39,6 @@ public sealed record AdminConsoleSettings(
     string RequiredRole = "admin")
 {
     public IReadOnlyList<string> MissingKeys { get; init; } = [];
-    public bool StandardOidc { get; init; }
     public string RoleClaim { get; init; } = "role";
 
     internal static AdminConsoleSettings Read(IConfiguration configuration)
@@ -81,13 +71,13 @@ public sealed record AdminConsoleSettings(
             || postLogoutUri.AbsoluteUri != postLogout || postLogout.Length > 500 || postLogout.Any(c => c > 127)
             || postLogoutUri.GetLeftPart(UriPartial.Authority) != redirectUri.GetLeftPart(UriPartial.Authority))
             throw new InvalidOperationException("Emenda:Admin:Oidc:PostLogoutRedirectUri");
-        var standard = configuration["Emenda:Admin:Oidc:Provider"]?.ToLowerInvariant() switch
+        var requireHttps = configuration["Emenda:Admin:Oidc:Provider"]?.ToLowerInvariant() switch
         {
             null or "" or "signacore" => false,
             "standard" => true,
             _ => throw new InvalidOperationException("Emenda:Admin:Oidc:Provider must be Standard or SignaCore.")
         };
-        if (standard && (!authority.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        if (requireHttps && (!authority.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || redirectUri.Scheme != Uri.UriSchemeHttps))
             throw new InvalidOperationException("Standard OIDC requires HTTPS authority and callback URLs.");
         return new AdminConsoleSettings(
@@ -97,7 +87,7 @@ public sealed record AdminConsoleSettings(
             configuration["Emenda:Admin:Oidc:ClientSecret"]!,
             redirect,
             postLogout,
-            requiredRole) { StandardOidc = standard, RoleClaim = configuration["Emenda:Admin:Oidc:RoleClaim"] ?? "role" };
+            requiredRole) { RoleClaim = configuration["Emenda:Admin:Oidc:RoleClaim"] ?? "role" };
     }
 
     internal static bool IsSafeUri(string value, out Uri? uri)

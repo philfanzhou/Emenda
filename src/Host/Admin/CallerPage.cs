@@ -3,7 +3,7 @@ namespace Emenda.Host.Admin;
 /// <summary>
 /// The admin console single page: a dependency-free server-rendered document
 /// with inline styles and vanilla script. It restores the hosted-login
-/// session, offers the SignaCore sign-in navigation, and manages the caller
+/// session, offers the OIDC sign-in navigation, and manages the caller
 /// credentials through <c>/admin/api/callers</c>. No secret is persisted in
 /// the browser: created keys are shown once and everything else stays
 /// server-side.

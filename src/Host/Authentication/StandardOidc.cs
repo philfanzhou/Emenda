@@ -12,16 +12,22 @@ internal static class StandardOidc
 {
     internal const string Session = "Emenda.Cookie";
     internal const string Protocol = "Emenda.OpenIdConnect";
+    private const string SignedOutPage = AdminConsoleConstants.ConsolePath + "?authResult=signedOut";
+    private const string LogoutHandle = "Emenda.LogoutReturn";
 
     public static IServiceCollection Add(IServiceCollection services, AdminConsoleSettings settings)
     {
+        var httpCallback = new Uri(settings.RedirectUri).Scheme == Uri.UriSchemeHttp;
+        var cookieSecurity = httpCallback ? CookieSecurePolicy.None : CookieSecurePolicy.Always;
+        var authority = new Uri(settings.Authority);
         services.AddSingleton<AdminTicketStore>();
+        services.AddSingleton<AdminLogoutReturn>();
         services.AddAuthentication(Session)
             .AddCookie(Session, options =>
             {
                 options.Cookie.Name = AdminConsoleConstants.SessionCookie;
                 options.Cookie.Path = "/admin";
-                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                options.Cookie.SecurePolicy = cookieSecurity;
                 options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
                 options.SlidingExpiration = false;
                 options.Events.OnRedirectToLogin = context => Status(context.Response, 401);
@@ -36,16 +42,45 @@ internal static class StandardOidc
                 options.ResponseType = OpenIdConnectResponseType.Code;
                 options.ResponseMode = OpenIdConnectResponseMode.Query;
                 options.UsePkce = true;
+                options.DisableTelemetry = true;
+                options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+                options.RequireHttpsMetadata = authority.Scheme == Uri.UriSchemeHttps;
+                options.CorrelationCookie.SameSite = SameSiteMode.Lax;
+                options.CorrelationCookie.SecurePolicy = cookieSecurity;
+                options.NonceCookie.SameSite = SameSiteMode.Lax;
+                options.NonceCookie.SecurePolicy = cookieSecurity;
                 options.MapInboundClaims = false;
                 options.CallbackPath = AdminConsoleConstants.CallbackPath;
                 options.SignedOutCallbackPath = AdminConsoleConstants.LogoutReturnPath;
-                options.SignedOutRedirectUri = "/admin?authResult=signedOut";
+                options.SignedOutRedirectUri = SignedOutPage;
                 options.RemoteSignOutPath = PathString.Empty;
                 options.TokenValidationParameters.NameClaimType = "name";
                 options.TokenValidationParameters.RoleClaimType = settings.RoleClaim;
                 options.Events.OnRedirectToIdentityProvider = context =>
                 {
                     context.ProtocolMessage.RedirectUri = settings.RedirectUri;
+                    return Task.CompletedTask;
+                };
+                options.Events.OnMessageReceived = async context =>
+                {
+                    var query = context.Request.Query;
+                    var metadata = await context.Options.ConfigurationManager!.GetConfigurationAsync(context.HttpContext.RequestAborted);
+                    if ((metadata.AuthorizationResponseIssParameterSupported || query.ContainsKey("iss"))
+                        && (query["iss"].Count != 1 || query["iss"][0] != metadata.Issuer))
+                        context.Fail("Unexpected authorization response issuer.");
+                };
+                options.Events.OnTokenValidated = context =>
+                {
+                    if (context.SecurityToken?.SignatureAlgorithm is null or "" or "none")
+                    {
+                        context.Fail("A signed ID token is required.");
+                        return Task.CompletedTask;
+                    }
+                    context.Properties!.StoreTokens([new AuthenticationToken
+                    {
+                        Name = OpenIdConnectParameterNames.IdToken,
+                        Value = context.TokenEndpointResponse!.IdToken
+                    }]);
                     return Task.CompletedTask;
                 };
                 options.Events.OnTicketReceived = context =>
@@ -71,8 +106,28 @@ internal static class StandardOidc
                 };
                 options.Events.OnRedirectToIdentityProviderForSignOut = context =>
                 {
-                    context.ProtocolMessage.ClientId = settings.ClientId;
+                    if (!Uri.TryCreate(context.ProtocolMessage.IssuerAddress, UriKind.Absolute, out var destination)
+                        || (destination.Scheme != Uri.UriSchemeHttps
+                            && destination.GetLeftPart(UriPartial.Authority) != authority.GetLeftPart(UriPartial.Authority)))
+                    {
+                        context.HandleResponse();
+                        return Task.CompletedTask;
+                    }
+                    var returns = context.HttpContext.RequestServices.GetRequiredService<AdminLogoutReturn>();
+                    context.Properties.Items[LogoutHandle] = returns.Issue(context.HttpContext, !httpCallback);
                     context.ProtocolMessage.PostLogoutRedirectUri = settings.PostLogoutRedirectUri;
+                    return Task.CompletedTask;
+                };
+                options.Events.OnSignedOutCallbackRedirect = context =>
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    var returns = context.HttpContext.RequestServices.GetRequiredService<AdminLogoutReturn>();
+                    if (context.Request.Query["state"].Count != 1 || context.Properties?.RedirectUri != SignedOutPage
+                        || !returns.Consume(context.HttpContext, context.Properties.GetString(LogoutHandle), !httpCallback))
+                    {
+                        context.HandleResponse();
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    }
                     return Task.CompletedTask;
                 };
             });
@@ -83,7 +138,7 @@ internal static class StandardOidc
             options.HeaderName = AdminConsoleConstants.CsrfHeader;
             options.Cookie.Name = AdminConsoleConstants.CsrfCookie;
             options.Cookie.Path = "/admin";
-            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SecurePolicy = cookieSecurity;
         });
         services.AddAuthorizationBuilder().AddPolicy(AdminConsoleConstants.Policy, policy =>
         {
@@ -98,7 +153,7 @@ internal static class StandardOidc
         var auth = app.MapGroup(AdminConsoleConstants.Prefix);
         auth.MapGet("/start", (string? returnUrl) =>
         {
-            returnUrl ??= "/admin";
+            returnUrl ??= AdminConsoleConstants.ConsolePath;
             if (!RedirectHttpResult.IsLocalUrl(returnUrl) ||
                 !new PathString(returnUrl.Split('?', '#')[0]).StartsWithSegments("/admin"))
                 return Results.BadRequest(new { success = false, message = "无效的登录返回地址。" });
@@ -117,19 +172,22 @@ internal static class StandardOidc
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken }));
         session.MapPost("/logout", async (HttpContext http, ILoggerFactory logs) =>
         {
-            await http.SignOutAsync(Session);
             http.Response.Headers.CacheControl = "no-store";
             try
             {
-                await http.SignOutAsync(Protocol, new AuthenticationProperties { RedirectUri = "/admin?authResult=signedOut" });
+                await http.SignOutAsync(Protocol, new AuthenticationProperties { RedirectUri = SignedOutPage });
                 var url = http.Response.Headers.Location.ToString();
                 http.Response.Headers.Remove("Location");
-                if (Uri.TryCreate(url, UriKind.Absolute, out var destination) && destination.Scheme == "https")
+                if (url.Length > 0)
                     return Results.Ok(new { logoutUrl = url });
             }
             catch (Exception error) when (error is InvalidOperationException or HttpRequestException or OperationCanceledException)
             {
-                logs.CreateLogger("AdminOidc").LogInformation("Provider logout unavailable after local sign-out.");
+                logs.CreateLogger("AdminOidc").LogInformation("Provider logout unavailable. Ending the local session.");
+            }
+            finally
+            {
+                await http.SignOutAsync(Session);
             }
             return Results.Ok(new { outcome = "local_only", logoutUrl = (string?)null });
         });

@@ -43,7 +43,7 @@ var structaDocLayoutOptions = builder.Configuration.GetSection(StructaDocLayoutO
     .Get<StructaDocLayoutOptions>() ?? new StructaDocLayoutOptions();
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
-// Admin console (SignaCore hosted login + caller management). Registers
+// Admin console (OpenID Connect + caller management). Registers
 // the OIDC slice only when Emenda:Admin:Oidc is fully configured; a missing
 // configuration leaves the public API running and the console answers 503.
 builder.Services.AddEmendaAdminConsole(builder.Configuration);

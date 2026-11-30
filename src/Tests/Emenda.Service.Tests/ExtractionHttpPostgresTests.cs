@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Emenda.Common.Oss;
@@ -21,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using SignaCore.Client.AspNetCore;
 
 namespace Emenda.Service.Tests;
 
@@ -373,17 +371,8 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
         });
     }
 
-    public async Task<string> SeedSessionAsync(HttpClient client)
-    {
-        var store = Services.GetRequiredService<ITicketStore>();
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "test-admin")],
-            SignaCoreHostedLoginDefaults.SessionAuthenticationScheme));
-        var key = await store.StoreAsync(new SignaCoreSessionTicket(principal, DateTimeOffset.UtcNow.AddSeconds(-1),
-            DateTimeOffset.UtcNow.AddMinutes(20), "test-access", "test-id"), default)
-            ?? throw new InvalidOperationException("Test session was not retained.");
-        client.DefaultRequestHeaders.Add("Cookie", $"{AdminConsoleConstants.SessionCookie}={key}");
-        return key;
-    }
+    public Task<string> SeedSessionAsync(HttpClient client) => AdminTestSession.SignInAsync(Services, client);
+
     public async Task AddCsrfAsync(HttpClient client, string sessionKey)
     {
         using var response = await client.GetAsync("/admin/auth/oidc/csrf");

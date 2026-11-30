@@ -34,7 +34,7 @@ with `./start.sh` (or the same environment variables):
 | `EMENDA_CALLER_NAME` | no | Stable caller name for audit and the intake idempotency namespace (default `platform`) |
 | `OSS_INTERNAL_ENDPOINT` / `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` / `OSS_BUCKET_NAME` / `OSS_PUBLIC_BASE_URL` | yes | S3-compatible object storage (`Oss__*`) |
 | `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` / `EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI` | no | Identity provider and registered callbacks for the admin console (`Emenda__Admin__Oidc__*`) |
-| `EMENDA_ADMIN_OIDC_PROVIDER` / `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | Use `Standard` for a general OIDC provider. Existing deployments default to `SignaCore`. The standard ID-token role claim defaults to `role`. |
+| `EMENDA_ADMIN_OIDC_PROVIDER` / `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | All providers use standard OIDC. The optional `Standard` profile requires HTTPS. The ID-token role claim defaults to `role`. |
 
 The **admin console** at `GET /admin` lists upload jobs and mistakes, supports exact
 student ID filters, detail and deletion, and manages caller credentials. Before a **new installation**, explicitly initialize the
