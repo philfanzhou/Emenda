@@ -135,7 +135,7 @@ public sealed class ExtractionIsolationHttpPostgresTests
     {
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<IExtractionService>();
-        var image = new ExtractionImage { FileName = "page.png", ContentType = "image/png", Content = bytes };
+        var image = new ExtractionImage { ContentType = "image/png", Content = bytes };
         return await service.SubmitAsync(new ExtractionAccess("admin", "admin", Administrator: true),
             new ExtractionUpload("student-isolation", 4, sourceKey, [image]), default);
     }

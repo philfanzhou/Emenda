@@ -530,7 +530,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
         var queued = await service.SubmitAsync(access, new("student-partial", 4, "mixed-subjects",
-            [new() { FileName = "page.png", ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() }]));
+            [new() { ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() }]));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(access, queued.Id);
         return await service.ReviseAsync(access, job.Id, new(Guid.NewGuid(), job.Version, "Add another subject",

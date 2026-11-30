@@ -39,12 +39,9 @@ require_env OSS_ACCESS_KEY
 require_env OSS_SECRET_KEY
 require_env OSS_PUBLIC_BASE_URL
 
-OSS_INTERNAL_ENDPOINT="${OSS_INTERNAL_ENDPOINT}"
 OSS_INTERNAL_SECURE="${OSS_INTERNAL_SECURE:-false}"
-OSS_ACCESS_KEY="${OSS_ACCESS_KEY}"
 OSS_SECRET_KEY="${OSS_SECRET_KEY}"
 OSS_BUCKET_NAME="${OSS_BUCKET_NAME:-emenda}"
-OSS_PUBLIC_BASE_URL="${OSS_PUBLIC_BASE_URL}"
 
 if ! docker run --rm --entrypoint /bin/sh -v "$DATA_MOUNT" "$IMAGE_NAME" \
     -c 'test -s /app/data/emenda-callers.json'; then

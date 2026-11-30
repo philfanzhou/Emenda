@@ -69,7 +69,7 @@ Emenda repository: `ghcr.io/philfanzhou/emenda`；AI Tutor repository: `ghcr.io/
 
 33 个受保护图像逐一 SHA256 不变。既有错题、练习及当前题目草稿的组合校验指纹为 `08078a3dd9903fa3c2756ab66675f3240933428df12c2b3614b4a1d7701f2dac`。当前题目与其版本标识保留；非当前历史快照无遗留几何，原任务的 `candidate_json` 已清空、`layout_json` 为 `[]`。没有把 S3 删除请求成功当作验收依据：回读核实了获批路径的所有内容版本均消失、保护图像字节一致、回收队列无获批路径。
 
-操作工具：[ApprovedCropMigration](../../script/verification/ApprovedCropMigration/Program.cs)。它锁定清单哈希、任务版本、对象内容版本、引用与备份字节，仅参数化更新获批对象。故意损坏一个备份的负向检查被 `backup_bytes_mismatch` 拒绝。工具构建 0 warning / 0 error；相关回收与取消安全逻辑的实现验证见既有实现记录。
+操作工具：`ApprovedCropMigration`（锁定单一任务、单一清单哈希和单一内网主机的迁移工具，迁移完成后已从仓库移除，可在 git 历史中查看）。它锁定清单哈希、任务版本、对象内容版本、引用与备份字节，仅参数化更新获批对象。故意损坏一个备份的负向检查被 `backup_bytes_mismatch` 拒绝。工具构建 0 warning / 0 error；相关回收与取消安全逻辑的实现验证见既有实现记录。
 
 ## 恢复材料
 

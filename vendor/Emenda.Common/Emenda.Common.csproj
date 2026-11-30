@@ -10,19 +10,12 @@
   <ItemGroup>
     <PackageReference Include="Minio" Version="7.0.0" />
     <PackageReference Include="AWSSDK.S3" Version="4.0.102.1" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.13" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
-    <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.0.0" />
   </ItemGroup>
 
   <ItemGroup>
     <None Update="Magick.NET.Notice.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <InternalsVisibleTo Include="Emenda.Common.Tests" />
   </ItemGroup>
 
 </Project>
