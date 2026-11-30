@@ -213,7 +213,8 @@ public class S3OssService : IOssService, IDisposable
     public async Task<bool> DeleteDerivedAsync(string objectPath)
     {
         if (!objectPath.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
-            || !(objectPath.Contains("/versions/", StringComparison.Ordinal) || objectPath.Contains("/supplements/", StringComparison.Ordinal)))
+            || !(objectPath.Contains("/versions/", StringComparison.Ordinal) || objectPath.Contains("/supplements/", StringComparison.Ordinal)
+                || AnalysisPreview.IsObjectPath(objectPath)))
             return false;
         return await PurgeVersionsAsync(objectPath);
     }
@@ -236,7 +237,8 @@ public class S3OssService : IOssService, IDisposable
         {
             _prefixValidator?.ValidateWritePath(objectPath);
             using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
-            foreach (var path in ThumbnailHelper.GetAllThumbnailPaths(objectPath).Prepend(objectPath))
+            var paths = AnalysisPreview.IsObjectPath(objectPath) ? [objectPath] : ThumbnailHelper.GetAllThumbnailPaths(objectPath).Prepend(objectPath);
+            foreach (var path in paths)
             {
                 var versions = new List<string?>();
                 await foreach (var item in ListObjectVersionsAsync(path, timeout.Token))

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,7 +15,7 @@ public sealed partial class ExtractionService
     {
         // A failed or partial listing must abort before metadata disappears or a receipt reports completion.
         var objects = await oss.ListExtractionObjectsAsync(jobId).WaitAsync(ct);
-        return objects.Select(o => o.ObjectPath).Where(path => IsJobObjectPath(jobId, path))
+        return objects.Select(o => o.ObjectPath).Where(path => IsJobObjectPath(jobId, path) || AnalysisPreview.IsObjectPath(jobId, path))
             .Distinct(StringComparer.Ordinal).ToArray();
     }
 

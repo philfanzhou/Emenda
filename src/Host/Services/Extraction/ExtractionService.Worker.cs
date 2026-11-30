@@ -118,15 +118,14 @@ public sealed partial class ExtractionService
         {
             var accepted = Payload.Read<List<AcceptedLayout>>(job.LayoutJson);
             var inputs = new List<QuestionAnalysisImage>();
-            // Allow 64 KiB per page for up to 256 layout boxes and JSON overhead.
-            var metadataBudget = Math.Max(1024 * 1024, sources.Count * 64 * 1024);
-            var previewBudget = (AiTutorQuestionClient.RequestLimit - metadataBudget) / sources.Count * 3 / 4;
+            var profile = AnalysisPreview.ForWorksheet(sources.Count);
             foreach (var source in sources)
             {
-                var bytes = await VerifiedSourceAsync(source, ct);
+                byte[]? bytes = null;
                 var retained = accepted.SingleOrDefault(a => a.SourceId == source.Id);
                 if (retained is null)
                 {
+                    bytes = await VerifiedSourceAsync(source, ct);
                     retained = await DetectLayoutAsync(lease.Id, source, bytes, ct);
                     accepted.Add(retained);
                     await CheckpointAsync(lease, j => j.LayoutJson = Payload.Serialize(accepted), ct);
@@ -134,8 +133,7 @@ public sealed partial class ExtractionService
                 var regions = retained.Result.Regions.Where(r => r.Box.X0 < r.Box.X1 && r.Box.Y0 < r.Box.Y1)
                     .Select(r => ToDisplayRegion(source, r)).ToList();
 
-                var preview = QuestionImage.Preview(bytes, previewBudget);
-                inputs.Add(new(source.Id, "data:image/jpeg;base64," + Convert.ToBase64String(preview), source.Width, source.Height, regions));
+                inputs.Add(await AnalysisImageAsync(job, profile, source, regions, bytes, ct));
             }
             analyzed = await analysis.AnalyzeAsync(new(job.Grade, inputs), ct);
             if (string.IsNullOrWhiteSpace(analyzed.Model) || analyzed.Model.Length > 128)

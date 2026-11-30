@@ -41,6 +41,8 @@ public sealed class ExtractionDeletionPostgresTests
         var firstId = first.ItemId!.Value;
         var secondId = second.ItemId!.Value;
         var original = Assert.Single(job.Sources).Path;
+        var preview = AnalysisPreview.ForWorksheet(1).ObjectPath(job.Id, job.Sources[0].Sha256);
+        Assert.True(await database.Files.ObjectExistsAsync(preview));
         var supplement = await service.RequestSupplementAsync(Caller, job.Id, first.Question.Id,
             new(Guid.NewGuid(), job.Version, firstId, "Continue with a synthetic page"));
         var addition = await service.AppendSupplementAsync(Caller, job.Id, first.Question.Id, supplement.Id,
@@ -66,7 +68,7 @@ public sealed class ExtractionDeletionPostgresTests
         var receipt = await service.DeleteAsync(Admin, job.Id);
         Assert.Equal(allConfirmed ? 0 : 1, receipt.DeletedMistakes);
         Assert.Equal(allConfirmed ? 2 : 1, receipt.RetainedConfirmed);
-        Assert.Equal(allConfirmed ? 3 : 4, receipt.PendingObjects);
+        Assert.Equal(allConfirmed ? 4 : 5, receipt.PendingObjects); // includes the private analysis preview
         Assert.Equal("Pending", receipt.Status);
         Assert.Equal(receipt, await service.DeleteAsync(Admin, job.Id));
         Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(Admin, job.Id))).Status);
@@ -81,6 +83,7 @@ public sealed class ExtractionDeletionPostgresTests
         Assert.True(await database.Files.ObjectExistsAsync(confirmedPath));
         Assert.False(await database.Files.ObjectExistsAsync(supplementPath));
         Assert.False(await database.Files.ObjectExistsAsync(orphanSupplement));
+        Assert.False(await database.Files.ObjectExistsAsync(preview));
         Assert.Equal(allConfirmed, await database.Files.ObjectExistsAsync(otherPath));
         await using (var db = database.CreateContext())
         {

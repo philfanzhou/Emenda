@@ -34,15 +34,14 @@ public sealed partial class ExtractionService
         if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
         var hash = Payload.HashJson(request);
         Guid proposalId, owner;
-        int? grade;
+        ExtractionJobEntity job;
         List<ExtractionSource> sources;
         List<ExtractionQuestionDraft> context;
         HashSet<int> subjects;
         await using (var jobLock = await SerializeJobAsync(id, ct))
         await using (var db = Open())
         {
-            var job = await FindAsync(db, access, id, ct);
-            grade = job.Grade;
+            job = await FindAsync(db, access, id, ct);
             var retained = await db.ExtractionProposals.SingleOrDefaultAsync(p => p.JobId == id && p.RequestKey == request.RequestKey, ct);
             if (retained is not null)
             {
@@ -93,7 +92,7 @@ public sealed partial class ExtractionService
         }
         try
         {
-            var analyzed = await AnalyzeRevisionAsync(grade, sources, context, request.Instruction, request.Scope, request.Regions, ct);
+            var analyzed = await AnalyzeRevisionAsync(job, sources, context, request.Instruction, request.Scope, request.Regions, ct);
             var allowed = context.Select(q => q.Id).ToHashSet();
             if (analyzed.Questions.Any(q => q.Id != Guid.Empty && !allowed.Contains(q.Id))) throw new ExtractionException("foreign_question", 502);
             // A request to collect applies to a correct question only; elsewhere the flag is meaningless and dropped.
@@ -106,7 +105,7 @@ public sealed partial class ExtractionService
             await using var jobLock = await SerializeJobAsync(id, ct);
             await using var db = Open();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var job = await FindAsync(db, access, id, ct);
+            job = await FindAsync(db, access, id, ct);
             var row = await db.ExtractionProposals.SingleAsync(p => p.Id == proposalId, ct);
             if (job.Version != request.ExpectedVersion || row.Status != "Generating" || row.Owner != owner)
                 throw new ExtractionException("version_conflict", 409);
@@ -146,23 +145,15 @@ public sealed partial class ExtractionService
         }
     }
 
-    /// <summary>Sends the verified originals, as size-bounded previews, with the current grouping and an instruction.</summary>
-    private async Task<QuestionAnalysisResult> AnalyzeRevisionAsync(int? grade, List<ExtractionSource> sources,
+    private async Task<QuestionAnalysisResult> AnalyzeRevisionAsync(ExtractionJobEntity job, List<ExtractionSource> sources,
         List<ExtractionQuestionDraft> context, string instruction, string scope, List<ExtractionRegion> regions, CancellationToken ct)
     {
         if (sources.Count is < 1 or > Rules.MaxSources) throw new ExtractionException("analysis_request_too_large", 413);
         var inputs = new List<QuestionAnalysisImage>();
-        var previewBudget = (AiTutorQuestionClient.RequestLimit - Math.Max(1024 * 1024, sources.Count * 64 * 1024)
-            - System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(context, Payload.Json).Length) / sources.Count * 3 / 4;
-        if (previewBudget < 1024) throw new ExtractionException("analysis_request_too_large", 413);
+        var profile = Emenda.Common.Oss.AnalysisPreview.ForWorksheet(Sources(job).Count);
         foreach (var source in sources)
-        {
-            var bytes = await VerifiedSourceAsync(source, ct);
-            var preview = Emenda.Common.Oss.QuestionImage.Preview(bytes, previewBudget);
-            inputs.Add(new(source.Id, "data:image/jpeg;base64," + Convert.ToBase64String(preview), source.Width, source.Height,
-                regions.Where(r => r.SourceId == source.Id).ToList()));
-        }
-        return await analysis.AnalyzeAsync(new(grade, inputs) { Revision = new(instruction, scope, context) }, ct);
+            inputs.Add(await AnalysisImageAsync(job, profile, source, regions.Where(r => r.SourceId == source.Id).ToList(), null, ct));
+        return await analysis.AnalyzeAsync(new(job.Grade, inputs) { Revision = new(instruction, scope, context) }, ct);
     }
 
     public async Task<List<ExtractionProposalView>> ListProposalsAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)

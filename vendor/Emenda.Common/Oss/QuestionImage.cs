@@ -28,23 +28,29 @@ public static class QuestionImage
         return new(w, h, orientation is >= 5 and <= 8 ? h : w, orientation is >= 5 and <= 8 ? w : h, orientation);
     }
 
-    public static byte[] Preview(byte[] bytes, int maxBytes)
+    public static byte[] Preview(byte[] bytes, int maxBytes) => Preview(bytes, maxBytes, 1600);
+
+    public static byte[] Preview(byte[] bytes, int maxBytes, uint maxEdge)
     {
         if (maxBytes < 64 * 1024) throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        if (maxEdge is 0 or > 1600) throw new ArgumentOutOfRangeException(nameof(maxEdge));
         ImageDecoderPolicy.EnsureInitialized();
         using var image = new MagickImage(bytes);
         image.AutoOrient();
-        if (image.Width > 1600 || image.Height > 1600) image.Resize(1600, 1600);
+        if (image.Width > maxEdge || image.Height > maxEdge) image.Resize(maxEdge, maxEdge);
         image.BackgroundColor = MagickColors.White;
         image.Alpha(AlphaAction.Remove);
         image.Strip();
-        image.Quality = 85;
         for (var attempt = 0; attempt < 7; attempt++)
         {
+            image.Quality = 85;
             var encoded = image.ToByteArray(MagickFormat.Jpeg);
             if (encoded.Length <= maxBytes) return encoded;
-            image.Quality = 70;
-            image.Resize(Math.Max(256u, image.Width * 4 / 5), Math.Max(256u, image.Height * 4 / 5));
+            // Try keeping the pixels before reducing both axes; don't enlarge a short edge.
+            image.Quality = 75;
+            encoded = image.ToByteArray(MagickFormat.Jpeg);
+            if (encoded.Length <= maxBytes) return encoded;
+            image.Resize(Math.Max(1u, image.Width * 4 / 5), Math.Max(1u, image.Height * 4 / 5));
         }
         throw new InvalidDataException("Image preview cannot fit the request budget.");
     }
