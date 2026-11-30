@@ -156,6 +156,10 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Empty((await service.GetProposalAsync(Caller, job.Id, proposal.Id)).Questions);
         Assert.Equal(refinement.Id, Assert.Single(await Service(db, analyzer).ListProposalsAsync(Caller, job.Id)).Id);
         var accept = new ExtractionProposalAdoptionRequest(Guid.NewGuid(), job.Version);
+        var overridden = accept with { Questions = [refinement.Questions.Single() with { Statement = "Client replacement" }] };
+        var rejected = await Assert.ThrowsAsync<ExtractionException>(() => service.AdoptProposalAsync(Caller, job.Id, refinement.Id, overridden));
+        Assert.Equal((410, "manual_revision_retired"), (rejected.Status, rejected.Code));
+        Assert.Equal(job.Version, (await service.GetAsync(Caller, job.Id)).Version);
         var adopted = await service.AdoptProposalAsync(Caller, job.Id, refinement.Id, accept);
         var replay = await service.AdoptProposalAsync(Caller, job.Id, refinement.Id, accept);
         Assert.Equal(adopted, replay);

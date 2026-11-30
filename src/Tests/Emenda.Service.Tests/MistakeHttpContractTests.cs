@@ -161,6 +161,22 @@ public sealed class MistakeHttpContractTests
         extraction.EnsureSuccessStatusCode();
         extraction.Headers.Contains("X-Emenda-Contract-Status").Should().BeFalse();
         using var contract = System.Text.Json.JsonDocument.Parse(await extraction.Content.ReadAsStringAsync());
+        var paths = contract.RootElement.GetProperty("paths");
+        foreach (var prefix in new[] { "/api/intake/extractions/{id}", "/admin/api/extractions/{id}" })
+        {
+            foreach (var suffix in new[] { "/questions", "/questions/{questionId}" })
+            {
+                var retired = paths.GetProperty(prefix + suffix).GetProperty("put");
+                retired.GetProperty("deprecated").GetBoolean().Should().BeTrue();
+                retired.GetProperty("responses").TryGetProperty("410", out _).Should().BeTrue();
+                retired.TryGetProperty("requestBody", out _).Should().BeFalse();
+            }
+            foreach (var suffix in new[] { "/reanalyze", "/questions/{questionId}/adjust" })
+                paths.GetProperty(prefix + suffix).TryGetProperty("post", out _).Should().BeTrue();
+            var adoption = paths.GetProperty(prefix + "/proposals/{proposalId}/adopt").GetProperty("post");
+            adoption.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
+                .GetProperty("schema").GetProperty("properties").TryGetProperty("questions", out _).Should().BeFalse();
+        }
         var review = contract.RootElement.GetProperty("paths").GetProperty("/api/intake/extractions/{id}/questions/{questionId}/review")
             .GetProperty("post").GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
         review.GetProperty("properties").TryGetProperty("rootCause", out _).Should().BeFalse();

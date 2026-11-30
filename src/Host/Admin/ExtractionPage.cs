@@ -3,7 +3,7 @@ namespace Emenda.Host.Admin;
 /// <summary>Cookie-authenticated extraction workspace. All writes are explicit and carry the session antiforgery token.</summary>
 internal static class ExtractionPage
 {
-    public static string Render() => $$"""
+    public static string Render(bool analysisEnabled) => $$"""
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -105,6 +105,7 @@ summary { padding:7px 0; }
   'use strict';
   // No write is retried by request(), polling, session restoration or list refresh.
   const ROOT = '/admin/api/extractions';
+  const analysisEnabled = {{(analysisEnabled ? "true" : "false")}};
   const MAX_POLLS = 60;
   const statusNames = { Staging:'原图校验中', Queued:'排队中', Running:'识别与判错中', Succeeded:'处理完成', Failed:'处理失败' };
   const outcomeNames = { correct:'正确', incorrect:'错误', unknown:'无法判断' };
@@ -191,7 +192,7 @@ summary { padding:7px 0; }
   state.filter = (entry.get('studentId') || '').slice(0,36);
   state.page = Math.max(1, Math.min(Number.parseInt(entry.get('page'), 10) || 1, 100000));
   $('filterStudent').value = state.filter;
-  async function loadList(refreshDetail = true) {
+  async function loadList(refreshDetail = true, keepSelection = false) {
     if (state.busy) return;
     const epoch = ++listEpoch;
     $('detail').inert = true;
@@ -201,11 +202,12 @@ summary { padding:7px 0; }
       const body = await request(ROOT + '/summary?' + query);
       if (epoch !== listEpoch) return;
       if (!body.data.items.length && state.page > 1) {
-        state.page = 1; await loadList(refreshDetail); return;
+        state.page = 1; await loadList(refreshDetail, keepSelection); return;
       }
       state.list = body.data.items; renderList();
       $('listMessage').textContent = state.list.length ? '' : '未找到入库任务。';
       $('previous').disabled = state.page <= 1; $('next').disabled = !body.data.nextPage; $('pageLabel').textContent = '第 ' + state.page + ' 页';
+      if (keepSelection) return;
       if (linkedJob) {
         const id = linkedJob; linkedJob = null; await selectJob(id);
       } else if (!state.list.some(job => job.id === state.selectedId)) {
@@ -355,7 +357,8 @@ summary { padding:7px 0; }
       retry.disabled = job.attempt >= 5;
       head.append(node('p', '失败原因：' + (job.errorCode || '原因未知') + ' · 已尝试 ' + job.attempt + ' / 5 次', 'notice error'), retry);
     }
-    if (job.status === 'Succeeded') head.append(hintPanel(job));
+    if (job.status === 'Succeeded')
+      head.append(analysisEnabled ? hintPanel(job) : node('p', '当前部署未启用 AI 分析，可继续查阅已保存的结果。', 'muted'));
     root.append(head);
     const tabs = node('div', null, 'tabs');
     for (const [name, suffix] of [['判题结果',''],['保留原图',' · ' + job.sources.length],['版本历史',' · ' + job.versions.length],['任务信息','']]) {
@@ -447,7 +450,7 @@ summary { padding:7px 0; }
     text.append(node('h4', '题干'), node('p', q.statement, 'read-text'), answers,
       node('h4', '判断证据'), node('p', q.evidence || '未记录', 'read-text'), node('h4', '解题过程'), node('p', q.explanation || '未记录', 'read-text'));
     evidence.append(crops, text); article.append(evidence, identifiers); root.append(article);
-    if (state.job.status === 'Succeeded' && view.itemId && !view.itemDeleted)
+    if (analysisEnabled && state.job.status === 'Succeeded' && view.itemId && !view.itemDeleted)
       addPendingHint(article, state.job, view);
   }
   const hintRequests = new Map();
@@ -496,12 +499,15 @@ summary { padding:7px 0; }
         if (accepted || error.status === 409) {
           submit.disabled = true;
           status.textContent = accepted ? '分析已完成，读取结果失败。请点“查询最新状态”。' : '任务版本或审核状态已变化，请点“查询最新状态”后核对。';
+        } else if (error.message === 'clarification_required' || error.message === 'adjustment_out_of_scope') {
+          status.textContent = '请具体说明是哪一页、哪一道题需要调整，再提交提示。';
         } else {
           status.textContent = '分析请求未完成：' + error.message + '。可查询最新状态或重试。';
         }
       } finally {
         state.busy = false; $('detail').inert = false; $('taskList').inert = false;
       }
+      if (accepted && state.authenticated) await loadList(false, true);
     };
     return panel;
   }
