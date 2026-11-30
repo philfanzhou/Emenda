@@ -84,6 +84,11 @@
     "src/Service/Emenda.Service.csproj": [],
     "src/Host/Emenda.Host.csproj": [
       {
+        "id": "Microsoft.AspNetCore.Authentication.OpenIdConnect",
+        "version": "10.0.13",
+        "license": "MIT"
+      },
+      {
         "id": "Microsoft.EntityFrameworkCore.Design",
         "version": "10.0.13",
         "license": "MIT"

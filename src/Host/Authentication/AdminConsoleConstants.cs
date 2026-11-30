@@ -48,6 +48,8 @@ public sealed record AdminConsoleSettings(
     string RequiredRole = "admin")
 {
     public IReadOnlyList<string> MissingKeys { get; init; } = [];
+    public bool StandardOidc { get; init; }
+    public string RoleClaim { get; init; } = "role";
 
     internal static AdminConsoleSettings Read(IConfiguration configuration)
     {
@@ -79,6 +81,15 @@ public sealed record AdminConsoleSettings(
             || postLogoutUri.AbsoluteUri != postLogout || postLogout.Length > 500 || postLogout.Any(c => c > 127)
             || postLogoutUri.GetLeftPart(UriPartial.Authority) != redirectUri.GetLeftPart(UriPartial.Authority))
             throw new InvalidOperationException("Emenda:Admin:Oidc:PostLogoutRedirectUri");
+        var standard = configuration["Emenda:Admin:Oidc:Provider"]?.ToLowerInvariant() switch
+        {
+            null or "" or "signacore" => false,
+            "standard" => true,
+            _ => throw new InvalidOperationException("Emenda:Admin:Oidc:Provider must be Standard or SignaCore.")
+        };
+        if (standard && (!authority.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || redirectUri.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException("Standard OIDC requires HTTPS authority and callback URLs.");
         return new AdminConsoleSettings(
             true,
             authority,
@@ -86,7 +97,7 @@ public sealed record AdminConsoleSettings(
             configuration["Emenda:Admin:Oidc:ClientSecret"]!,
             redirect,
             postLogout,
-            requiredRole);
+            requiredRole) { StandardOidc = standard, RoleClaim = configuration["Emenda:Admin:Oidc:RoleClaim"] ?? "role" };
     }
 
     internal static bool IsSafeUri(string value, out Uri? uri)

@@ -7,17 +7,8 @@ using System.Text.Json;
 namespace Emenda.Host.Admin;
 
 /// <summary>
-/// The admin console HTTP surface:
-/// <list type="bullet">
-/// <item><c>GET /admin</c> — the single console page (anonymous; it decides
-/// login state through the session endpoint).</item>
-/// <item>the SignaCore hosted-login protocol endpoints under
-/// <c>/admin/auth/oidc/*</c> (anonymous; owned by the official client
-/// package), or fixed 503 stubs when the console is not configured.</item>
-/// <item><c>/admin/api/callers*</c> — the caller-credential management API,
-/// protected by the console session policy; unsafe methods carry the CSRF
-/// header.</item>
-/// </list>
+/// Serves the console pages, mounts the configured login provider and protects
+/// the caller and mistake management routes with the admin session policy.
 /// </summary>
 public static class AdminConsoleEndpoints
 {
@@ -27,11 +18,13 @@ public static class AdminConsoleEndpoints
         var page = CallerPage.Render(AdminConsoleRenderState.For(
             app.Services.GetService<DynamicCallerStore>()?.Path));
 
-        app.MapGet(AdminConsoleConstants.ConsolePath, (HttpContext http) =>
+        app.MapGet("/admin/callers", (HttpContext http) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             return Results.Text(page, ConsoleLayout.MediaType);
         });
+        app.MapGet("/admin", (HttpContext http) => RegistryPage.Render(http, false));
+        app.MapGet("/admin/mistakes", (HttpContext http) => RegistryPage.Render(http, true));
 
         if (!settings.Available)
         {
@@ -45,7 +38,8 @@ public static class AdminConsoleEndpoints
             return app;
         }
 
-        app.MapGroup(string.Empty).MapSignaCoreHostedLogin(AdminConsoleConstants.Prefix);
+        if (settings.StandardOidc) StandardOidc.Map(app);
+        else app.MapGroup(string.Empty).MapSignaCoreHostedLogin(AdminConsoleConstants.Prefix);
 
         var api = app.MapGroup("/admin/api")
             .RequireAuthorization(AdminConsoleConstants.Policy)
@@ -53,6 +47,7 @@ public static class AdminConsoleEndpoints
             {
                 try
                 {
+                    context.HttpContext.Response.Headers.CacheControl = "no-store";
                     return await next(context).ConfigureAwait(false);
                 }
                 catch (DynamicCallerStoreUnavailableException ex)
@@ -67,6 +62,7 @@ public static class AdminConsoleEndpoints
         api.MapPost("/callers/{name}/rotate", RotateCaller);
         api.MapPut("/callers/{name}", UpdateCaller);
         api.MapDelete("/callers/{name}", DeleteCaller);
+        AdminMistakeEndpoints.Map(api.MapGroup("/mistakes"));
         return app;
     }
 
@@ -235,7 +231,7 @@ public static class AdminConsoleEndpoints
     }
 
     private static string Actor(HttpContext http) =>
-        http.User.Identity?.Name is { Length: > 0 } name ? name : "admin";
+        http.User.Identity?.Name is { Length: > 0 } name ? name : http.User.FindFirst("sub")?.Value ?? "admin";
 
     private static string GenerateKey()
     {

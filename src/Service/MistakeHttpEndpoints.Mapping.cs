@@ -11,7 +11,7 @@ public static partial class MistakeHttpEndpoints
     private static string FormatCreatedAt(DateTimeOffset value) =>
         value == DateTimeOffset.MinValue ? string.Empty : value.UtcDateTime.ToString(TimestampFormat);
 
-    private static MistakeItemDto ToDto(MistakeItemModel item, string displaySize)
+    public static MistakeItemDto ToDto(MistakeItemModel item, string displaySize, string route = "/api/mistakes")
     {
         var dto = new MistakeItemDto
         {
@@ -51,18 +51,18 @@ public static partial class MistakeHttpEndpoints
         }
 
         dto.SourceKind = item.SourceKind;
-        dto.Content = MapContent(item, dto.ReviewStatus, displaySize);
+        dto.Content = MapContent(item, dto.ReviewStatus, displaySize, route);
         return dto;
     }
 
     // Text exposure (unchanged since mistake-http-v6): an extraction mistake's text is shown only while it is
     // pending review or confirmed.
     // Images are always listed; their paths are already public through sourceRegions.
-    private static MistakeContentDto MapContent(MistakeItemModel item, ReviewStatus status, string displaySize)
+    private static MistakeContentDto MapContent(MistakeItemModel item, ReviewStatus status, string displaySize, string route)
     {
         var images = (item.SourceRegions ?? []).Select((region, index) =>
         {
-            var original = $"/api/mistakes/{item.Id:D}/images/{index}";
+            var original = $"{route}/{item.Id:D}/images/{index}";
             int[]? box = region.BoundingBox is { } b ? [b.X1, b.Y1, b.X2, b.Y2] : null;
             return new MistakeContentImageDto(region.SourceImagePath ?? string.Empty, "question", box, original, displaySize);
         }).ToArray();
