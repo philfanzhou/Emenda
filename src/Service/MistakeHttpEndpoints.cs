@@ -199,8 +199,7 @@ public static partial class MistakeHttpEndpoints
     // DELETE /api/mistakes/{id:guid}
     private static async Task<IResult> DeleteMistakeItem(
         Guid id,
-        IMistakeDomainService mistakeService,
-        CancellationToken ct)
+        IMistakeDomainService mistakeService)
     {
         try
         {
@@ -217,8 +216,7 @@ public static partial class MistakeHttpEndpoints
     private static async Task<IResult> LogMistakeProcess(
         Guid id,
         [FromBody] LogMistakeProcessRequest request,
-        IMistakeDomainService mistakeService,
-        CancellationToken ct)
+        IMistakeDomainService mistakeService)
     {
         if (!Enum.IsDefined(request.Action))
             return MistakeHttpResponse.BadRequest("Unknown process action.");
@@ -234,8 +232,7 @@ public static partial class MistakeHttpEndpoints
     // GET /api/mistakes/{id:guid}/process-logs
     private static async Task<IResult> GetMistakeProcessHistory(
         Guid id,
-        IMistakeDomainService mistakeService,
-        CancellationToken ct)
+        IMistakeDomainService mistakeService)
     {
         var logs = await mistakeService.GetMistakeProcessHistoryAsync(id);
         var response = new ProcessLogListResponse();
@@ -271,8 +268,7 @@ public static partial class MistakeHttpEndpoints
     private static async Task<IResult> GetPresignedUrl(
         [FromBody] GetPresignedUrlRequest request,
         IOssService ossService,
-        ILoggerFactory loggerFactory,
-        CancellationToken ct)
+        ILoggerFactory loggerFactory)
     {
         var logger = loggerFactory.CreateLogger("MistakeHttpEndpoints");
         if (string.IsNullOrWhiteSpace(request.ObjectPath))
