@@ -25,7 +25,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var files = scope.ServiceProvider.GetRequiredService<IOssService>();
         var queued = await service.SubmitAsync(new("http-tests", "student"), new("student", 4, "six-questions",
-            [new() { FileName = "page.png", ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() }]));
+            [new() { ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() }]));
         await service.RunQueuedAsync(default);
         var root = $"/api/intake/extractions/{queued.Id}";
         async Task<ExtractionJobView> Check(int total, params string[] questionNumbers)

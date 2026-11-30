@@ -200,7 +200,7 @@ public sealed class ImageVariantWorkflowPostgresTests
     private static ExtractionImage Image(int n)
     {
         using var image = RasterFixture.Create(1200, 900, red: (byte)(n * 60));
-        return new() { FileName = "page.png", ContentType = "image/png", Content = image.ToByteArray(MagickFormat.Png) };
+        return new() { ContentType = "image/png", Content = image.ToByteArray(MagickFormat.Png) };
     }
 
     private sealed class Analyzer : IQuestionAnalysisClient

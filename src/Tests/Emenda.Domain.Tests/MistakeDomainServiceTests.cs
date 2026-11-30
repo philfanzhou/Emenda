@@ -1,5 +1,4 @@
 using FluentAssertions;
-using Microsoft.Extensions.Logging;
 using Moq;
 using Emenda.Domain.Models;
 using Emenda.Domain.Repositories;
@@ -12,7 +11,6 @@ public class MistakeDomainServiceTests
     private readonly Mock<IMistakeItemRepository> _mockItemRepo;
     private readonly Mock<IProcessLogRepository> _mockLogRepo;
     private readonly Mock<IUnitOfWork> _mockUow;
-    private readonly Mock<ILogger<MistakeDomainService>> _mockLogger;
     private readonly MistakeDomainService _service;
 
     public MistakeDomainServiceTests()
@@ -20,13 +18,11 @@ public class MistakeDomainServiceTests
         _mockItemRepo = new Mock<IMistakeItemRepository>();
         _mockLogRepo = new Mock<IProcessLogRepository>();
         _mockUow = new Mock<IUnitOfWork>();
-        _mockLogger = new Mock<ILogger<MistakeDomainService>>();
 
         _service = new MistakeDomainService(
             _mockItemRepo.Object,
             _mockLogRepo.Object,
-            _mockUow.Object,
-            _mockLogger.Object);
+            _mockUow.Object);
     }
 
     [Fact]

@@ -102,7 +102,6 @@ public sealed record ExtractionUpload(string StudentId, int Grade, string Source
 /// <summary>One original image supplied by the caller; <see cref="Content"/> is stored as-is.</summary>
 public sealed class ExtractionImage
 {
-    public string FileName { get; set; } = string.Empty;
     public string ContentType { get; set; } = string.Empty;
     public byte[] Content { get; set; } = Array.Empty<byte>();
 }

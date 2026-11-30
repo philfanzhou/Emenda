@@ -40,17 +40,12 @@ public static class ProductCallerAuthenticationExtensions
         // is typically volume-mounted so credentials survive redeploys.
         var dynamicPath = configuration["Emenda:Security:DynamicCallers:Path"];
         if (!string.IsNullOrWhiteSpace(dynamicPath))
-        {
             services.AddSingleton(provider => new DynamicCallerStore(
                 dynamicPath, provider.GetRequiredService<ILogger<DynamicCallerStore>>()));
-            services.AddSingleton<CallerRegistry>();
-            Console.WriteLine($"Emenda dynamic caller file: {dynamicPath}");
-        }
-        else
-        {
-            services.AddSingleton<CallerRegistry>();
-            Console.WriteLine("Emenda dynamic caller file: (disabled; Emenda:Security:DynamicCallers:Path is empty)");
-        }
+        services.AddSingleton<CallerRegistry>();
+        Console.WriteLine(string.IsNullOrWhiteSpace(dynamicPath)
+            ? "Emenda dynamic caller file: (disabled; Emenda:Security:DynamicCallers:Path is empty)"
+            : $"Emenda dynamic caller file: {dynamicPath}");
 
         return services;
     }

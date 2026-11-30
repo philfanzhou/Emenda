@@ -38,7 +38,6 @@ public class OssObjectInfo
     public string ObjectPath { get; set; } = string.Empty;
     public long Size { get; set; }
     public DateTimeOffset? LastModified { get; set; }
-    public bool IsZombie { get; set; }
 }
 
 public class S3OssService : IOssService, IDisposable
@@ -304,8 +303,7 @@ public class S3OssService : IOssService, IDisposable
             {
                 ObjectPath = item.Key,
                 Size = item.Size ?? 0,
-                LastModified = item.LastModified is { } modified ? new DateTimeOffset(modified) : null,
-                IsZombie = false
+                LastModified = item.LastModified is { } modified ? new DateTimeOffset(modified) : null
             });
         }
         return objects;

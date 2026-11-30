@@ -190,9 +190,9 @@ public sealed class ExtractionHttpPostgresTests
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         await callers.UpsertAsync("agent-fixture", key, "fixture", "");
         var job = await service.SubmitAsync(new("http-tests", "http-tests"), new("student-a", 4, "source-a",
-            [new() { ContentType = "image/png", Content = TestPng(), FileName = "page.png" }]));
+            [new() { ContentType = "image/png", Content = TestPng() }]));
         var other = await service.SubmitAsync(new("agent-fixture", "agent-fixture"), new("student-b", 4, "source-b",
-            [new() { ContentType = "image/png", Content = TestPng(), FileName = "page.png" }]));
+            [new() { ContentType = "image/png", Content = TestPng() }]));
         await service.RunQueuedAsync(default);
         await service.RunQueuedAsync(default);
         var ownerAccess = new ExtractionAccess("http-tests", "http-tests");

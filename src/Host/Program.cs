@@ -183,7 +183,6 @@ var app = builder.Build();
 
 app.Logger.LogInformation("Mistake Service starting");
 app.Logger.LogInformation("Endpoint: HTTP={HttpPort}", httpPort);
-if (!string.IsNullOrEmpty(connectionString))
 {
     var csb = new DbConnectionStringBuilder { ConnectionString = connectionString };
     var pool = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
@@ -224,7 +223,7 @@ if (layoutEnabled)
 }
 
 app.Logger.LogInformation("OSS: Endpoint={Endpoint}, Bucket={Bucket}, Prefixes=mistakes/",
-    ossConfig.InternalEndpoint ?? "N/A", ossConfig.BucketName ?? "N/A");
+    ossConfig.InternalEndpoint, ossConfig.BucketName);
 
 using (var scope = app.Services.CreateScope())
 {

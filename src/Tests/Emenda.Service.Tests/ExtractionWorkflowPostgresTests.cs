@@ -493,7 +493,7 @@ public sealed class ExtractionWorkflowPostgresTests
             else raster[offset + (i == 0 ? 2 : 1)] = (byte)(255 - i);
         }
         using var image = new MagickImage(raster);
-        return new ExtractionImage { FileName = "page.png", ContentType = "image/png", Content = image.ToByteArray(MagickFormat.Png) };
+        return new ExtractionImage { ContentType = "image/png", Content = image.ToByteArray(MagickFormat.Png) };
     }).ToList());
     private sealed class Analyzer : IQuestionAnalysisClient
     {
