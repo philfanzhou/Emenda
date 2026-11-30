@@ -1,0 +1,67 @@
+<dialog id="imagePreview" aria-labelledby="previewTitle">
+  <header class="preview-head">
+    <h2 id="previewTitle"></h2>
+    <button id="previewOriginal" type="button">查看原图</button>
+    <button id="closePreview" type="button" autofocus>关闭预览</button>
+  </header>
+  <div class="preview-stage">
+    <img id="previewPhoto" alt="">
+    <p id="previewStatus" role="status" hidden></p>
+  </div>
+</dialog>
+<script>
+const openImagePreview = (() => {
+  const dialog = document.getElementById('imagePreview');
+  const photo = document.getElementById('previewPhoto');
+  const toggle = document.getElementById('previewOriginal');
+  const status = document.getElementById('previewStatus');
+  const stage = photo.parentElement;
+  let originalUrl, failed;
+
+  function load(url) {
+    failed = false;
+    status.textContent = '正在读取图片…';
+    status.hidden = false;
+    photo.hidden = true;
+    photo.src = url;
+  }
+  photo.onload = () => { photo.hidden = false; status.hidden = true; };
+  photo.onerror = () => {
+    failed = true;
+    photo.hidden = true;
+    status.textContent = '图片读取失败，可重试或关闭预览。';
+    status.hidden = false;
+    toggle.textContent = '重试';
+  };
+  function setZoom(actual) {
+    stage.classList.toggle('actual-size', actual);
+    toggle.textContent = actual ? '适应窗口' : '查看原图';
+    stage.scrollTo(0, 0);
+  }
+  toggle.onclick = () => {
+    if (failed) {
+      setZoom(stage.classList.contains('actual-size'));
+      load(photo.getAttribute('src'));
+      return;
+    }
+    const actual = !stage.classList.contains('actual-size');
+    setZoom(actual);
+    if (actual && photo.getAttribute('src') !== originalUrl) load(originalUrl);
+  };
+  photo.onclick = () => toggle.click();
+  document.getElementById('closePreview').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    photo.removeAttribute('src');
+    originalUrl = null;
+  };
+  return (links, title) => {
+    document.getElementById('previewTitle').textContent = title;
+    photo.alt = title;
+    originalUrl = links.originalUrl;
+    setZoom(false);
+    dialog.showModal();
+    load(links.fullscreenUrl || originalUrl);
+  };
+})();
+</script>

@@ -9,7 +9,7 @@ window.renderEmendaCorrections = function(root, api) {
   const {job, selected} = api, base = '/admin/api/extractions/' + job.id;
   const element = (tag, text) => { const node = document.createElement(tag); if (text != null) node.textContent = text; return node; };
   const control = (text, action) => { const button = element('button', text); button.type = 'button'; button.onclick = () => run(action); return button; };
-  const panel = element('details'); panel.append(element('summary', 'AI 纠偏与补图')); root.append(panel);
+  const panel = element('details'); panel.className = 'corrections'; panel.append(element('summary', 'AI 纠偏与补图')); root.append(panel);
   let busy = false, generation = null, previous = null, previousRequest = null;
   async function run(action) {
     if (busy) return;
@@ -37,12 +37,17 @@ window.renderEmendaCorrections = function(root, api) {
       questionIds:scope.value === 'questions' ? previousRequest?.questionIds || [selected.question.id] : [],
       sourceIds:[...sources.selectedOptions].map(option => option.value), regions:[], previousProposalId:previous };
     const identity = JSON.stringify(payload);
-    if (!generation || generation.identity !== identity) generation = { identity, requestKey:crypto.randomUUID() };
+    if (!generation || generation.identity !== identity) generation = { identity, requestKey:api.uuid() };
     const response = await api.write('POST', base + '/proposals', { requestKey:generation.requestKey, ...payload });
     show([response.data]);
   });
   form.onsubmit = event => { event.preventDefault(); generate.click(); };
-  form.append(scope, instruction, element('label', '原图'), sources, generate);
+  function label(text, input) {
+    const field = element('label', text);
+    field.append(input);
+    return field;
+  }
+  form.append(label('纠偏范围', scope), label('纠偏说明', instruction), label('提供给 AI 的原图', sources), generate);
   panel.append(form, control('读取未处理建议', load), candidates);
   async function load() {
     const response = await api.read(base + '/proposals');
@@ -86,7 +91,7 @@ window.renderEmendaCorrections = function(root, api) {
           }
         }); article.append(block);
       });
-      const adoptionKey = crypto.randomUUID();
+      const adoptionKey = api.uuid();
       article.append(control('采纳以上结果', async () => {
         if ([...article.querySelectorAll('input')].some(input => !input.reportValidity())) return;
         if (!confirm('采纳这些题目和框？未涉及题目保持原样；采纳不等于确认审核。')) return;
@@ -108,7 +113,7 @@ window.renderEmendaCorrections = function(root, api) {
     if (pending) {
       supplement.append(element('p', pending.note));
       const files = element('input'); files.type = 'file'; files.accept = 'image/jpeg,image/png'; files.multiple = true; files.setAttribute('aria-label', '补充原图');
-      const uploadKey = crypto.randomUUID();
+      const uploadKey = api.uuid();
       supplement.append(files, control('追加到原题', async () => {
         if (!files.files.length) return;
         const data = new FormData(); data.append('requestKey', uploadKey); data.append('expectedVersion', String(job.version)); data.append('itemId', selected.itemId);
@@ -117,7 +122,7 @@ window.renderEmendaCorrections = function(root, api) {
         await api.reload();
       }));
     } else {
-      const note = element('textarea'); note.maxLength = 2000; note.placeholder = '需要补充哪几行或哪张图'; note.setAttribute('aria-label', '补图说明'); const key = crypto.randomUUID();
+      const note = element('textarea'); note.maxLength = 2000; note.placeholder = '需要补充哪几行或哪张图'; note.setAttribute('aria-label', '补图说明'); const key = api.uuid();
       supplement.append(note, control('请求补图', async () => {
         if (!note.value.trim()) return;
         await api.write('POST', base + '/questions/' + selected.question.id + '/supplements', { requestKey:key, expectedVersion:job.version, itemId:selected.itemId, note:note.value });
@@ -126,7 +131,9 @@ window.renderEmendaCorrections = function(root, api) {
     }
     panel.append(supplement);
   }
-  load().catch(error => { if (panel.isConnected) api.error(error.message); });
+  panel.addEventListener('toggle', () => {
+    if (panel.open) load().catch(error => { if (panel.isConnected) api.error(error.message); });
+  }, {once:true});
 };
 </script>
 """;
