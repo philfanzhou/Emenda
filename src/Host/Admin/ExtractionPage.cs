@@ -96,6 +96,7 @@ textarea { min-height:60px; resize:vertical; }
   .tabs button {font-size:13px;white-space:nowrap}
   .group-bar {flex-wrap:wrap}
   .edit-footer {position:static}
+  .edit-footer label {flex-basis:100%}
   .workspace .task-head h2 {min-width:0}
 }
 </style>
@@ -448,7 +449,7 @@ textarea { min-height:60px; resize:vertical; }
       if (job.status === 'Succeeded' && state.section === '判题结果') window.renderEmendaCorrections(body, {
         openPreview:openImagePreview, uuid,
         job, selected:job.questions.find(view => view.question.id === state.questionId) || job.questions[0],
-        read:request, write, error:message => notice('message', message, 'error'),
+        read:request, write,
         setBusy:value => { state.busy = value; root.inert = value; $('taskList').inert = value; },
         reload:async () => { const body = await request(jobUrl(job.id)); acceptJob(body.data); renderJob(); }
       });

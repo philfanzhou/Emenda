@@ -17,9 +17,10 @@ test('original-size images keep their close control and return to the parent dia
     await t.test(`${viewport.width}px`, async () => {
       const page = await browser.newPage({ viewport });
       try {
-        let failOriginal = true;
+        let failOriginal = true, failMedium = true;
         await page.route('http://fixture.test/**', route => {
-          if (route.request().url().endsWith('/original') && failOriginal) {
+          const original = route.request().url().endsWith('/original');
+          if (original ? failOriginal : failMedium) {
             return route.fulfill({status:503, body:''});
           }
           return route.fulfill({contentType:'image/svg+xml', body:sheet});
@@ -35,10 +36,13 @@ test('original-size images keep their close control and return to the parent dia
         const trigger = page.locator('#trigger');
         const toggle = page.locator('#previewOriginal');
         await trigger.click();
+        // An unavailable derivative must still allow switching to the original.
+        await page.getByRole('button', {name:'重试'}).waitFor();
+        failMedium = false;
         await toggle.click();
         await page.getByRole('button', {name:'重试'}).waitFor();
         failOriginal = false;
-        await toggle.click();
+        await page.getByRole('button', {name:'重试'}).click();
         await page.locator('#previewPhoto:visible').waitFor();
         assert.equal(await page.locator('#previewPhoto').getAttribute('src'), 'http://fixture.test/original');
         const scrolled = await page.locator('.preview-stage').evaluate(stage => {

@@ -10,12 +10,19 @@ window.renderEmendaCorrections = function(root, api) {
   const element = (tag, text) => { const node = document.createElement(tag); if (text != null) node.textContent = text; return node; };
   const control = (text, action) => { const button = element('button', text); button.type = 'button'; button.onclick = () => run(action); return button; };
   const panel = element('details'); panel.className = 'corrections'; panel.append(element('summary', 'AI 纠偏与补图')); root.append(panel);
-  let busy = false, generation = null, previous = null, previousRequest = null;
+  const feedback = element('p');
+  feedback.className = 'notice error'; feedback.setAttribute('role', 'alert'); feedback.hidden = true;
+  panel.append(feedback);
+  let busy = false, generation = null, previous = null, previousRequest = null, readEpoch = 0;
   async function run(action) {
     if (busy) return;
+    readEpoch++; feedback.hidden = true;
     busy = true; api.setBusy(true);
     try { await action(); }
-    catch (error) { api.error(error.message); }
+    catch (error) {
+      feedback.textContent = error.message; feedback.hidden = false;
+      feedback.scrollIntoView({block:'nearest'});
+    }
     finally { busy = false; api.setBusy(false); }
   }
   const form = element('form'), instruction = element('textarea'), scope = element('select'), sources = element('select');
@@ -28,10 +35,11 @@ window.renderEmendaCorrections = function(root, api) {
   }
   sources.multiple = true; sources.setAttribute('aria-label', '提供给 AI 的原图');
   scope.onchange = () => { previous = null; previousRequest = null; };
+  sources.size = Math.max(1, Math.min(4, job.sources.length));
   job.sources.forEach((source, i) => { const option = element('option', '原图 ' + (i + 1)); option.value = source.id; option.selected = true; sources.append(option); });
   const candidates = element('div');
   const generate = control('生成建议', async () => {
-    if (!form.reportValidity()) return;
+    if (!instruction.value.trim()) throw new Error('请填写纠偏说明。');
     if (scope.value === 'all' && !confirm('整卷重新分组可能新增、合并或撤回题目。现在只生成建议，采纳前不会修改当前结果。继续？')) return;
     const payload = { expectedVersion:job.version, instruction:instruction.value, scope:scope.value,
       questionIds:scope.value === 'questions' ? previousRequest?.questionIds || [selected.question.id] : [],
@@ -50,16 +58,23 @@ window.renderEmendaCorrections = function(root, api) {
   form.append(label('纠偏范围', scope), label('纠偏说明', instruction), label('提供给 AI 的原图', sources), generate);
   panel.append(form, control('读取未处理建议', load), candidates);
   async function load() {
-    const response = await api.read(base + '/proposals');
-    if (!panel.isConnected) return;
-    show(response.data);
+    const epoch = ++readEpoch;
+    try {
+      const response = await api.read(base + '/proposals');
+      if (epoch === readEpoch && panel.isConnected) show(response.data);
+    } catch (error) {
+      if (epoch === readEpoch && panel.isConnected) {
+        feedback.textContent = '读取建议失败：' + error.message; feedback.hidden = false;
+      }
+    }
   }
   function show(proposals) {
     candidates.replaceChildren();
     if (!proposals.length) candidates.append(element('p', '没有未处理建议。'));
     for (const proposal of proposals) {
       const article = element('article');
-      article.append(element('h4', '基于 v' + proposal.expectedVersion + ' 的建议 · ' + proposal.status));
+      const status = {Generating:'生成中', Pending:'待处理', Failed:'生成失败', Adopted:'已采纳', Discarded:'已丢弃'};
+      article.append(element('h4', '基于 v' + proposal.expectedVersion + ' 的建议 · ' + (status[proposal.status] || proposal.status)));
       if (proposal.request) article.append(element('p', proposal.request.instruction));
       if (proposal.status === 'Generating') {
         article.append(control('检查生成结果', load), control('重试此请求', async () => {
@@ -93,7 +108,10 @@ window.renderEmendaCorrections = function(root, api) {
       });
       const adoptionKey = api.uuid();
       article.append(control('采纳以上结果', async () => {
-        if ([...article.querySelectorAll('input')].some(input => !input.reportValidity())) return;
+        if ([...article.querySelectorAll('input')].some(input => !input.checkValidity()))
+          throw new Error('请为每个区域填写 0 到 100 之间的坐标。');
+        if (proposed.some(question => question.regions.some(r => r.x0 >= r.x1 || r.y0 >= r.y1)))
+          throw new Error('区域左侧必须小于右侧，上方必须小于下方。');
         if (!confirm('采纳这些题目和框？未涉及题目保持原样；采纳不等于确认审核。')) return;
         await api.write('POST', base + '/proposals/' + proposal.id + '/adopt', { requestKey:adoptionKey, expectedVersion:proposal.expectedVersion, questions:proposed });
         await api.reload();
@@ -101,7 +119,7 @@ window.renderEmendaCorrections = function(root, api) {
         if (JSON.stringify(proposed) !== JSON.stringify(proposal.questions) && !confirm('继续说明会基于保存的建议，当前手调尚未提交。继续？')) return;
         previous = proposal.id; previousRequest = proposal.request; scope.value = proposal.scope;
         for (const option of sources.options) option.selected = !previousRequest.sourceIds.length || previousRequest.sourceIds.includes(option.value);
-        instruction.focus();
+        requestAnimationFrame(() => instruction.focus());
       }),
       control('丢弃建议', async () => { await api.write('POST', base + '/proposals/' + proposal.id + '/discard'); await load(); }));
       candidates.append(article);
@@ -115,7 +133,7 @@ window.renderEmendaCorrections = function(root, api) {
       const files = element('input'); files.type = 'file'; files.accept = 'image/jpeg,image/png'; files.multiple = true; files.setAttribute('aria-label', '补充原图');
       const uploadKey = api.uuid();
       supplement.append(files, control('追加到原题', async () => {
-        if (!files.files.length) return;
+        if (!files.files.length) throw new Error('请先选择要追加的图片。');
         const data = new FormData(); data.append('requestKey', uploadKey); data.append('expectedVersion', String(job.version)); data.append('itemId', selected.itemId);
         for (const file of files.files) data.append('images', file);
         await api.write('POST', base + '/questions/' + selected.question.id + '/supplements/' + pending.id + '/images', data);
@@ -124,7 +142,7 @@ window.renderEmendaCorrections = function(root, api) {
     } else {
       const note = element('textarea'); note.maxLength = 2000; note.placeholder = '需要补充哪几行或哪张图'; note.setAttribute('aria-label', '补图说明'); const key = api.uuid();
       supplement.append(note, control('请求补图', async () => {
-        if (!note.value.trim()) return;
+        if (!note.value.trim()) throw new Error('请填写补图说明。');
         await api.write('POST', base + '/questions/' + selected.question.id + '/supplements', { requestKey:key, expectedVersion:job.version, itemId:selected.itemId, note:note.value });
         await api.reload();
       }));
@@ -132,7 +150,7 @@ window.renderEmendaCorrections = function(root, api) {
     panel.append(supplement);
   }
   panel.addEventListener('toggle', () => {
-    if (panel.open) load().catch(error => { if (panel.isConnected) api.error(error.message); });
+    if (panel.open) load();
   }, {once:true});
 };
 </script>

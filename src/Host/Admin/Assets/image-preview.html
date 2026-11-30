@@ -6,7 +6,10 @@
   </header>
   <div class="preview-stage">
     <img id="previewPhoto" alt="">
-    <p id="previewStatus" role="status" hidden></p>
+    <div id="previewFeedback">
+      <p id="previewStatus" role="status"></p>
+      <button id="retryPreview" type="button" hidden>重试</button>
+    </div>
   </div>
 </dialog>
 <script>
@@ -15,53 +18,46 @@ const openImagePreview = (() => {
   const photo = document.getElementById('previewPhoto');
   const toggle = document.getElementById('previewOriginal');
   const status = document.getElementById('previewStatus');
+  const feedback = document.getElementById('previewFeedback');
+  const retry = document.getElementById('retryPreview');
   const stage = photo.parentElement;
-  let originalUrl, failed;
+  let links;
 
   function load(url) {
-    failed = false;
     status.textContent = '正在读取图片…';
-    status.hidden = false;
+    feedback.hidden = false;
+    retry.hidden = true;
     photo.hidden = true;
     photo.src = url;
   }
-  photo.onload = () => { photo.hidden = false; status.hidden = true; };
+  photo.onload = () => { photo.hidden = false; feedback.hidden = true; };
   photo.onerror = () => {
-    failed = true;
     photo.hidden = true;
-    status.textContent = '图片读取失败，可重试或关闭预览。';
-    status.hidden = false;
-    toggle.textContent = '重试';
+    status.textContent = '图片读取失败。';
+    feedback.hidden = false;
+    retry.hidden = false;
   };
+  retry.onclick = () => load(photo.getAttribute('src'));
   function setZoom(actual) {
     stage.classList.toggle('actual-size', actual);
     toggle.textContent = actual ? '适应窗口' : '查看原图';
     stage.scrollTo(0, 0);
+    load(actual ? links.originalUrl : links.fullscreenUrl || links.originalUrl);
   }
-  toggle.onclick = () => {
-    if (failed) {
-      setZoom(stage.classList.contains('actual-size'));
-      load(photo.getAttribute('src'));
-      return;
-    }
-    const actual = !stage.classList.contains('actual-size');
-    setZoom(actual);
-    if (actual && photo.getAttribute('src') !== originalUrl) load(originalUrl);
-  };
+  toggle.onclick = () => setZoom(!stage.classList.contains('actual-size'));
   photo.onclick = () => toggle.click();
   document.getElementById('closePreview').onclick = () => dialog.close();
   dialog.onclose = () => {
     if (dialog.open) return;
     photo.removeAttribute('src');
-    originalUrl = null;
+    links = null;
   };
-  return (links, title) => {
+  return (image, title) => {
     document.getElementById('previewTitle').textContent = title;
     photo.alt = title;
-    originalUrl = links.originalUrl;
-    setZoom(false);
+    links = image;
     dialog.showModal();
-    load(links.fullscreenUrl || originalUrl);
+    setZoom(false);
   };
 })();
 </script>
