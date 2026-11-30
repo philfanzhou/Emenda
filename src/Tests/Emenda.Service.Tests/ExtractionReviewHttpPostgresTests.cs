@@ -32,9 +32,9 @@ public sealed class ExtractionReviewHttpPostgresTests
         using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
         var session = await factory.SeedSessionAsync(admin);
         await factory.AddCsrfAsync(admin, session);
-        var revision = new ExtractionRevisionRequest(Guid.NewGuid(), initial.Version, "Correct question content",
-            [question.Question with { Statement = "Revised question requiring a fresh review" }]);
-        var current = await Data<ExtractionJobView>(await admin.PutAsJsonAsync($"/admin/api/extractions/{job.Id}/questions", revision));
+        var current = await Data<ExtractionQuestionRevisionView>(await admin.PostAsJsonAsync(
+            $"/admin/api/extractions/{job.Id}/questions/{question.Question.Id}/adjust",
+            new ExtractionAdjustmentRequest(Guid.NewGuid(), initial.Version, question.ItemId.Value, ExtractionHostFixture.ControlledAnalysis.AdjustAnswer)));
 
         using var stale = await caller.PostAsJsonAsync(route, request);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);

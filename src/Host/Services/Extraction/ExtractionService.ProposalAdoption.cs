@@ -6,16 +6,17 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    private sealed record ProposalAcceptance(Guid Id, List<ExtractionQuestionDraft>? Questions, string Hash);
+    private sealed record ProposalAcceptance(Guid Id, string Hash);
 
     public async Task<ExtractionProposalAdoptionView> AdoptProposalAsync(ExtractionAccess access, Guid id, Guid proposalId,
         ExtractionProposalAdoptionRequest request, CancellationToken ct = default)
     {
         if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 1 || proposalId == Guid.Empty)
             throw new ExtractionException("invalid_request");
+        if (request.Questions is not null) throw new ExtractionException("manual_revision_retired", 410);
         var accepted = await ReviseCoreAsync(access, id,
             new(request.RequestKey, request.ExpectedVersion, "adopt_proposal", []), null, ct,
-            new(proposalId, request.Questions, Payload.HashJson(new { proposalId, request })));
+            new(proposalId, Payload.HashJson(new { proposalId, request })));
         await CollectJobAsync(id, ct);
         return new(proposalId, id, request.RequestKey, accepted.Version, accepted.Superseded);
     }
@@ -28,11 +29,7 @@ public sealed partial class ExtractionService
         if (proposal.Status != "Pending" || proposal.ExpectedVersion != version)
             throw new ExtractionException("proposal_not_pending", 409);
         var request = Payload.Read<ExtractionProposalRequest>(proposal.RequestJson!);
-        var candidate = Payload.Read<List<ExtractionQuestionDraft>>(proposal.ResultJson!);
-        var proposed = acceptance.Questions ?? candidate;
-        var allowedIds = candidate.Select(q => q.Id).Concat(request.Scope == "all"
-            ? prior.Questions.Select(q => q.Question.Id) : request.QuestionIds).ToHashSet();
-        if (proposed.Any(q => q is null || !allowedIds.Contains(q.Id))) throw new ExtractionException("proposal_scope_conflict", 409);
+        var proposed = Payload.Read<List<ExtractionQuestionDraft>>(proposal.ResultJson!);
         var selected = prior.Questions.Where(q => request.QuestionIds.Contains(q.Question.Id)).ToList();
         if (request.Scope == "questions" && proposed.Any(q => !selected.Any(p => p.Question.Subject == q.Subject)))
             throw new ExtractionException("proposal_scope_conflict", 409);

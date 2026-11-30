@@ -9,7 +9,7 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    public async Task<ExtractionJobView> ReviseAsync(ExtractionAccess access, Guid id,
+    internal async Task<ExtractionJobView> ReviseAsync(ExtractionAccess access, Guid id,
         ExtractionRevisionRequest request, CancellationToken ct = default)
     {
         var result = await ReviseCoreAsync(access, id, request, null, ct);
@@ -17,7 +17,7 @@ public sealed partial class ExtractionService
         return result;
     }
 
-    public async Task<ExtractionQuestionRevisionView> ReviseQuestionAsync(ExtractionAccess access, Guid id,
+    internal async Task<ExtractionQuestionRevisionView> ReviseQuestionAsync(ExtractionAccess access, Guid id,
         Guid questionId, ExtractionQuestionRevisionRequest request, CancellationToken ct = default)
     {
         if (request is null || request.ExpectedVersion < 1 || request.Question is null ||

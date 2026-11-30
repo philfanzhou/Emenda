@@ -91,13 +91,10 @@ public sealed class ExtractionIsolationHttpPostgresTests
                 Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
                 using var deniedCrop = await caller.GetAsync($"/api/intake/extractions/{job.Id}/questions/{job.Questions.Single().Question.Id}/images/1/0");
                 Assert.Equal(HttpStatusCode.NotFound, deniedCrop.StatusCode);
-                var revision = new ExtractionRevisionRequest(Guid.NewGuid(), job.Version, "Adjust crop", [job.Questions.Single().Question]);
-                using var deniedRevision = await caller.PutAsJsonAsync($"/api/intake/extractions/{job.Id}/questions", revision);
-                Assert.Equal(HttpStatusCode.NotFound, deniedRevision.StatusCode);
-                var question = job.Questions.Single().Question;
-                using var deniedPartial = await caller.PutAsJsonAsync($"/api/intake/extractions/{job.Id}/questions/{question.Id}",
-                    new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "Adjust target", question));
-                Assert.Equal(HttpStatusCode.NotFound, deniedPartial.StatusCode);
+                var question = job.Questions.Single();
+                using var deniedAdjustment = await caller.PostAsJsonAsync($"/api/intake/extractions/{job.Id}/questions/{question.Question.Id}/adjust",
+                    new ExtractionAdjustmentRequest(Guid.NewGuid(), job.Version, question.ItemId!.Value, "Check the answer"));
+                Assert.Equal(HttpStatusCode.NotFound, deniedAdjustment.StatusCode);
             }
             if (job.Id == foreignJob.Id) await AssertReadableAsync(foreign, "/api/intake/extractions", job, bytes);
             foreach (var objectPath in new[] { job.Sources.Single().Path, job.Questions.Single().Images.Single().Path })

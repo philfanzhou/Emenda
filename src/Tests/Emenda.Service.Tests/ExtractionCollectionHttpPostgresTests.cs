@@ -93,7 +93,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var oldRoute = await student.PutAsJsonAsync($"{root}/questions/{current.Question.Id}",
             new ExtractionQuestionRevisionRequest(Guid.NewGuid(), job.Version, "取消收录",
                 current.Question with { IncludedByRequest = false }));
-        Assert.Equal(HttpStatusCode.Conflict, oldRoute.StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, oldRoute.StatusCode);
         Assert.True(await files.ObjectExistsAsync(Assert.Single(current.Images).Path));
         Assert.True(await files.ObjectExistsAsync(source.Path));
         Assert.Equal(neighbor.ItemId, Q(job, "2").ItemId);

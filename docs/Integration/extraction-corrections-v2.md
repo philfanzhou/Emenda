@@ -1,5 +1,8 @@
 # 纠偏、建议与补图 v2
 
+现行 v5 合同已停用本文所述手动写入。单题和整组 PUT、采纳建议时提交自定义题目列表均返回 HTTP 410。业务端和管理后台通过单题 `adjust` 或整卷 `reanalyze` 提交提示。下文保留 v2 历史行为。
+
+
 机器合同：`GET /contracts/emenda-extraction-v2.json`。v1 的发布字节不变，响应带 v2 后继链接。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
 
 ## 版本与裁图
