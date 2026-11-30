@@ -57,7 +57,7 @@ public sealed partial class ExtractionService
         }
         // The model runs without the job lock; publication rechecks the version and every pending item it changes.
         var sources = Sources(job);
-        var analyzed = await AnalyzeRevisionAsync(job.Grade, sources, snapshot.Questions.Select(q => q.Question).ToList(),
+        var analyzed = await AnalyzeRevisionAsync(job, sources, snapshot.Questions.Select(q => q.Question).ToList(),
             ReanalysisGuidance + instruction, "all", [], ct);
         var key = request.RequestKey;
         var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, request.AllowedSubjects.ToHashSet(),

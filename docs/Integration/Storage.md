@@ -12,7 +12,7 @@ Host 在映射 HTTP 端点和启动后台 worker 前，在一个持有 advisory 
 
 仅 `/api/intake/extractions/images` 验签取得的学生，且在本地试点名单中，新建任务时才建立 `emenda-job` 持有关系。既有任务、可传 `studentId` 的旧上传接口和未试点学生继续走原存储。补图由已授权调用方在既有任务、题目和错题下提交，使用任务已绑定的学生，不接收外传的 `imageId` 或学生 ID。原有图片 API 和显示链接不变；`ExtractionSource.path` 对新图是逻辑引用，不是可下载的 OSS 路径。请使用带权限的 `links` 或 `/{jobId}/sources/{sourceId}`。
 
-Student 服务端接口基址为 `/api/students/{studentId}/emenda-jobs/{jobId}/originals`。`POST` 接收原始 JPEG/PNG（每张 ≤ 15 MiB）；Emenda 核对 `success/data`、`imageId`、MIME、长度、SHA-256 和 Student 学生/哈希命名的 `uploads/originals/` 稳定键。随后 `GET /{imageId}` 读取精确任务持有的字节，校验后才发布。读取、分析、裁图及按需渲染显示尺寸都走该引用，不向 Student 桶写缩略图。裁图和其缩略图仍由 Emenda 管理。无需两边 OSS 指向同一个桶。
+Student 服务端接口基址为 `/api/students/{studentId}/emenda-jobs/{jobId}/originals`。`POST` 接收原始 JPEG/PNG（每张 ≤ 15 MiB）；Emenda 核对 `success/data`、`imageId`、MIME、长度、SHA-256 和 Student 学生/哈希命名的 `uploads/originals/` 稳定键。随后 `GET /{imageId}` 读取精确任务持有的字节，校验后才发布。读取原图、检测版面、裁图及按需渲染显示尺寸都走该引用，不向 Student 桶写缩略图。首次生成分析图时同样校验原图；命中缓存后只读 Emenda 自己的派生 JPEG。分析图按任务、原图 SHA-256 和档位隔离，不提供展示链接，随任务或失效的补图回收。裁图及其缩略图仍由 Emenda 管理。无需两边 OSS 指向同一个桶。
 
 接收失败保留 `Staging`。用相同学生、原始字节和原请求键重试，不能改传 Student 图片 ID。若 POST 结果不明或读回失败，使用原载荷重放；不能判定持有关系时删除返回 `409 original_attach_pending`，不伪报成功。若补图已经过期且结果不明，需按 job 和学生与 Student 管理方人工对账，不能从对象名推测归属。通过验证后，任务删除与待释放引用在同一 Emenda 数据库事务提交；后台只调用 `DELETE /{imageId}` 解除精确关系，失败保留回执并退避重试。删除后保留的已确认错题仍读取 Emenda 裁图。Emenda 不释放聊天或上传记录持有关系，不移动或物理删除 Student 原图。
 

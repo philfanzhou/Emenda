@@ -44,7 +44,7 @@ public sealed partial class ExtractionService
         // The model runs without the job lock; publication rechecks version and the live item.
         var target = snapshot.Questions.Single(q => q.Question.Id == questionId);
         var sources = Sources(job);
-        var analyzed = await AnalyzeRevisionAsync(job.Grade, AdjustmentPages(sources, target.Question), [target.Question],
+        var analyzed = await AnalyzeRevisionAsync(job, AdjustmentPages(sources, target.Question), [target.Question],
             instruction, "questions", [], ct);
         var adjusted = Rules.Adjustment(snapshot.Questions.Select(q => q.Question).ToList(), target.Question,
             analyzed.Questions, sources);
