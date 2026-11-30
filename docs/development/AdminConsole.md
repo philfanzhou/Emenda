@@ -7,8 +7,16 @@ Administrators enter at `/admin`. All four pages share a session.
 |---|---|
 | `/admin` | Browse uploaded worksheets by student ID, open the grading workspace, delete a task and inspect its cleanup receipt. Confirmed mistakes survive task deletion. |
 | `/admin/mistakes` | Search mistakes across callers, inspect answers, reviewer, evidence and images, and delete a mistake with its process logs. |
-| `/admin/extractions` | Review and correct question groups and regions, request AI corrections or supplements, inspect version history, and retry failed jobs. |
+| `/admin/extractions` | Read worksheet results, submit a hint for a pending mistake or reanalyze a completed upload, inspect version history, and retry failed jobs. |
 | `/admin/callers` | Manage caller credentials and extraction-operation grants. |
+
+In **试卷分析**, expand **修改这道题** on a pending mistake to submit a hint to
+`POST .../questions/{questionId}/adjust`. For a missed question or a hint about
+multiple pages, expand **重新分析** on the completed upload to use
+`POST .../reanalyze`. Both publish the AI result and reload the task.
+The former single-question and whole-worksheet PUT endpoints return
+`410 manual_revision_retired` for both machine callers and administrators.
+Proposal adoption accepts the stored AI result. A supplied question list also returns 410.
 
 Both registries use exact student IDs, a newest-first order and 20 rows per page.
 In a mistake detail, expand **记录信息** to see identifiers and review metadata.

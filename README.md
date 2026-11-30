@@ -58,17 +58,17 @@ pending-review items only for source-backed incorrect attempts. It supports one 
 with multiple questions and one question spanning multiple images. Correct and unknown
 results remain available without creating mistakes.
 
-The **试卷纠偏** workspace at `/admin/extractions` lists client-submitted jobs and provides original-image region
-editing, grouping and judgment correction, version history and explicit failed-job retry.
+The **试卷分析** workspace at `/admin/extractions` shows original images and grading results.
+Submit a hint to adjust one pending mistake or reanalyze a completed upload. Version history and failed-job retry are available.
 The feature defaults off; see [Automatic extraction](docs/modules/AutomaticExtraction.md)
 and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before enabling it.
 
 ### HTTP contracts
 
 The lifecycle contract is [mistake-http-v12](docs/Integration/mistake-http-v12.json) and the
-extraction contract is [emenda-extraction-v4](docs/Integration/emenda-extraction-v4.json);
+extraction contract is [emenda-extraction-v5](docs/Integration/emenda-extraction-v5.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
-documents (`mistake-http-v1` through `v11`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v3`) stay available as historical versions.
+documents (`mistake-http-v1` through `v11`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v4`) stay available as historical versions.
 
 ### Conversation collection retired (schema v31, contract v11)
 

@@ -31,7 +31,7 @@ internal static class Rules
         if (proposed.Count != 1 || proposed[0] is not { } adjusted || adjusted.Id != target.Id
             || adjusted.Subject != target.Subject || adjusted.Outcome != target.Outcome)
             throw new ExtractionException("adjustment_out_of_scope", 422);
-        // An adjustment changes crops and content; labels and grades are corrected through the question PUT.
+        // An adjustment changes crops and content; the existing labels and grade are preserved.
         adjusted = adjusted with { Grade = target.Grade, QuestionNumber = target.QuestionNumber,
             IncludedByRequest = target.IncludedByRequest, Dismissed = target.Dismissed };
         try { ValidateQuestions(current.Select(q => q.Id == target.Id ? adjusted : q).ToList(), sources, automatic: false); }
