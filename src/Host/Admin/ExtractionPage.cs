@@ -10,7 +10,7 @@ internal static class ExtractionPage
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-<title>错题入库 · Emenda</title>
+<title>试卷纠偏 · Emenda</title>
 <style>
 {{ConsoleLayout.Styles}}
 .workspace { display:grid; grid-template-columns:250px minmax(0,1fr); gap:18px; align-items:start; }
@@ -46,10 +46,6 @@ figure { margin:0; min-width:0; } .crops figure { border:1px solid var(--line); 
 .source-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(175px,1fr)); gap:14px; }
 .source-list img { height:145px; } .source-list .mono { padding:0 12px; }
 .preview-trigger { display:block; width:100%; padding:0; border:0; cursor:zoom-in; }
-#imagePreview { position:fixed; inset:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; box-sizing:border-box; border:0; padding:20px; color:white; background:#182124; }
-#imagePreview[open] { display:flex; flex-direction:column; gap:12px; }
-#imagePreview img { flex:1; min-height:0; width:100%; object-fit:contain; }
-#imagePreview a { color:white; text-decoration:underline; }
 .empty { padding:22px; color:var(--muted); }
 .section-body details,.section-body .question { margin-top:14px; }
 summary { padding:7px 0; }
@@ -80,6 +76,29 @@ textarea { min-height:60px; resize:vertical; }
 .region-list { padding-left:20px; } .region-row { border-top:1px solid var(--line); padding:8px 0; }
 .coordinates { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; } .coordinates input { padding:6px; }
 .history-list li { padding:5px 0; overflow-wrap:anywhere; }
+#queueToggle {display:none}
+.tabs {flex-wrap:wrap;gap:4px 12px}
+.task-head h2,.corrections article {overflow-wrap:anywhere}
+.corrections {border-top:1px solid var(--line);padding-top:10px}
+.corrections form,.corrections fieldset,.corrections article {display:grid;gap:10px;margin:12px 0;min-width:0}
+.corrections form,.corrections fieldset {padding:14px;background:var(--canvas);border-radius:8px}
+.corrections button {justify-self:start}
+.corrections input,.corrections textarea,.corrections select {max-width:100%}
+.corrections label :is(select,textarea,input) {margin-bottom:0}
+@media(max-width:780px) {
+  #queueToggle {display:block;width:100%;background:transparent;color:var(--accent);border:0;padding:12px;text-align:left}
+  #queueToggle::after {content:'▾';float:right}
+  #queueToggle[aria-expanded=true]::after {content:'▴'}
+  #queueToggle[aria-expanded=false] + #queueBody {display:none}
+  .task-head,.section-body {padding:16px}
+  .tabs,.question-nav {padding-inline:14px}
+  .tabs {gap:0 8px}
+  .tabs button {font-size:13px;white-space:nowrap}
+  .group-bar {flex-wrap:wrap}
+  .edit-footer {position:static}
+  .edit-footer label {flex-basis:100%}
+  .workspace .task-head h2 {min-width:0}
+}
 </style>
 </head>
 <body>
@@ -93,31 +112,26 @@ textarea { min-height:60px; resize:vertical; }
     <button id="checkSession" type="button">重新检查会话</button>
   </section>
   <div id="console" hidden>
-    <div class="page-title"><div><h1 id="pageTitle">错题入库</h1>
-      <p id="pageHelp" class="muted">核对客户端提交的作业。有实际作答和错误证据的题目会生成待审核错题。</p>
+    <div class="page-title"><div><h1 id="pageTitle">试卷纠偏</h1>
+      <p id="pageHelp" class="muted">核对错题入库结果、查看原图或修正题目分组。</p>
     </div><button id="returnToTask" type="button" hidden>返回任务详情</button></div>
     <div class="workspace" id="workspace">
       <aside id="taskList" class="panel" aria-labelledby="listTitle">
-        <form id="filterForm" class="queue-head">
+        <button id="queueToggle" type="button" aria-expanded="false" aria-controls="queueBody">查看任务列表</button>
+        <div id="queueBody"><form id="filterForm" class="queue-head">
           <div class="spread"><h2 id="listTitle">入库任务</h2><button type="submit">查询 / 刷新</button></div>
           <input id="filterStudent" type="search" placeholder="按学生 ID 筛选" aria-label="按学生 ID 筛选" maxlength="36" autocomplete="off">
           <div id="listMessage" role="status" class="muted"></div>
         </form>
         <ol id="jobs" class="job-list"></ol>
         <div id="cleanupStatus" class="cleanup-status" hidden><p id="cleanupMessage" role="status"></p><div class="row"><button id="checkCleanup" type="button">查询清理状态</button><button id="retryCleanup" type="button" class="danger" hidden>重试清理</button></div></div>
-        <div class="queue-footer spread"><button id="previous" type="button" disabled>上一页</button><span id="pageLabel" class="muted">第 1 页</span><button id="next" type="button" disabled>下一页</button></div>
+        <div class="queue-footer spread"><button id="previous" type="button" disabled>上一页</button><span id="pageLabel" class="muted">第 1 页</span><button id="next" type="button" disabled>下一页</button></div></div>
       </aside>
       <section id="detail" class="panel" aria-label="任务详情"><p class="empty">选择入库任务，查看判题结果和原图。</p></section>
     </div>
   </div>
 </main>
-<dialog id="imagePreview" aria-labelledby="previewTitle">
-  <div class="spread"><strong id="previewTitle"></strong><div class="row">
-    <a id="previewOriginal" target="_blank" rel="noopener">查看原图 ↗</a>
-    <button id="closePreview" type="button" autofocus>关闭预览</button>
-  </div></div>
-  <img id="previewPhoto" alt="">
-</dialog>
+{{ConsoleLayout.ImagePreview}}
 {{CorrectionPanel.Script}}
 <script>
 (function () {
@@ -155,19 +169,6 @@ textarea { min-height:60px; resize:vertical; }
   }
   function date(value) { return new Date(value).toLocaleString('zh-CN', { hour12:false }); }
   function jobUrl(id) { return ROOT + '/' + encodeURIComponent(id); }
-  function openPreview(links, title) {
-    $('previewTitle').textContent = title;
-    $('previewPhoto').alt = title;
-    $('previewPhoto').src = links.fullscreenUrl;
-    $('previewOriginal').href = links.originalUrl;
-    $('imagePreview').showModal();
-  }
-  $('closePreview').onclick = () => $('imagePreview').close();
-  $('imagePreview').onclose = () => {
-    if ($('imagePreview').open) return;
-    $('previewPhoto').removeAttribute('src');
-    $('previewOriginal').removeAttribute('href');
-  };
   function isActive(job) { return ['Staging','Queued','Running'].includes(job.status); }
   function showLogin(text) {
     if ($('imagePreview').open) $('imagePreview').close();
@@ -249,18 +250,18 @@ textarea { min-height:60px; resize:vertical; }
       } else if (!state.list.some(job => job.id === state.selectedId)) {
         if (state.list.length) await selectJob(state.list[0].id);
         else {
-          stopPolling(); state.loading++; state.selectedId = null; state.job = null;
+          expandQueue(true); stopPolling(); state.loading++; state.selectedId = null; state.job = null;
           state.editing = false; renderJob();
         }
       } else if (!state.job || state.job.id !== state.selectedId) await selectJob(state.selectedId);
       else if (refreshDetail) await refreshCurrent(false);
-    } catch (error) { if (epoch === listEpoch) { $('listMessage').textContent = '列表读取失败：' + error.message; $('previous').disabled = state.page <= 1; } }
+    } catch (error) { if (epoch === listEpoch) { expandQueue(true); $('listMessage').textContent = '列表读取失败：' + error.message; $('previous').disabled = state.page <= 1; } }
     finally { if (epoch === listEpoch) $('detail').inert = false; }
   }
   function renderList() {
     $('jobs').replaceChildren();
     state.list.forEach(job => {
-      const li = node('li'), open = button('', () => selectJob(job.id));
+      const li = node('li'), open = button('', () => { expandQueue(false); if ($('queueToggle').offsetWidth) $('queueToggle').focus(); selectJob(job.id); });
       open.setAttribute('aria-current', String(job.id === state.selectedId));
       const line = node('div', null, 'spread');
       line.append(node('strong', job.studentId), statusBadge(job)); open.title = job.id;
@@ -306,6 +307,11 @@ textarea { min-height:60px; resize:vertical; }
     catch (error) { if (id === cleanupJobId) $('cleanupMessage').textContent = '无法确认清理状态：' + error.message; }
   };
   $('retryCleanup').onclick = () => { if (cleanupJobId) deleteExtraction({ id:cleanupJobId }, true); };
+  function expandQueue(open) {
+    $('queueToggle').setAttribute('aria-expanded', String(open));
+    $('queueToggle').textContent = open ? '收起任务列表' : '查看任务列表';
+  }
+  $('queueToggle').onclick = () => expandQueue($('queueToggle').getAttribute('aria-expanded') !== 'true');
   $('filterForm').onsubmit = event => { event.preventDefault(); state.filter = $('filterStudent').value.trim(); state.page = 1; loadList(); };
   $('previous').onclick = () => { if (state.page > 1) { state.page--; loadList(); } };
   $('next').onclick = () => { state.page++; loadList(); };
@@ -382,9 +388,9 @@ textarea { min-height:60px; resize:vertical; }
     $('returnToTask').hidden = !editing;
     $('returnToTask').disabled = state.busy;
     $('taskList').inert = state.busy;
-    $('pageTitle').textContent = editing ? '整组纠偏' : '错题入库';
+    $('pageTitle').textContent = editing ? '整组纠偏' : '试卷纠偏';
     $('pageHelp').textContent = editing ? job.studentId + ' · ' + job.grade + ' 年级 · 基于已保存版本 v' + draft.expectedVersion
-      : '核对客户端提交的作业。有实际作答和错误证据的题目会生成待审核错题。';
+      : '核对错题入库结果、查看原图或修正题目分组。';
     if (!job) {
       root.append(node('p', '本页没有入库任务。', 'empty'));
       return;
@@ -440,10 +446,10 @@ textarea { min-height:60px; resize:vertical; }
           } else body.append(node('p', '任务完成后会在这里显示题目、作答和判定证据。', 'empty'));
       }
       root.append(body);
-      if (job.status === 'Succeeded') window.renderEmendaCorrections(root, {
-        openPreview,
+      if (job.status === 'Succeeded' && state.section === '判题结果') window.renderEmendaCorrections(body, {
+        openPreview:openImagePreview, uuid,
         job, selected:job.questions.find(view => view.question.id === state.questionId) || job.questions[0],
-        read:request, write, error:message => notice('message', message, 'error'),
+        read:request, write,
         setBusy:value => { state.busy = value; root.inert = value; $('taskList').inert = value; },
         reload:async () => { const body = await request(jobUrl(job.id)); acceptJob(body.data); renderJob(); }
       });
@@ -460,7 +466,7 @@ textarea { min-height:60px; resize:vertical; }
     const list = node('div', null, 'source-list');
     job.sources.forEach((source, index) => {
       const title = '来源页 ' + (index + 1);
-      const figure = node('figure'), link = button('', () => openPreview(source.links, title), 'preview-trigger'), image = node('img');
+      const figure = node('figure'), link = button('', () => openImagePreview(source.links, title), 'preview-trigger'), image = node('img');
       image.src = source.links.thumbnailUrl; image.loading = 'lazy'; image.alt = '放大' + title;
       link.append(image); figure.append(link, node('figcaption', '原图 ' + (index + 1) + ' · ' + source.width + ' × ' + source.height + ' · EXIF ' + (source.orientation || 1)), node('div', source.id, 'mono'));
       list.append(figure);
@@ -497,12 +503,12 @@ textarea { min-height:60px; resize:vertical; }
     q.regions.forEach((region, i) => identifiers.append(node('div', '第 ' + (i + 1) + ' 部分 · ' + region.sourceId + ' · [' + [region.x0,region.y0,region.x1,region.y1].join(', ') + ']', 'mono')));
     view.images.forEach((crop, i) => {
       const title = '第 ' + (i + 1) + ' 部分的 v' + version + ' 裁图';
-      const figure = node('figure'), link = button('', () => openPreview(crop.links, title), 'preview-trigger'), image = node('img'), caption = node('figcaption', null, 'spread');
+      const figure = node('figure'), link = button('', () => openImagePreview(crop.links, title), 'preview-trigger'), image = node('img'), caption = node('figcaption', null, 'spread');
       image.src = crop.links.displayUrl; image.alt = '放大' + title; image.loading = 'lazy';
       link.append(image);
       const source = state.job.sources.find(item => item.id === crop.sourceId);
       caption.append(node('span', sourceName(crop.sourceId) + ' · 第 ' + (i + 1) + ' 部分'));
-      if (source) caption.append(button('预览来源页', () => openPreview(source.links, sourceName(source.id))));
+      if (source) caption.append(button('预览来源页', () => openImagePreview(source.links, sourceName(source.id))));
       figure.append(link, caption); crops.append(figure); identifiers.append(node('div', crop.path, 'mono'));
     });
     const answers = node('div', null, 'answers');

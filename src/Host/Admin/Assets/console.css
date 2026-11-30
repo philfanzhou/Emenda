@@ -55,31 +55,20 @@ summary { font-weight:600; }
 #who:empty {display:none}
 .topbar #logout {align-self:flex-start;background:transparent;font-size:12px;padding:5px 10px}
 main {margin-left:var(--rail);max-width:1650px;padding:clamp(22px,3.3vw,55px)}
-h1 {font-size:clamp(28px,3.1vw,44px);line-height:1.22}
-.page-title {margin:12px 0 28px}
+h1 {font-size:clamp(26px,2.5vw,34px);line-height:1.22}
+.page-title {margin:0 0 20px;flex-wrap:wrap}
+.page-title button {flex-shrink:0}
 button,.button {text-decoration:none}
 button:hover,.button:hover {background:#edf5ed;border-color:#9ab5a8}
 button.primary:hover,.primary.button:hover {background:#104e42}
 .card,.panel {border-radius:14px;box-shadow:0 3px 13px #243a2c05}
 .card:has(table) {overflow:auto}
 .login-hero {text-align:left;border-top:4px solid #24795d}
-.breadcrumb {color:var(--muted);font-size:12px;display:flex;align-items:center;gap:9px;margin:0 0 20px}
-.breadcrumb span {color:#8b9b93}
-.banner {position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;min-height:180px;padding:30px clamp(24px,4vw,62px);border-radius:16px;background:#143f36;color:white}
-.banner h1 {font-size:clamp(32px,3.5vw,48px);letter-spacing:-.055em}
-.banner p {margin-top:11px;color:#d0e2d8;max-width:48ch;font-size:14px}
-.banner-copy {max-width:65%}
-.banner-art {z-index:-1;position:absolute;right:0;top:0;bottom:0;width:34%;overflow:hidden;background-image:linear-gradient(90deg,transparent,#55926b25),linear-gradient(#bde6b912 1px,transparent 1px),linear-gradient(90deg,#bde6b912 1px,transparent 1px);background-size:auto,20px 20px,20px 20px;mask-image:linear-gradient(90deg,transparent,#000 18%)}
-.sheet {display:block;position:absolute;width:115px;height:144px;top:50%;left:53%;border-radius:5px;border:1.5px solid #9dbea4;background:#285c4e;transform:translate(-73%,-50%) rotate(-18deg)}
-.sheet.front {transform:translate(-38%,-49%) rotate(11deg);background:#e0ebcd;border-color:#d9e7cd;box-shadow:8px 10px 0 #0e302744}
-.sheet.front::before {content:"";position:absolute;inset:20px 14px;background:linear-gradient(#3a7157,#3a7157) 0 0/39px 5px,linear-gradient(#97b69a,#97b69a) 0 14px/63px 2px,repeating-linear-gradient(transparent 0 11px,#acc4a9 11px 13px) 0 25px/100% 56px;background-repeat:no-repeat}
-.sheet.front::after {content:"✓";position:absolute;right:11px;bottom:9px;width:27px;height:27px;display:grid;place-items:center;border:2px solid #368764;border-radius:50%;color:#307453;font:bold 21px Georgia}
-.registry {margin-top:24px;overflow:hidden}
-.banner + .notice:not([hidden]) {margin-top:16px}
+.registry {overflow:hidden}
 .registry-head,.registry-foot,.searchbar {display:flex;align-items:center;gap:12px;padding:20px 24px}
 .registry-head,.registry-foot {justify-content:space-between}
 .registry-head h2 {font-size:19px}
-.registry-head time,.registry-foot {font-size:12px;color:var(--muted)}
+.registry-foot {font-size:12px;color:var(--muted)}
 .searchbar {padding-top:0;flex-wrap:wrap}
 .searchbar input {width:min(305px,100%);background:#fafcf9;min-height:39px}
 .searchbar .primary {min-height:39px}
@@ -106,7 +95,11 @@ button.primary:hover,.primary.button:hover {background:#104e42}
 .dialog-head,.dialog-foot {display:flex;align-items:center;justify-content:space-between;gap:14px}
 .dialog-head {border-bottom:1px solid var(--line)}
 .dialog-foot {justify-content:flex-end;border-top:1px solid var(--line)}
-.dialog-body {overflow-wrap:anywhere}
+.registry-dialog[open] {display:flex;flex-direction:column;overflow:hidden}
+.dialog-head,.dialog-foot {flex:none}
+.dialog-body {overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.dialog-body details {margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+.mistake-image {display:block;padding:8px 12px;margin:15px 0;text-align:left;color:var(--accent);cursor:zoom-in}
 .dialog-body dl {display:grid;grid-template-columns:90px 1fr;gap:9px;margin:12px 0 20px}
 .dialog-body dt {color:var(--muted);font-size:13px}.dialog-body dd {margin:0;white-space:pre-wrap}
 .dialog-body h3 {margin:14px 0 4px}.dialog-body p {white-space:pre-wrap}
@@ -124,8 +117,7 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  .topbar nav{grid-column:1/-1;display:flex;gap:3px;overflow:auto;padding:0 0 8px}
  .topbar nav a{flex:1;justify-content:center;white-space:nowrap;padding:8px 5px;font-size:12px;gap:4px}
  .topbar nav svg{width:15px;height:15px}main{margin:0;padding:18px 12px}
- .banner{min-height:143px;padding:22px}.banner-copy{max-width:65%}.banner p{font-size:12px}.sheet{scale:.76;transform-origin:0 0}
- .breadcrumb{margin-bottom:12px}.registry-head,.registry-foot,.searchbar{padding-inline:14px}.registry td{white-space:nowrap}
+ .registry-head,.registry-foot,.searchbar{padding-inline:14px}.registry td{white-space:nowrap}
  .registry-login{align-items:flex-start;flex-direction:column}.workspace:not(.editing),.editor-layout,.evidence{grid-template-columns:1fr!important}
  .workspace>aside{position:static}.workspace .job-list{max-height:230px}
 }
@@ -147,4 +139,16 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  .registry td.actions{grid-area:3/2;justify-self:end}.registry-foot{border-top:1px solid var(--line)}
  .searchbar {gap:6px}.searchbar input{flex:1;min-width:110px;width:auto}
 }
-@media(max-width:400px){.topbar nav svg{display:none}.banner-art{opacity:.75}}
+@media(max-width:400px){.topbar nav svg{display:none}}
+
+#imagePreview {position:fixed;inset:0;margin:0;width:100%;height:100dvh;max-width:none;max-height:none;padding:0;border:0;background:#172221;color:white;overflow:hidden}
+#imagePreview[open] {display:grid;grid-template-rows:auto minmax(0,1fr)}
+.preview-head {display:flex;align-items:center;gap:8px;padding:10px clamp(10px,2vw,24px);background:#20312f}
+.preview-head h2 {margin-right:auto;min-width:0;overflow-wrap:anywhere;font-size:16px}
+.preview-head button {flex:none}
+.preview-stage {min-width:0;overflow:auto;overscroll-behavior:contain}
+.preview-stage img {display:block;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
+.preview-stage.actual-size img {width:auto;height:auto;max-width:none;margin-inline:auto;cursor:zoom-out}
+#previewFeedback {padding:24px;text-align:center}
+#previewFeedback button {margin-top:8px}
+body:has(dialog[open]) {overflow:hidden}

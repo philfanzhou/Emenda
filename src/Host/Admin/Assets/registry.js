@@ -118,7 +118,7 @@
       ['学科代码',item.subject],['年级',item.grade],['入库时间',date(item.createdAt)]];
     if (item.reviewerId) fields.push(['审核人',item.reviewerId],['审核时间',date(item.reviewedAt)]);
     for (const [key,value] of fields) meta.append(el('dt',key),el('dd',value || '—'));
-    root.replaceChildren(meta);
+    root.replaceChildren(el('p', item.studentId + ' · ' + (reviews[item.reviewStatus] || '未知'), 'muted'));
     const content = item.content;
     for (const [label,text] of [['题干',content.statement],['学生作答',content.studentAnswer],
       ['参考答案',content.referenceAnswer],['解析',content.explanation],['判题依据',content.evidence],
@@ -127,10 +127,16 @@
     }
     if (!content.statement) root.append(el('p','此记录没有可展示的题干文字。','muted'));
     for (const [index,image] of content.images.entries()) {
-      const link = el('a'), img = el('img');
-      img.alt = '题图 ' + (index + 1) + '（打开原图）'; img.loading = 'lazy'; img.src = image.displayUrl;
-      link.href = image.originalUrl; link.target = '_blank'; link.rel = 'noopener'; link.append(img); root.append(link);
+      const title = '题图 ' + (index + 1);
+      const button = action('', () => openImagePreview(image, title), 'mistake-image');
+      const img = el('img');
+      img.alt = title; img.loading = 'lazy'; img.src = image.displayUrl;
+      button.append(img, el('span', '查看原图 · ' + title));
+      root.append(button);
     }
+    const metadata = el('details');
+    metadata.append(el('summary','记录信息'),meta);
+    root.append(metadata);
   }
   async function openDetail(record) {
     const epoch = ++detailEpoch;
@@ -196,7 +202,6 @@
   };
   async function init() {
     $('student').value = student;
-    $('today').textContent = new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
     const errors = {notAdmin:'当前账户没有管理员权限。',signInFailed:'登录失败，请重试。',identityUnavailable:'暂时无法连接身份服务。'};
     if (locationQuery.has('authError')) notice(errors[locationQuery.get('authError')] || errors.signInFailed,true);
     if (locationQuery.get('authResult') === 'signedOut') notice('已退出统一登录。');
