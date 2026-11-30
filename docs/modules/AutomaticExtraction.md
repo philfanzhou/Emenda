@@ -22,7 +22,7 @@
 
 该字段为兼容性扩展，无新增数据库迁移。旧快照及已接受模型检查点缺失题号时按未知读取；未知题号序列化时省略，保留旧版无题号修订的载荷哈希与幂等身份。
 
-提取结果逐题记录内容 `grade`（1–12）；缺失表示未知。错题记录使用题目年级，未知用 `0`，不会用上传时的学生年级代替。旧 Portal 纠偏不带 `grade` 时，已有题目保留当前年级。
+提取结果逐题记录内容 `grade`（1–12）；缺失表示未知。错题记录使用题目年级，未知用 `0`，不会用上传时的学生年级代替。单题 AI 调整保留已有题目的年级。
 
 Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 English, 4 Physics, 5 Chemistry, 6 Biology, 7 History, 8 Geography, 9 Politics. Grouped responses pair those IDs with the corresponding Chinese names, including 历史/地理/政治 for 7/8/9. The AI provider must emit the same IDs; Emenda persists them without renumbering. A label or classifier correction does not automatically rewrite old task snapshots, confirmed mistakes or reviews. Historical classification corrections require inspecting their source content first.
 
@@ -102,13 +102,13 @@ schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回�
 
 先持久绑定上传载荷，再写入并回读校验原图；存储失败可以用原 sourceKey 和原字节重新提交。后台以数据库时钟、租约、心跳、owner 和 fence 领取任务；进程中断后过期任务可重新领取，迟到 worker 不能发布。已接受布局与模型结果保存为检查点，裁剪或入库失败后重试不重新调用已经接受的模型。上游响应丢失仍可能重复推理，不承诺跨服务 exactly-once。
 
-最终错题、过程日志、题目映射、版本和任务状态在一个 PostgreSQL 事务提交。对象写入前持久登记；未发布对象由回收任务重试清理，正常重试可重建同一内容键。人工修订使用 expectedVersion、requestKey 和短事务发布。共享区域按几何与内容摘要复用；补图与审核使用同一版本锁。
+最终错题、过程日志、题目映射、版本和任务状态在一个 PostgreSQL 事务提交。对象写入前持久登记；未发布对象由回收任务重试清理，正常重试可重建同一内容键。AI 调整和建议采纳使用 expectedVersion、requestKey 和短事务发布。共享区域按几何与内容摘要复用；补图与审核使用同一版本锁。
 
 ## 验证边界
 
-使用任务自有 PostgreSQL 15 数据库验证 schema 升级、不可变历史、并发领取、载荷重放、裁剪失败恢复、人工修订、旧图读取和删除墓碑。使用受控模型验证两端 JSON 合同，不代表真实模型质量验收。实际上线还需按学科和题型人工标注，测量误收、漏收、无法判断比例、组题完整率、裁剪质量、耗时和成本。
+使用任务自有 PostgreSQL 15 数据库验证 schema 升级、不可变历史、并发领取、载荷重放、裁剪失败恢复、AI 调整与建议采纳、旧图读取和删除墓碑。使用受控模型验证两端 JSON 合同，不代表真实模型质量验收。实际上线还需按学科和题型人工标注，测量误收、漏收、无法判断比例、组题完整率、裁剪质量、耗时和成本。
 
-## 本次本地验证记录
+## 历史版本的本地验证记录
 
 - Release 构建通过，0 警告、0 错误。
 - 新能力 40 项定向测试通过：PostgreSQL 15.19 的迁移与不可变历史、异步任务与 fencing、并发重放、裁剪失败检查点恢复、纠偏与历史图片、删除墓碑、真实 Host 认证及 CSRF、客户端 wire 校验、EXIF 和整批图片预算。
