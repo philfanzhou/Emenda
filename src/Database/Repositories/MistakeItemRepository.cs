@@ -88,12 +88,6 @@ public class MistakeItemRepository : IMistakeItemRepository
         return entities.OrderBy(m => m.CreatedAt).Select(MapToModel).ToList();
     }
 
-    public async Task<bool> ExistsBySourceUploadIdAsync(string sourceUploadId)
-    {
-        return await _dbContext.MistakeItems
-            .AnyAsync(m => m.SourceUploadId == sourceUploadId);
-    }
-
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
         string studentId, int subject, int grade, int reviewStatus, int page, int size)
     {
