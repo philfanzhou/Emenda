@@ -99,11 +99,6 @@
         "license": "PostgreSQL"
       },
       {
-        "id": "SignaCore.Client.AspNetCore",
-        "version": "0.1.21",
-        "license": "MIT"
-      },
-      {
         "id": "Serilog.AspNetCore",
         "version": "8.0.0",
         "license": "Apache-2.0"

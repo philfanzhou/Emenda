@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using Emenda.Host.Authentication;
 using Emenda.Host.Security;
-using SignaCore.Client.AspNetCore;
 using System.Text.Json;
 
 namespace Emenda.Host.Admin;
@@ -38,8 +37,7 @@ public static class AdminConsoleEndpoints
             return app;
         }
 
-        if (settings.StandardOidc) StandardOidc.Map(app);
-        else app.MapGroup(string.Empty).MapSignaCoreHostedLogin(AdminConsoleConstants.Prefix);
+        StandardOidc.Map(app);
 
         var api = app.MapGroup("/admin/api")
             .RequireAuthorization(AdminConsoleConstants.Policy)

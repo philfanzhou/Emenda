@@ -2,7 +2,7 @@
 
 Emenda serves trusted backend callers with a dedicated PostgreSQL database and a private
 S3-compatible bucket, configured through appsettings/environment configuration only. The
-optional admin console supports standard OIDC and SignaCore hosted login. The image
+optional admin console uses standard OIDC with SignaCore or another configured issuer. The image
 runs in the default `Production` ASP.NET Core environment and keeps the dynamic caller file at
 `/app/data/emenda-callers.json`.
 

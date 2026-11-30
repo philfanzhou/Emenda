@@ -1,6 +1,6 @@
 namespace Emenda.Host.Admin;
 
-/// <summary>Cookie-authenticated extraction workspace. All writes are explicit and carry SignaCore CSRF.</summary>
+/// <summary>Cookie-authenticated extraction workspace. All writes are explicit and carry the session antiforgery token.</summary>
 internal static class ExtractionPage
 {
     public static string Render() => $$"""

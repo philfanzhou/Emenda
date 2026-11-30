@@ -1,6 +1,6 @@
 # Admin Console
 
-The built-in console supports standard OpenID Connect and the SignaCore hosted login.
+The built-in console uses ASP.NET Core OpenID Connect with SignaCore or another configured issuer.
 Administrators enter at `/admin`. All four pages share a session.
 
 | Page | Operations |
@@ -19,14 +19,14 @@ wired through `start.sh`):
 
 | Key | Required | Purpose |
 |---|---|---|
-| `Emenda:Admin:Oidc:Provider` | no | `Standard` for OIDC discovery and code flow. The compatibility default is `SignaCore`. |
-| `Emenda:Admin:Oidc:RoleClaim` | no | Standard provider's ID-token claim name, such as `role` (default) or `roles`. |
+| `Emenda:Admin:Oidc:Provider` | no | Optional transport profile. `Standard` requires HTTPS. Existing unset and `SignaCore` configurations also support operator-configured trusted-LAN HTTP. All use the same OIDC handler. |
+| `Emenda:Admin:Oidc:RoleClaim` | no | ID-token role claim name, such as `role` (default) or `roles`. |
 | `Emenda:Admin:Oidc:Authority` | yes | Provider issuer URL, including its tenant or realm path where applicable |
 | `Emenda:Admin:Oidc:ClientId` | yes | Confidential web application's registered client ID |
 | `Emenda:Admin:Oidc:ClientSecret` | yes | The application's client secret |
 | `Emenda:Admin:Oidc:RedirectUri` | yes | Exact callback, `<origin>/admin/auth/oidc/callback` |
 | `Emenda:Admin:Oidc:PostLogoutRedirectUri` | yes | `<origin>/admin/auth/oidc/logout/return` (same origin as the redirect) |
-| `Emenda:Admin:RequiredRole` | no | Required role value. Defaults to `admin`. |
+| `Emenda:Admin:RequiredRole` | no | Case-sensitive ID-token role value. Defaults to `admin`. |
 | `Emenda:Security:DynamicCallers:Path` | no | Dynamic caller file path (default `./data/emenda-callers.json`; `start.sh` pins `/app/data/emenda-callers.json`) |
 
 Missing Oidc keys never block startup: the public API keeps running, `GET /admin`
@@ -35,8 +35,7 @@ fixed 503.
 
 ### Registering a standard OIDC provider
 
-Set `Emenda__Admin__Oidc__Provider=Standard` (or `EMENDA_ADMIN_OIDC_PROVIDER=Standard`
-with `start.sh`). Register a confidential web client with authorization code,
+Register a confidential web client with authorization code,
 PKCE S256, and the `openid profile` scopes. Configure its issuer, client ID and
 secret. Register both HTTPS callback URLs from the table. Configure the provider
 to emit the required administrator role in the signed ID token for this client.
@@ -48,7 +47,7 @@ HTTPS scheme when issuing the antiforgery cookie.
 
 The ASP.NET Core OIDC handler validates the provider response. Emenda checks the role
 before issuing a 30-minute server-side session. Logout ends that session and uses
-the discovered end-session endpoint with the client ID and registered return URI
+the discovered end-session endpoint with the saved ID token hint and registered return URI
 when the provider offers RP-initiated logout.
 
 ### Registering SignaCore
@@ -57,19 +56,17 @@ Register in this order (see the [SignaCore hosted-login guide]):
 
 1. Create a **Confidential** application (`POST /api/admin/apps`); keep the
    one-time secret.
-2. Set its access-token audience mode to **PerApplication**
-   (`PUT /api/admin/apps/{appId}/audience-mode`), so its tokens carry
-   `aud = appId` and tokens of other applications are rejected.
-3. Register the redirect URIs: `Redirect` →
-   `http://<emenda-origin>/admin/auth/oidc/callback`, `PostLogout` →
-   `http://<emenda-origin>/admin/auth/oidc/logout/return` (exact match, no
-   query string).
-4. Set the OIDC policy (`PUT /api/admin/apps/{appId}/oidc-policy`):
-   `allowAuthorizationCode=true`, `allowedScopes=["openid","profile"]`,
-   `allowRefreshToken=false`.
-5. Decide who administers Emenda: the bootstrap administrator
-   (`Admin:Username`) always receives `role=admin`; other accounts need the
-   role through the application's claims callback.
+2. Set the application's access-token audience mode to `PerApplication`.
+3. Register the exact `Redirect` and `PostLogout` URLs in the configuration table.
+4. Enable the authorization code flow and grant `openid profile`.
+5. Verify the required role in this client's signed ID token. SignaCore includes
+   `role=admin` for a bootstrap administrator signing in with a password.
+
+**Upgrading from the SignaCore SDK.** Existing application credentials and registered
+URLs still apply. Users sign in again after the host restarts. A role supplied only
+in an access token no longer grants console access. Check the ID-token role name
+and value before rollout. The standard end-session redirect carries an ID token hint
+through the browser. Keep query strings out of access logs for this route.
 
 [SignaCore hosted-login guide]: https://github.com/philfanzhou/SignaCore/blob/main/docs/integrations/HostedLogin.md
 
@@ -200,29 +197,22 @@ operations access.
 
 ## Security properties
 
-- The browser only ever holds the opaque session cookie
-  (`emendaAdminSession`); access/ID tokens and the client secret stay
-  server-side, and administrator passwords are only entered on SignaCore's
-  own page.
-- In SignaCore mode a session may only be established when the validated access token carries
-  the required role; every other outcome (denial, exception, timeout) fails
-  closed.
+- The opaque `emendaAdminSession` cookie identifies a server-side session. The client
+  secret stays on the host and administrators enter their password at the issuer.
+- Emenda requires the configured role in the signed ID token before creating a session.
 - Session-authenticated unsafe methods require the antiforgery pair
   (`emendaAdminCsrf` cookie + `X-CSRF-TOKEN` header); a missing pair answers
   a fixed 403, an expired session a fixed 401.
 - The console page sends `Cache-Control: no-store`; created keys are shown
   once and never persisted in the browser.
 
-The admin pages call logout with `fetch`. In SignaCore mode the host response writer returns
-`200 {"logoutUrl":"..."}` containing the SDK-verified prepared-logout destination;
-the browser must navigate to it at the top level. Returning the SDK's default
-302 here would redirect the fetch across origins instead of completing browser
-sign-out. If provider preparation is unavailable, the response is
-`200 {"outcome":"local_only","logoutUrl":null}` and the page explicitly reports
-that only the local session ended; it does not claim the SignaCore session ended.
-The registered post-logout callback remains `/admin/auth/oidc/logout/return`.
-After it consumes the one-time state, the SDK lands on
-`/admin?authResult=signedOut`, not on that callback again.
+The admin pages call logout with `fetch`. The host clears its local session and
+returns `200 {"logoutUrl":"..."}` so the browser can navigate to the issuer's
+end-session endpoint at the top level. The issuer returns the browser to the
+registered `/admin/auth/oidc/logout/return` callback. A one-time return from the
+initiating browser lands on
+`/admin?authResult=signedOut`. If provider logout is unavailable, the host
+returns `200 {"outcome":"local_only","logoutUrl":null}`.
 
 The extraction workspace generates UUID v4 request keys with
 `crypto.getRandomValues`, which also works in the documented trusted-LAN HTTP
@@ -239,6 +229,6 @@ and host instances, deletion tombstones, failed-write consistency, and explicit
 503 responses without static fallback for missing/corrupt state. Missing-file
 and complete-volume loss tests also assert that management cannot bootstrap
 over lost revocations. Tests pin direct-edit/repair restart requirements.
-Standard-provider tests use local discovery, signing keys and a token endpoint
+OIDC tests use local discovery, signing keys and a token endpoint
 to exercise the authorization code exchange, role gate, CSRF enforcement and
-logout. SignaCore tests use seeded session tickets and a controlled backchannel.
+logout with an ID token hint over both HTTPS and trusted-LAN HTTP.
