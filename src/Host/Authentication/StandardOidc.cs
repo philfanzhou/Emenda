@@ -151,13 +151,24 @@ internal static class StandardOidc
     public static void Map(WebApplication app)
     {
         var auth = app.MapGroup(AdminConsoleConstants.Prefix);
-        auth.MapGet("/start", (string? returnUrl) =>
+        auth.MapGet("/start", async (HttpContext http, AdminConsoleSettings settings, string? returnUrl, ILoggerFactory logs) =>
         {
             returnUrl ??= AdminConsoleConstants.ConsolePath;
-            if (!RedirectHttpResult.IsLocalUrl(returnUrl) ||
-                !new PathString(returnUrl.Split('?', '#')[0]).StartsWithSegments("/admin"))
+            if (!returnUrl.StartsWith('/') || !RedirectHttpResult.IsLocalUrl(returnUrl)
+                || !Uri.TryCreate(new Uri(settings.RedirectUri), returnUrl, out var destination)
+                || !new PathString(destination.AbsolutePath).StartsWithSegments(AdminConsoleConstants.ConsolePath))
                 return Results.BadRequest(new { success = false, message = "无效的登录返回地址。" });
-            return Results.Challenge(new AuthenticationProperties { RedirectUri = returnUrl }, [Protocol]);
+            try
+            {
+                await http.ChallengeAsync(Protocol, new AuthenticationProperties { RedirectUri = returnUrl });
+                return Results.Empty;
+            }
+            catch (Exception error) when (!http.Response.HasStarted && !http.RequestAborted.IsCancellationRequested
+                && error is InvalidOperationException or HttpRequestException or OperationCanceledException or IOException)
+            {
+                logs.CreateLogger("AdminOidc").LogWarning("Could not start sign-in with the configured identity provider.");
+                return Results.Redirect("/admin?authError=identityUnavailable");
+            }
         });
         var session = auth.MapGroup("").RequireAuthorization(AdminConsoleConstants.Policy);
         session.MapGet("/session", async (HttpContext http) =>

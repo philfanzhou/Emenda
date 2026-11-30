@@ -36,6 +36,27 @@ public sealed partial class AdminConsoleEndpointTests
     }
 
     [Theory]
+    [InlineData("~/admin")]
+    [InlineData("/account/profile")]
+    public async Task StartRejectsReturnPathsOutsideTheAdminConsole(string returnUrl)
+    {
+        using var factory = new AdminConsoleWebApplicationFactory(true);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var response = await client.GetAsync(QueryHelpers.AddQueryString("/admin/auth/oidc/start", "returnUrl", returnUrl));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task StartReturnsToConsoleWhenDiscoveryIsUnavailable()
+    {
+        using var factory = new AdminConsoleWebApplicationFactory(true);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var response = await client.GetAsync("/admin/auth/oidc/start");
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/admin?authError=identityUnavailable", response.Headers.Location?.OriginalString);
+    }
+
+    [Theory]
     [InlineData("admin", null, false)]
     [InlineData("student", null, false)]
     [InlineData("admin", "Standard", false)]
