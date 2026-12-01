@@ -207,6 +207,12 @@ its key, rotation preserves its grant, and recreating a deleted caller starts
 without a grant. A key shared by multiple effective callers never confers
 operations access.
 
+## Student search in the admin workspace
+
+Set `EMENDA_STUDIA_BASE_URL` to the internal Studia HTTP(S) origin and `EMENDA_STUDIA_ADMIN_DIRECTORY_KEY` to the dedicated random secret provisioned by Studia (`STUDIA_ADMIN_DIRECTORY_EMENDA_API_KEY`). Use a 32–4096 character printable ASCII token without spaces. The corresponding settings are `Emenda:Admin:StudentDirectory:BaseUrl` and `ApiKey` under the same section. Use HTTPS on untrusted networks.
+
+The signed-in console searches names via `GET /admin/api/students/search?q=…&page=1`. Emenda sends the key only to the configured Studia management integration endpoint. Each page contains up to 20 IDs, names and grades. Choose a student to load uploads or mistakes. The exact-ID option also works for historical IDs and when the directory is unavailable. Existing student-filtered links open directly.
+
 ## Security properties
 
 - The opaque `emendaAdminSession` cookie identifies a server-side session. The client
@@ -235,7 +241,7 @@ deployment profile. No insecure random source is used.
 
 With Node.js, `playwright-core` on the Node module search path and its Chromium
 installed (or `CHROMIUM_PATH` pointing to a Chromium executable), run
-`node --test script/verification/admin-preview.cjs`. The browser regression
+`node --test script/verification/admin-preview.cjs script/verification/admin-student-picker.cjs`. The browser regression
 exercises original-image load failure and retry, scrolling, fit-to-window,
 both dismissal controls and focus restoration at desktop and phone widths.
 

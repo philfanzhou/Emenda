@@ -1,0 +1,83 @@
+<form id="student-picker" class="student-picker" role="search" aria-label="查找学生">
+  <div class="row">
+    <select aria-label="查找方式" name="mode"><option value="name">按姓名</option><option value="id">按学生 ID</option></select>
+    <input type="search" name="keyword" aria-label="学生姓名或 ID" placeholder="输入姓名关键字" maxlength="100" autocomplete="off">
+    <button type="submit" class="primary">搜索学生</button>
+    <button type="button" name="clear" hidden>清除</button>
+  </div>
+  <p class="muted" role="status"></p>
+  <ul aria-label="匹配的学生" hidden></ul>
+  <div class="row" data-pages hidden><button type="button" name="prev">上一页学生</button><button type="button" name="next">下一页学生</button></div>
+</form>
+<script>
+function setupStudentPicker(initialId, request, applyStudent) {
+  const form = document.getElementById('student-picker');
+  const {mode, keyword, clear, prev, next} = form.elements;
+  const status = form.querySelector('[role=status]');
+  const results = form.querySelector('ul'), pages = form.querySelector('[data-pages]');
+  const submit = form.querySelector('[type=submit]');
+  const grades = ['未指定','小学一年级','小学二年级','小学三年级','小学四年级','小学五年级','小学六年级','初一','初二','初三','高一','高二','高三'];
+  let selectedId = initialId, page = 1, nextPage = null, epoch = 0, timer;
+  function resetResults() {
+    clearTimeout(timer); epoch++;
+    results.replaceChildren(); results.hidden = true; pages.hidden = true; status.textContent = '';
+  }
+  function invalidate() {
+    resetResults(); page = 1; nextPage = null;
+    if (selectedId) { selectedId = ''; applyStudent(''); }
+    clear.hidden = !keyword.value;
+  }
+  function updateMode() {
+    const byId = mode.value === 'id';
+    keyword.maxLength = byId ? 36 : 100;
+    keyword.placeholder = byId ? '输入完整学生 ID' : '输入姓名关键字';
+    submit.textContent = byId ? '查询记录' : '搜索学生';
+  }
+  async function search(targetPage) {
+    resetResults();
+    const q = keyword.value.trim(), token = epoch;
+    if (!q) return;
+    status.textContent = '正在搜索学生…';
+    try {
+      const {data} = await request('/admin/api/students/search?' + new URLSearchParams({q, page:targetPage}));
+      if (token !== epoch) return;
+      page = targetPage; nextPage = data.nextPage;
+      for (const item of data.items) {
+        const li = document.createElement('li'), button = document.createElement('button');
+        const label = item.name + ' · ' + (grades[item.grade] || '年级 ' + item.grade) + ' · ' + item.id;
+        button.type = 'button'; button.textContent = label;
+        button.onclick = () => {
+          resetResults(); selectedId = item.id; keyword.value = item.name;
+          status.textContent = '已选择 ' + label; clear.hidden = false;
+          submit.textContent = '刷新记录'; submit.focus(); applyStudent(item.id);
+        };
+        li.append(button); results.append(li);
+      }
+      results.hidden = !data.items.length; pages.hidden = page === 1 && !nextPage;
+      prev.disabled = page === 1; next.disabled = !nextPage;
+      status.textContent = data.items.length ? '第 ' + page + ' 页，请选择学生。' : '未找到匹配的学生。';
+    } catch (error) {
+      if (token === epoch) status.textContent = error.message;
+    }
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const value = keyword.value.trim();
+    if (!value) { invalidate(); return; }
+    if (mode.value === 'id') {
+      resetResults(); selectedId = value; clear.hidden = false; applyStudent(value);
+    } else if (selectedId) applyStudent(selectedId);
+    else search(1);
+  };
+  keyword.oninput = event => {
+    invalidate(); updateMode();
+    if (!event.isComposing && mode.value === 'name' && keyword.value.trim())
+      timer = setTimeout(() => search(1), 300);
+  };
+  mode.onchange = () => { keyword.value = ''; invalidate(); updateMode(); keyword.focus(); };
+  clear.onclick = () => { keyword.value = ''; invalidate(); updateMode(); keyword.focus(); };
+  prev.onclick = () => search(page - 1); next.onclick = () => search(nextPage);
+  if (initialId) { mode.value = 'id'; keyword.value = initialId; clear.hidden = false; }
+  updateMode();
+}
+</script>

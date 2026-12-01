@@ -27,8 +27,7 @@ internal static class RegistryPage
     <a id="signin" class="button primary" href="/admin/auth/oidc/start">使用统一身份登录</a></section>
   <section id="registry" class="panel registry" aria-label="{{title}}" hidden>
     <div class="registry-head"><h2>{{(mistakes ? "错题列表" : "任务列表")}}</h2></div>
-    <form id="filters" class="searchbar"><input type="search" id="student" aria-label="学生 ID" placeholder="输入学生 ID 精确查找" maxlength="36" autocomplete="off">
-      <button class="primary" type="submit">查询</button><button id="clear" class="clear" type="button" hidden>清除筛选</button></form>
+    {{ConsoleLayout.StudentPicker}}
     <div class="registry-scroll"><table><thead><tr>{{(mistakes
         ? "<th>题目 / 编号</th><th>学生 ID</th><th>审核状态</th><th>入库时间</th>"
         : "<th>学生 / 任务编号</th><th>调用方</th><th>处理状态</th><th>错题 / 已确认</th><th>上传时间</th>")}}<th>操作</th></tr></thead>

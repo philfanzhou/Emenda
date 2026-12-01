@@ -144,6 +144,8 @@ docker run -d \
   -e TZ="${TZ:-Asia/Shanghai}" \
   -e ConnectionStrings__Emenda="${EMENDA_DB_CONNECTION}" \
   -e Emenda__Security__DynamicCallers__Path="/app/data/emenda-callers.json" \
+  -e Emenda__Admin__StudentDirectory__BaseUrl="${EMENDA_STUDIA_BASE_URL:-}" \
+  -e Emenda__Admin__StudentDirectory__ApiKey="${EMENDA_STUDIA_ADMIN_DIRECTORY_KEY:-}" \
   -e Emenda__Admin__RequiredRole="${EMENDA_ADMIN_REQUIRED_ROLE:-admin}" \
   -e Emenda__Admin__Oidc__Authority="${EMENDA_ADMIN_AUTHORITY:-}" \
   -e Emenda__Admin__Oidc__Provider="${EMENDA_ADMIN_OIDC_PROVIDER:-}" \

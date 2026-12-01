@@ -91,9 +91,10 @@
     const epoch = ++listEpoch;
     history.replaceState(null,'',location.pathname + listQuery(false));
     peerLink.href = peerPath + (student ? '?' + new URLSearchParams({studentId:student}) : '');
-    $('clear').hidden = !student; $('prev').disabled = true; $('next').disabled = true;
+    $('prev').disabled = true; $('next').disabled = true;
     $('page').textContent = '第 ' + page + ' 页'; $('count').textContent = '';
     $('rows').replaceChildren(); $('state').hidden = false; $('state').textContent = '正在读取…';
+    if (!student) { $('state').textContent = '请选择学生或输入完整学生 ID。'; return; }
     try {
       const {data} = await request(api + (mistakes ? '' : '/summary') + listQuery());
       if (epoch !== listEpoch) return;
@@ -192,8 +193,7 @@
   $('confirm').oncancel = event => { if (writing) event.preventDefault(); };
   $('detail').onclose = () => { detailEpoch++; $('detail-body').replaceChildren(); };
   document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
-  $('filters').onsubmit = event => { event.preventDefault(); student = $('student').value.trim(); page = 1; load(); };
-  $('clear').onclick = () => { $('student').value = ''; $('filters').requestSubmit(); $('student').focus(); };
+  setupStudentPicker(student, request, id => { student = id; page = 1; load(); });
   $('prev').onclick = () => { page--; load(); }; $('next').onclick = () => { page++; load(); };
   $('logout').onclick = async () => {
     $('logout').disabled = true;
@@ -201,7 +201,6 @@
     catch (error) { notice('退出失败：' + error.message,true); $('logout').disabled = false; }
   };
   async function init() {
-    $('student').value = student;
     const errors = {notAdmin:'当前账户没有管理员权限。',signInFailed:'登录失败，请重试。',identityUnavailable:'暂时无法连接身份服务。'};
     if (locationQuery.has('authError')) notice(errors[locationQuery.get('authError')] || errors.signInFailed,true);
     if (locationQuery.get('authResult') === 'signedOut') notice('已退出统一登录。');

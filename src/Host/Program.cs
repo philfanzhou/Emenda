@@ -47,6 +47,7 @@ builder.Services.AddProductCallerAuthentication(builder.Configuration);
 // the OIDC slice only when Emenda:Admin:Oidc is fully configured; a missing
 // configuration leaves the public API running and the console answers 503.
 builder.Services.AddEmendaAdminConsole(builder.Configuration);
+AdminStudentDirectory.Register(builder.Services);
 
 // Kestrel has one HTTP/1 listener; URLS and Endpoints:Http are not listener authorities.
 const string httpPortKey = "Mistake:Http:Port";
