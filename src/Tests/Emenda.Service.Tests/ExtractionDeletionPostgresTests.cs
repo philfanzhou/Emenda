@@ -256,9 +256,9 @@ public sealed class ExtractionDeletionPostgresTests
             await using var db = database.CreateContext();
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET source_detail=source_detail-'retainedFiles' WHERE id={itemId}");
         }
-        Assert.Equal(expectedCrop, await service.ReadRetainedCropAsync(Caller, itemId, 0, default));
+        Assert.Equal(expectedCrop, (await service.ReadRetainedCropAsync(Caller, itemId, 0, null, default)).Bytes);
         Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() =>
-            service.ReadRetainedCropAsync(new("other", "other"), itemId, 0, default))).Status);
+            service.ReadRetainedCropAsync(new("other", "other"), itemId, 0, null, default))).Status);
         using var root = new ExtractionHostFixture(database.Connection, callerName: Caller.Caller);
         using var factory = root.WithWebHostBuilder(builder => Microsoft.AspNetCore.TestHost.WebHostBuilderExtensions.ConfigureTestServices(builder,
             services => Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IOssService>(services, database.Oss.Object)));
@@ -275,7 +275,7 @@ public sealed class ExtractionDeletionPostgresTests
                 path["mistakes/".Length..path.LastIndexOf('/')]);
         }
         Assert.Equal(503, (await Assert.ThrowsAsync<ExtractionException>(() =>
-            service.ReadRetainedCropAsync(Caller, itemId, 0, default))).Status);
+            service.ReadRetainedCropAsync(Caller, itemId, 0, null, default))).Status);
     }
 
 
@@ -338,7 +338,7 @@ public sealed class ExtractionDeletionPostgresTests
         await service.DeleteAsync(Admin,jobId); await service.RunCleanupAsync();
         Assert.Equal("Completed", (await service.GetDeletionAsync(Admin,jobId)).Status);
         Assert.Empty(originals);
-        Assert.Equal(crop.Bytes, await service.ReadRetainedCropAsync(Caller,item,0,default));
+        Assert.Equal(crop.Bytes, (await service.ReadRetainedCropAsync(Caller, item, 0, null, default)).Bytes);
         database.Oss.Verify(o => o.DeleteExtractionOriginalAsync(It.IsAny<string>()),Times.Never);
 
         // A malformed retained row must never read or write another service's cached variant.
