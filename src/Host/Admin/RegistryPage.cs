@@ -6,7 +6,7 @@ internal static class RegistryPage
 
     public static IResult Render(HttpContext http, bool mistakes)
     {
-        var title = mistakes ? "错题台账" : "上传任务";
+        var title = mistakes ? "错题列表" : "上传任务";
         var path = mistakes ? "/admin/mistakes" : "/admin";
         http.Response.Headers.CacheControl = "no-store";
         http.Response.Headers.XContentTypeOptions = "nosniff";
@@ -26,7 +26,7 @@ internal static class RegistryPage
   <section id="login" class="panel registry-login" hidden><div><h2>管理员登录</h2><p id="login-help">使用统一身份账户进入工作台。</p></div>
     <a id="signin" class="button primary" href="/admin/auth/oidc/start">使用统一身份登录</a></section>
   <section id="registry" class="panel registry" aria-label="{{title}}" hidden>
-    <div class="registry-head"><h2>{{(mistakes ? "错题列表" : "任务列表")}}</h2></div>
+    {{(mistakes ? "" : "<div class=\"registry-head\"><h2>任务列表</h2></div>")}}
     {{ConsoleLayout.StudentPicker}}
     <div class="registry-scroll"><table><thead><tr>{{(mistakes
         ? "<th>题目 / 编号</th><th>学生 ID</th><th>审核状态</th><th>入库时间</th>"

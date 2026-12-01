@@ -67,6 +67,7 @@ button.primary:hover,.primary.button:hover {background:#104e42}
 .registry {overflow:hidden}
 .registry-head,.registry-foot {display:flex;align-items:center;gap:12px;padding:20px 24px}
 .student-picker {padding:0 24px 14px}
+.registry > .student-picker:first-child {padding-top:18px}
 .student-picker input {min-width:0;max-width:100%}
 .student-picker ul {list-style:none;padding:0;max-height:15rem;overflow:auto}
 .student-picker li button {text-align:left;overflow-wrap:anywhere}
@@ -84,6 +85,9 @@ button.primary:hover,.primary.button:hover {background:#104e42}
 .registry :is(th,td):first-child {padding-left:24px}
 .registry tbody tr:hover {background:#f9fbf6}
 .record-title {display:block;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.mistake-row {cursor:pointer}
+.mistake-title {padding:0;border:0;background:transparent;color:var(--accent);text-align:left}
+.mistake-title:hover,.mistake-title:focus-visible {text-decoration:underline}
 .record-id {font:11px/1.6 Consolas,monospace;color:#607368}
 .registry td.actions {white-space:nowrap}
 .actions :is(a,button) {display:inline-block;font-size:13px;padding:5px 7px;border:0;text-decoration:none;color:var(--accent);background:transparent}
@@ -133,6 +137,7 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  .registry tbody tr:nth-child(even){background:#f9fbf8}
  .registry td,.registry :is(th,td):first-child {padding:0;border:none}
  .registry td:first-child {min-width:0}.record-title{max-width:100%}
+ .mistake-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
  .registry td:nth-child(2) {grid-area:2/1;color:var(--muted);font-size:12px;white-space:normal;overflow-wrap:anywhere}
  .registry td:nth-child(2)::before {content:"调用方 · "}
  body[data-registry="mistakes"] .registry td:nth-child(2)::before {content:"学生 · "}
