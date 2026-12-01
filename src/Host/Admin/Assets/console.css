@@ -157,7 +157,8 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
 .preview-head button {flex:none}
 .preview-stage {min-width:0;overflow:auto;overscroll-behavior:contain}
 .preview-stage img {display:block;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
-.preview-stage.actual-size img {width:auto;height:auto;max-width:none;margin-inline:auto;cursor:zoom-out}
+.preview-stage.actual-size img {width:auto;height:auto;max-width:none;margin-inline:auto;cursor:grab;user-select:none}
+.preview-stage.panning img {cursor:grabbing}
 #previewFeedback {padding:24px;text-align:center}
 #previewFeedback button {margin-top:8px}
 body:has(dialog[open]) {overflow:hidden}

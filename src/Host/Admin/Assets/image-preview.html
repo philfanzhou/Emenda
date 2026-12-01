@@ -5,7 +5,7 @@
     <button id="closePreview" type="button" autofocus>关闭预览</button>
   </header>
   <div class="preview-stage">
-    <img id="previewPhoto" alt="">
+    <img id="previewPhoto" alt="" draggable="false">
     <div id="previewFeedback">
       <p id="previewStatus" role="status"></p>
       <button id="retryPreview" type="button" hidden>重试</button>
@@ -22,6 +22,34 @@ const openImagePreview = (() => {
   const retry = document.getElementById('retryPreview');
   const stage = photo.parentElement;
   let links;
+  let drag = null;
+  let didPan = false;
+
+  function endDrag() {
+    if (!drag) return;
+    if (photo.hasPointerCapture(drag.id)) photo.releasePointerCapture(drag.id);
+    drag = null;
+    stage.classList.remove('panning');
+  }
+  photo.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    didPan = false;
+    // Touch uses the scroll container's native panning and inertia.
+    if (event.pointerType !== 'mouse' || !stage.classList.contains('actual-size')) return;
+    drag = {id:event.pointerId, x:event.clientX, y:event.clientY, left:stage.scrollLeft, top:stage.scrollTop};
+    photo.setPointerCapture(event.pointerId);
+  };
+  photo.onpointermove = event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!didPan && Math.hypot(dx, dy) < 4) return;
+    didPan = true;
+    stage.classList.add('panning');
+    stage.scrollTo(drag.left - dx, drag.top - dy);
+  };
+  photo.onpointerup = photo.onpointercancel = photo.onlostpointercapture = event => {
+    if (drag && event.pointerId === drag.id) endDrag();
+  };
 
   function load(url) {
     status.textContent = '正在读取图片…';
@@ -39,16 +67,19 @@ const openImagePreview = (() => {
   };
   retry.onclick = () => load(photo.getAttribute('src'));
   function setZoom(actual) {
+    endDrag();
+    didPan = false;
     stage.classList.toggle('actual-size', actual);
     toggle.textContent = actual ? '适应窗口' : '查看原图';
     stage.scrollTo(0, 0);
     load(actual ? links.originalUrl : links.fullscreenUrl || links.originalUrl);
   }
   toggle.onclick = () => setZoom(!stage.classList.contains('actual-size'));
-  photo.onclick = () => toggle.click();
+  photo.onclick = () => { if (!didPan) toggle.click(); };
   document.getElementById('closePreview').onclick = () => dialog.close();
   dialog.onclose = () => {
     if (dialog.open) return;
+    endDrag();
     photo.removeAttribute('src');
     links = null;
   };
