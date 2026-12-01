@@ -18,7 +18,7 @@ Proposal adoption publishes the stored AI result and accepts only the request ke
 Both registries use exact student IDs, a newest-first order and 20 rows per page.
 In a mistake detail, expand **记录信息** to see identifiers and review metadata.
 Select a question image, crop or source page to preview it. **查看原图** loads
-the original at its native size. Scroll inside the image, select **适应窗口**
+the original at its native size. Drag with the mouse or swipe to pan. Select **适应窗口**
 to fit it again, or use **关闭预览** or Escape to return to the same record.
 **返回上传任务** restores the selected student and list page. Bookmarks to `/admin/extractions` redirect to `/admin` with their existing query parameters. On narrow screens, caller credentials are displayed as labeled records.
 
