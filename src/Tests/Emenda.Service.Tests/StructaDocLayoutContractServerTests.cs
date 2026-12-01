@@ -1,6 +1,4 @@
-using System.Buffers.Binary;
 using System.Net;
-using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -19,22 +17,10 @@ namespace Emenda.Service.Tests;
 /// </summary>
 public sealed class StructaDocLayoutContractServerTests
 {
-    private static byte[] Png(int width, int height)
-    {
-        var bytes = new byte[32];
-        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        signature.CopyTo(bytes);
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(8, 4), 13);
-        Encoding.ASCII.GetBytes("IHDR").CopyTo(bytes, 12);
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(16, 4), width);
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(20, 4), height);
-        return bytes;
-    }
-
     [Fact]
     public async Task RealExchangeSendsOneFileSectionAndReceivesAValidatedResult()
     {
-        var png = Png(640, 480);
+        var png = LayoutTestImage.PngHeader(640, 480);
         CapturedRequest? captured = null;
         await using var server = await StructaDocTestServer.StartAsync(async context =>
         {
@@ -77,7 +63,7 @@ public sealed class StructaDocLayoutContractServerTests
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var failure = await Assert.ThrowsAsync<LayoutDetectionException>(
-            () => client.DetectLayoutAsync(new LayoutDetectionImage(Png(2, 2), "image/png")));
+            () => client.DetectLayoutAsync(new LayoutDetectionImage(LayoutTestImage.PngHeader(2, 2), "image/png")));
         stopwatch.Stop();
 
         Assert.Equal(LayoutDetectionFailure.UpstreamTimeout, failure.Failure);
@@ -105,7 +91,7 @@ public sealed class StructaDocLayoutContractServerTests
             PerImageBudgetSeconds = 30,
         });
 
-        var result = await client.DetectLayoutAsync(new LayoutDetectionImage(Png(2, 2), "image/png"));
+        var result = await client.DetectLayoutAsync(new LayoutDetectionImage(LayoutTestImage.PngHeader(2, 2), "image/png"));
         Assert.Empty(result.Regions);
     }
 
@@ -143,7 +129,7 @@ public sealed class StructaDocLayoutContractServerTests
         });
 
         var exchanges = Enumerable.Range(0, 4).Select(_ =>
-            client.DetectLayoutAsync(new LayoutDetectionImage(Png(2, 2), "image/png"))).ToArray();
+            client.DetectLayoutAsync(new LayoutDetectionImage(LayoutTestImage.PngHeader(2, 2), "image/png"))).ToArray();
         var results = await Task.WhenAll(exchanges);
 
         Assert.All(results, result => Assert.Empty(result.Regions));
@@ -171,7 +157,7 @@ public sealed class StructaDocLayoutContractServerTests
         });
 
         var failure = await Assert.ThrowsAsync<LayoutDetectionException>(
-            () => client.DetectLayoutAsync(new LayoutDetectionImage(Png(2, 2), "image/png")));
+            () => client.DetectLayoutAsync(new LayoutDetectionImage(LayoutTestImage.PngHeader(2, 2), "image/png")));
         Assert.Equal(LayoutDetectionFailure.MalformedResponse, failure.Failure);
         Assert.Contains("response bound", failure.Message);
     }
