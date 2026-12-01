@@ -70,7 +70,19 @@
   function row(record) {
     const tr = el('tr'), first = tr.insertCell();
     const title = mistakes ? record.statement || (record.sourceKind === 'legacy' ? '历史错题' : '试卷错题') : record.studentId;
-    first.append(el('span',title,'record-title'));
+    if (mistakes) {
+      const open = action(title, () => openDetail(record), 'record-title mistake-title');
+      open.setAttribute('aria-haspopup', 'dialog');
+      tr.className = 'mistake-row';
+      tr.onclick = event => {
+        if (event.target.closest('button') || window.getSelection()?.type === 'Range') return;
+        open.focus({preventScroll:true});
+        openDetail(record);
+      };
+      first.append(open);
+    } else {
+      first.append(el('span',title,'record-title'));
+    }
     const shortId = el('span',record.id.slice(0,8),'record-id');
     shortId.title = record.id; first.append(shortId);
     tr.insertCell().textContent = mistakes ? record.studentId : record.caller;
@@ -78,8 +90,7 @@
     if (!mistakes) tr.insertCell().textContent = record.mistakeCount + ' / ' + record.confirmedCount;
     tr.insertCell().textContent = date(record.createdAt);
     const cell = tr.insertCell(); cell.className = 'actions';
-    if (mistakes) cell.append(action('详情',() => openDetail(record)));
-    else {
+    if (!mistakes) {
       const link = el('a','详情');
       link.href = '/admin' + listQuery() + '&job=' + encodeURIComponent(record.id);
       cell.append(link);
