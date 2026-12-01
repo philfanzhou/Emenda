@@ -65,14 +65,18 @@ button.primary:hover,.primary.button:hover {background:#104e42}
 .card:has(table) {overflow:auto}
 .login-hero {text-align:left;border-top:4px solid #24795d}
 .registry {overflow:hidden}
-.registry-head,.registry-foot,.searchbar {display:flex;align-items:center;gap:12px;padding:20px 24px}
+.registry-head,.registry-foot {display:flex;align-items:center;gap:12px;padding:20px 24px}
+.student-picker {padding:0 24px 14px}
+.student-picker input {min-width:0;max-width:100%}
+.student-picker ul {list-style:none;padding:0;max-height:15rem;overflow:auto}
+.student-picker li button {text-align:left;overflow-wrap:anywhere}
+.student-picker [role=status]:empty {display:none}
+.queue-head .student-picker {padding:0}
 .registry-head,.registry-foot {justify-content:space-between}
 .registry-head h2 {font-size:19px}
 .registry-foot {font-size:12px;color:var(--muted)}
-.searchbar {padding-top:0;flex-wrap:wrap}
-.searchbar input {width:min(305px,100%);background:#fafcf9;min-height:39px}
-.searchbar .primary {min-height:39px}
-.searchbar .clear,.row-action {color:var(--accent);background:transparent;border:0}
+.student-picker input {background:#fafcf9}
+.row-action {color:var(--accent);background:transparent;border:0}
 .registry-scroll {overflow:auto}
 .registry table {border-collapse:collapse;width:100%;text-align:left;font-size:14px}
 .registry th {padding:10px 16px;background:#f2f6f0;color:#54675c;font-size:12px;font-weight:600;white-space:nowrap;border-block:1px solid var(--line)}
@@ -117,7 +121,7 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  .topbar nav{grid-column:1/-1;display:flex;gap:3px;overflow:auto;padding:0 0 8px}
  .topbar nav a{flex:1;justify-content:center;white-space:nowrap;padding:8px 5px;font-size:12px;gap:4px}
  .topbar nav svg{width:15px;height:15px}main{margin:0;padding:18px 12px}
- .registry-head,.registry-foot,.searchbar{padding-inline:14px}.registry td{white-space:nowrap}
+ .registry-head,.registry-foot,.registry .student-picker{padding-inline:14px}.registry td{white-space:nowrap}
  .registry-login{align-items:flex-start;flex-direction:column}.workspace,.evidence{grid-template-columns:1fr!important}
  .workspace>aside{position:static}.workspace .job-list{max-height:230px}
 }
@@ -137,7 +141,7 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  body[data-registry="jobs"] .registry td:nth-child(4)::before{content:"错题 / 已确认　"}
  .registry td:nth-last-child(2){grid-area:3/1;color:var(--muted);font-size:12px}
  .registry td.actions{grid-area:3/2;justify-self:end}.registry-foot{border-top:1px solid var(--line)}
- .searchbar {gap:6px}.searchbar input{flex:1;min-width:110px;width:auto}
+ .student-picker .row {gap:6px}.student-picker input{flex:1;min-width:110px}
 }
 @media(max-width:400px){.topbar nav svg{display:none}}
 

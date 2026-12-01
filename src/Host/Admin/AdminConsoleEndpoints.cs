@@ -54,6 +54,8 @@ public static class AdminConsoleEndpoints
                         statusCode: StatusCodes.Status503ServiceUnavailable);
                 }
             });
+        api.MapGet("/students/search", (string? q, int? page, AdminStudentDirectory directory, CancellationToken ct) =>
+            directory.SearchAsync(q, page, ct));
         api.MapGet("/callers", ListCallers);
         api.MapPost("/callers", CreateCaller);
         api.MapGet("/callers/{name}/secret", RevealSecret);

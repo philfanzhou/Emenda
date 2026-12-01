@@ -17,7 +17,6 @@ internal static class ExtractionPage
 aside { position:sticky; top:12px; }
 .queue-head,.queue-footer { padding:14px 16px; }
 .queue-head { border-bottom:1px solid var(--line); }
-#filterStudent { width:100%; margin:10px 0 6px; }
 .queue-footer { border-top:1px solid var(--line); }
 .queue-footer button { padding:4px 7px; }
 .job-list { list-style:none; padding:5px 7px; margin:0; max-height:55vh; overflow:auto; }
@@ -85,11 +84,11 @@ summary { padding:7px 0; }
     <div class="workspace" id="workspace">
       <aside id="taskList" class="panel" aria-labelledby="listTitle">
         <button id="queueToggle" type="button" aria-expanded="false" aria-controls="queueBody">查看任务列表</button>
-        <div id="queueBody"><form id="filterForm" class="queue-head">
-          <div class="spread"><h2 id="listTitle">入库任务</h2><button type="submit">查询 / 刷新</button></div>
-          <input id="filterStudent" type="search" placeholder="按学生 ID 筛选" aria-label="按学生 ID 筛选" maxlength="36" autocomplete="off">
+        <div id="queueBody"><div class="queue-head">
+          <h2 id="listTitle">入库任务</h2>
+          {{ConsoleLayout.StudentPicker}}
           <div id="listMessage" role="status" class="muted"></div>
-        </form>
+        </div>
         <ol id="jobs" class="job-list"></ol>
         <div id="cleanupStatus" class="cleanup-status" hidden><p id="cleanupMessage" role="status"></p><div class="row"><button id="checkCleanup" type="button">查询清理状态</button><button id="retryCleanup" type="button" class="danger" hidden>重试清理</button></div></div>
         <div class="queue-footer spread"><button id="previous" type="button" disabled>上一页</button><span id="pageLabel" class="muted">第 1 页</span><button id="next" type="button" disabled>下一页</button></div></div>
@@ -191,14 +190,28 @@ summary { padding:7px 0; }
   let linkedJob = entry.get('job');
   state.filter = (entry.get('studentId') || '').slice(0,36);
   state.page = Math.max(1, Math.min(Number.parseInt(entry.get('page'), 10) || 1, 100000));
-  $('filterStudent').value = state.filter;
+  setupStudentPicker(state.filter, request, id => {
+    linkedJob = null; stopPolling(); state.loading++; state.selectedId = null; state.job = null;
+    state.list = []; renderList(); renderJob();
+    cleanupJobId = null; $('cleanupStatus').hidden = true;
+    state.filter = id; state.page = 1;
+    history.replaceState(null, '', location.pathname + (id ? '?' + new URLSearchParams({studentId:id}) : ''));
+    loadList();
+  });
   async function loadList(refreshDetail = true, keepSelection = false) {
     if (state.busy) return;
     const epoch = ++listEpoch;
+    if (!state.filter) {
+      $('detail').inert = false; $('previous').disabled = true; $('next').disabled = true;
+      $('pageLabel').textContent = ''; $('listMessage').textContent = '请选择学生或输入完整学生 ID。';
+      if (linkedJob) { const id = linkedJob; linkedJob = null; await selectJob(id); }
+      else if (!state.job) expandQueue(true);
+      return;
+    }
     $('detail').inert = true;
     $('listMessage').textContent = '读取中…'; $('previous').disabled = true; $('next').disabled = true;
     try {
-      const query = new URLSearchParams({ page:String(state.page) }); if (state.filter) query.set('studentId', state.filter);
+      const query = new URLSearchParams({ page:String(state.page), studentId:state.filter });
       const body = await request(ROOT + '/summary?' + query);
       if (epoch !== listEpoch) return;
       if (!body.data.items.length && state.page > 1) {
@@ -248,7 +261,7 @@ summary { padding:7px 0; }
     if (!window.confirm(retry ? '重试清理任务 ' + job.id + ' 的剩余文件？' :
       '删除试卷任务 ' + job.id + '？当前已确认的错题会保留。')) return;
     cleanupJobId = job.id;
-    state.busy = true; renderList(); stopPolling();
+    state.busy = true; $('taskList').inert = true; renderList(); stopPolling();
     $('checkCleanup').disabled = true; $('retryCleanup').disabled = true;
     try {
       showCleanup((await write('DELETE', jobUrl(job.id))).data);
@@ -256,7 +269,7 @@ summary { padding:7px 0; }
       $('cleanupStatus').hidden = false; $('retryCleanup').hidden = false;
       $('cleanupMessage').textContent = '未确认清理结果：' + error.message + '。请先查询状态。';
     } finally {
-      state.busy = false; $('checkCleanup').disabled = false; $('retryCleanup').disabled = false;
+      state.busy = false; $('taskList').inert = false; $('checkCleanup').disabled = false; $('retryCleanup').disabled = false;
       await loadList(false);
     }
   }
@@ -272,7 +285,6 @@ summary { padding:7px 0; }
     $('queueToggle').textContent = open ? '收起任务列表' : '查看任务列表';
   }
   $('queueToggle').onclick = () => expandQueue($('queueToggle').getAttribute('aria-expanded') !== 'true');
-  $('filterForm').onsubmit = event => { event.preventDefault(); state.filter = $('filterStudent').value.trim(); state.page = 1; loadList(); };
   $('previous').onclick = () => { if (state.page > 1) { state.page--; loadList(); } };
   $('next').onclick = () => { state.page++; loadList(); };
   function stopPolling() { clearTimeout(state.pollTimer); state.pollTimer = null; state.pollEpoch++; state.polling = false; }
@@ -311,6 +323,11 @@ summary { padding:7px 0; }
     try {
       const body = await request(jobUrl(id));
       if (epoch !== state.loading || id !== state.selectedId) return;
+      if (state.filter && body.data.studentId !== state.filter) {
+        state.selectedId = null; renderList(); expandQueue(true);
+        $('detail').replaceChildren(node('p', '此任务与当前选择的学生不匹配。', 'notice warning'));
+        return;
+      }
       acceptJob(body.data); renderJob(); startPolling();
     } catch (error) { if (epoch === state.loading) $('detail').append(node('p', '读取失败：' + error.message, 'notice error'), button('重新读取此任务', () => selectJob(id))); }
   }

@@ -32,6 +32,7 @@ internal static class ConsoleLayout
         return reader.ReadToEnd();
     }
 
+    public static readonly string StudentPicker = Asset("student-picker.html");
     public static readonly string ImagePreview = Asset("image-preview.html");
     public static readonly string Styles = Asset("console.css");
 }
