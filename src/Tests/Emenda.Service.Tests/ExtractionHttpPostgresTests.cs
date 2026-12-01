@@ -102,9 +102,16 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Contains("version_retired", await history.Content.ReadAsStringAsync());
         var original = await admin.GetAsync($"/admin/api/extractions/{job.Id}/sources/{job.Sources[0].Id}");
         Assert.Equal(originalBytes, await original.Content.ReadAsByteArrayAsync());
-        using var page = await admin.GetAsync("/admin/extractions");
+        var query = $"?studentId={job.StudentId}&page=2&job={job.Id}";
+        using var legacy = await admin.GetAsync("/admin/extractions" + query);
+        Assert.Equal(HttpStatusCode.Redirect, legacy.StatusCode);
+        Assert.Equal("/admin" + query, legacy.Headers.Location?.OriginalString);
+        using var page = await admin.GetAsync("/admin" + query);
         var html = await page.Content.ReadAsStringAsync();
-        Assert.Contains("错题入库", html);
+        Assert.Contains("上传任务详情", html);
+        Assert.Contains($"const jobId = '{job.Id:D}'", html);
+        Assert.DoesNotContain("id=\"taskList\"", html);
+        Assert.DoesNotContain("href=\"/admin/extractions\"", html);
         Assert.DoesNotContain("type=\"file\"", html);
         Assert.DoesNotContain("uploadForm", html);
         Assert.DoesNotContain(ExtractionHostFixture.CallerKey, html);

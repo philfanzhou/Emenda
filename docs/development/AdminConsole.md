@@ -1,16 +1,15 @@
 # Admin Console
 
 The built-in console uses ASP.NET Core OpenID Connect with SignaCore or another configured issuer.
-Administrators enter at `/admin`. All four pages share a session.
+Administrators enter at `/admin`. The three navigation entries share an administrator session.
 
 | Page | Operations |
 |---|---|
-| `/admin` | Browse uploaded worksheets by student ID, open the grading workspace, delete a task and inspect its cleanup receipt. Confirmed mistakes survive task deletion. |
+| `/admin` | Browse uploaded worksheets by student ID, open a task to inspect its results and submit analysis hints, delete a task and inspect its cleanup receipt. Confirmed mistakes survive task deletion. |
 | `/admin/mistakes` | Search mistakes across callers, inspect answers, reviewer, evidence and images, and delete a mistake with its process logs. |
-| `/admin/extractions` | Read worksheet results, submit a hint for a pending mistake or reanalyze a completed upload, inspect version history, and retry failed jobs. |
 | `/admin/callers` | Manage caller credentials and extraction-operation grants. |
 
-In **试卷分析**, expand **修改这道题** on a pending mistake to submit a hint to
+In **上传任务 → 详情**, expand **修改这道题** on a pending mistake to submit a hint to
 `POST .../questions/{questionId}/adjust`. For a missed question or a hint about
 multiple pages, expand **重新分析** on the completed upload to use
 `POST .../reanalyze`. Both publish the AI result and reload the task.
@@ -21,8 +20,7 @@ In a mistake detail, expand **记录信息** to see identifiers and review metad
 Select a question image, crop or source page to preview it. **查看原图** loads
 the original at its native size. Scroll inside the image, select **适应窗口**
 to fit it again, or use **关闭预览** or Escape to return to the same record.
-On narrow screens, **查看任务列表** opens the task picker above the grading
-workspace, and caller credentials are displayed as labeled records.
+**返回上传任务** restores the selected student and list page. Bookmarks to `/admin/extractions` redirect to `/admin` with their existing query parameters. On narrow screens, caller credentials are displayed as labeled records.
 
 ## Configuration
 

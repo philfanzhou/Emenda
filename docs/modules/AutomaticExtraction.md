@@ -69,7 +69,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
 | POST | `/{id}/reanalyze` | 提交提示，重新分析整卷 |
 
-管理员在 `/admin/extractions` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
+管理员在 `/admin` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
 
 任务从列表消失代表数据库清理已提交，不代表文件都已清除。回执区分 `Pending`、`Failed` 与 `Completed`，并返回删除及保留错题数。请求中断后先查询 `GET .../{id}/deletion`；重复 DELETE 不会再次删除错题，可请求继续清理。保留的已确认错题继续按原 ID 读取分析和裁图。删除后同一学生重传相同顺序的图片返回 `410 job_deleted`；旧调用重用同一 `sourceKey` 却更换内容继续返回 `409 source_conflict`。
 
@@ -84,7 +84,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。`CleanupLegacyObjects=false` 默认不删存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
 
-管理页「试卷分析」（`/admin/extractions`）按学生查询上传任务，对照原图、裁图和版本回执核对结果。任务完成后，在「重新分析」中输入提示并提交到 `POST /{id}/reanalyze`。对于已有的待审核错题，在「修改这道题」中输入提示并提交到 `POST /{id}/questions/{questionId}/adjust`。两者发布 AI 分析结果，页面随后重新读取当前任务。
+在「上传任务」按学生查询，打开任务详情后可对照原图、裁图和版本回执核对结果。任务完成后，在「重新分析」中输入提示并提交到 `POST /{id}/reanalyze`。对于已有的待审核错题，在「修改这道题」中输入提示并提交到 `POST /{id}/questions/{questionId}/adjust`。两者发布 AI 分析结果，页面随后重新读取当前任务。
 
 采纳建议时仅提交 `requestKey` 和 `expectedVersion`，服务端发布已存储的 AI 候选结果。
 

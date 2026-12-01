@@ -81,7 +81,7 @@
     if (mistakes) cell.append(action('详情',() => openDetail(record)));
     else {
       const link = el('a','详情');
-      link.href = '/admin/extractions' + listQuery() + '&job=' + encodeURIComponent(record.id);
+      link.href = '/admin' + listQuery() + '&job=' + encodeURIComponent(record.id);
       cell.append(link);
     }
     cell.append(action('删除',() => confirmDelete(record),'danger'));
@@ -215,5 +215,6 @@
       showLogin(error.status === 503 ? '尚未配置统一身份服务，请检查 Emenda:Admin:Oidc。' : '无法读取会话，请刷新重试。',error.status !== 503);
     }
   }
+  window.addEventListener('pageshow', event => { if (event.persisted) init(); });
   init();
 })();

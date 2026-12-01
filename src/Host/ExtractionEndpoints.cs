@@ -44,12 +44,7 @@ public static partial class ExtractionEndpoints
         var operations = app.MapGroup("/api/ops/extractions");
         MapErrors(operations);
         MapOperations(operations, administrator: false);
-        app.MapGet("/admin/extractions", (HttpContext http, IOptions<ExtractionOptions> options) =>
-        {
-            http.Response.Headers.CacheControl = "no-store";
-            http.Response.Headers.XContentTypeOptions = "nosniff";
-            return Results.Text(ExtractionPage.Render(options.Value.Enabled), ConsoleLayout.MediaType);
-        });
+        app.MapGet("/admin/extractions", (HttpContext http) => Results.LocalRedirect("/admin" + http.Request.QueryString));
         if (app.Services.GetRequiredService<AdminConsoleSettings>().Available)
             MapGroup(app.MapGroup(admin).RequireAuthorization(AdminConsoleConstants.Policy), new(admin), administrator: true);
         return app;

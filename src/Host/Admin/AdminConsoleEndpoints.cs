@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using Emenda.Host.Authentication;
+using Emenda.Host.Services.Extraction;
+using Microsoft.Extensions.Options;
 using Emenda.Host.Security;
 using System.Text.Json;
 
@@ -22,7 +24,13 @@ public static class AdminConsoleEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return Results.Text(page, ConsoleLayout.MediaType);
         });
-        app.MapGet("/admin", (HttpContext http) => RegistryPage.Render(http, false));
+        app.MapGet("/admin", (HttpContext http, Guid? job, IOptions<ExtractionOptions> options) =>
+        {
+            if (job is null) return RegistryPage.Render(http, false);
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Text(ExtractionPage.Render(job.Value, options.Value.Enabled), ConsoleLayout.MediaType);
+        });
         app.MapGet("/admin/mistakes", (HttpContext http) => RegistryPage.Render(http, true));
 
         if (!settings.Available)
