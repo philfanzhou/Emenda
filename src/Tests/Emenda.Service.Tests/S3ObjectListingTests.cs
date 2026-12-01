@@ -76,8 +76,10 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         finally { stop.Cancel(); await server; listener.Stop(); output.WriteLine(string.Join(Environment.NewLine, wire)); }
     }
 
-    [Fact]
-    public async Task ExtractionInventoryFindsAndPurgesLegacyContentHiddenByDeleteMarkers()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExtractionInventoryFindsAndPurgesContentHiddenByDeleteMarkers(bool analysisPreview)
     {
         var port = HostProcess.GetAvailablePort();
         using var listener = new HttpListener();
@@ -85,7 +87,8 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         listener.Start();
         var jobId = Guid.NewGuid();
         var prefix = $"mistakes/extractions/{jobId:N}/";
-        var key = prefix + $"versions/{Guid.NewGuid():N}/{Guid.NewGuid():N}/0-{new string('a', 16)}.png";
+        var key = analysisPreview ? AnalysisPreview.ForWorksheet(1).ObjectPath(jobId, new string('a', 64)) :
+            prefix + $"versions/{Guid.NewGuid():N}/{Guid.NewGuid():N}/0-{new string('a', 16)}.png";
         var versions = new HashSet<string> { "old", "older", "marker" };
         var listedPrefixes = new List<string?>();
         var wire = new List<string>();
@@ -141,6 +144,7 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
             Assert.Empty(await service.ListExtractionObjectsAsync(jobId).WaitAsync(stop.Token));
             Assert.Contains(prefix, listedPrefixes);
             Assert.All(listedPrefixes, value => Assert.StartsWith(prefix, value));
+            if (analysisPreview) Assert.All(listedPrefixes, value => Assert.True(value == prefix || value == key));
         }
         finally { stop.Cancel(); await server; listener.Stop(); output.WriteLine(string.Join(Environment.NewLine, wire)); }
     }

@@ -34,6 +34,8 @@ The worksheet-count and revision-context updates passed the exact-baseline apply
 
 Collection on request (`includedByRequest` on a correct revision group) needs the upstream change in [kingus188/ai-tutor#39](https://github.com/kingus188/ai-tutor/pull/39), which this patch predates. Deploy that AI Tutor version before an Emenda release that sends the flag: the strict request schema rejects unknown group fields.
 
+This historical baseline patch also predates the provider-side #41 encoded JPEG/PNG dimension check. It does not implement the newer `INVALID_ANALYSIS_IMAGE` / `ANALYSIS_IMAGE_DIMENSIONS_EXCEEDED` responses. The local #71 sender does not depend on those responses or a higher transport limit: it sends the preview's actual dimensions and retains the 8 MiB ceiling. Do not treat applying the historical patch as installing the newer provider changes.
+
 ## Runtime configuration
 
 Inject provider secrets through runtime configuration, not source control or browser code:
@@ -63,6 +65,8 @@ Enable only when the operator has configured the paired service and injected the
 ## Wire contract and behavior
 
 `POST /api/v1/problems/analyze-images` accepts up to 8 MiB JSON: grade 1–12 and 1–30 ordered, unique upright JPEG/PNG data-URL images, each with source UUID, display width/height, and normalized proposed regions. Dimensions are at most 8192 on each axis and 16 million pixels. Boxes must be nonzero, finite, within `[0,1]`, and belong to their enclosing source.
+
+Emenda uses the full worksheet page count (including accepted supplements), not the selected subset or instruction length, to choose its JPEG preview profile. Worksheets of 1–4, 5–12, and 13+ pages use long-edge ceilings of 1600, 1536, and 1280 px with per-page caps of 1024, 384, and 144 KiB respectively. The encoded JPEG dimensions are sent; normalized regions, layout detection, and formal crops still refer to the upright original. Initial analysis, retries, suggestions, adjustments and reanalysis share a private job-local cache keyed by source SHA-256 and profile version/tier. Changing the worksheet across a tier boundary selects a new profile. Oversized serialized requests fail locally with `analysis_request_too_large`; Emenda does not silently reduce resolution to fit a longer instruction.
 
 The response is `{model,questions:[draft]}`, at most 2 MiB. Each draft accepts optional nullable `questionNumber`: a printed label of 1–64 characters, with no leading/trailing whitespace or Unicode control characters. Missing/null means unknown; unreadable or absent labels should be returned as null, never inferred from array position. Preserve composite labels such as `三、2（1）`. Repeated labels are allowed: they are neither unique identities nor sufficient evidence for grouping. Emenda assigns stable question UUIDs distinct from printed labels after accepting the complete response.
 

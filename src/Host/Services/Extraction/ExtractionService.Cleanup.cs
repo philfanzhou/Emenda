@@ -45,7 +45,7 @@ public sealed partial class ExtractionService
         foreach (var id in jobs) await CollectJobAsync(id, ct);
     }
 
-    private static IEnumerable<string> StorageFamily(string path) => StudentOriginalReference.From(path) is not null
+    private static IEnumerable<string> StorageFamily(string path) => StudentOriginalReference.From(path) is not null || AnalysisPreview.IsObjectPath(path)
         ? [path] : ThumbnailHelper.GetAllThumbnailPaths(path).Prepend(path);
 
     private static Task<List<string>> RetainedReferencesAsync(MistakeDbContext db, string[] paths, CancellationToken ct) =>
@@ -80,7 +80,7 @@ public sealed partial class ExtractionService
             snapshot = pruned;
         }
         var referenced = snapshot.Questions.SelectMany(q => q.Images).Select(i => i.Path)
-            .Concat(job is null ? [] : Sources(job).Select(s => s.Path)).ToHashSet(StringComparer.Ordinal);
+            .Concat(job is null ? [] : SourceAndAnalysisPaths(job)).ToHashSet(StringComparer.Ordinal);
         var prefix = JobStoragePrefix(id);
         var now = await NowAsync(db, ct);
         var objects = await db.ExtractionObjects.Where(o => o.JobId == id && o.NextAttempt <= now
@@ -142,7 +142,7 @@ public sealed partial class ExtractionService
                     removed = true;
                 }
                 else if (safe && original) removed = await oss.DeleteExtractionOriginalAsync(entry.Path);
-                else if (safe && derived) removed = await oss.DeleteDerivedAsync(entry.Path);
+                else if ((safe && derived) || AnalysisPreview.IsObjectPath(id, entry.Path)) removed = await oss.DeleteDerivedAsync(entry.Path);
                 else logger.LogWarning("Extraction cleanup refused an out-of-scope object for {JobId}", id);
             }
             catch (Exception error) when (error is not OperationCanceledException)

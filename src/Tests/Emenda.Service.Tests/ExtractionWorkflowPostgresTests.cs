@@ -227,7 +227,8 @@ public sealed class ExtractionWorkflowPostgresTests
         var layout = new LayoutClient();
         var service = Service(database, analyzer, layout);
         var job = await service.SubmitAsync(Caller, Upload());
-        database.BeforeUpload = attempt => attempt == 2 ? Task.FromException(new IOException("crop store unavailable")) : Task.CompletedTask;
+        // The original and its analysis preview precede the formal crop.
+        database.BeforeUpload = attempt => attempt == 3 ? Task.FromException(new IOException("crop store unavailable")) : Task.CompletedTask;
         await service.RunQueuedAsync(default);
         var failed = await service.GetAsync(Caller, job.Id);
         failed.Status.Should().Be("Failed");
@@ -429,6 +430,55 @@ public sealed class ExtractionWorkflowPostgresTests
             [draft with { QuestionNumber = new string('题', 64) }]));
         accepted.Questions.Single().Question.QuestionNumber.Should().Be(new string('题', 64));
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
+    }
+
+    [Fact]
+    public async Task AnalysisImages_AreReusedAcrossRetryScopedProposalAdjustmentAndReanalysis()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var calls = new List<QuestionAnalysisRequest>();
+        var analyzer = new Analyzer(request =>
+        {
+            calls.Add(request);
+            if (calls.Count == 1) throw new ExtractionException("analysis_provider_unavailable", 503);
+            return new QuestionAnalysisResult("controlled", request.Revision?.Questions ??
+                request.Images.Select((image, n) => Question(n == 0 ? "incorrect" : "correct", [new(image.SourceId, 0, 0, .5, 1)])).ToList());
+        });
+        var upload = Upload(5);
+        using var large = new MagickImage(upload.Images[0].Content);
+        large.Resize(2400, 1200);
+        upload.Images[0] = new() { ContentType = "image/png", Content = large.ToByteArray(MagickFormat.Png) };
+        var service = Service(db, analyzer);
+        var queued = await service.SubmitAsync(Caller, upload);
+        await service.RunQueuedAsync(default);
+        var failed = await service.GetAsync(Caller, queued.Id);
+        Assert.Equal("analysis_provider_unavailable", failed.ErrorCode);
+        // New service instance: this must be a durable checkpoint, not an in-memory memo.
+        service = Service(db, analyzer);
+        await service.RetryAsync(Caller, queued.Id, new(Guid.NewGuid()));
+        await service.RunQueuedAsync(default);
+        var job = await service.GetAsync(Caller, queued.Id);
+        Assert.True(job.Status == "Succeeded", job.ErrorCode);
+        var target = Assert.Single(job.Questions, q => q.ItemId.HasValue);
+        var page = job.Sources[0];
+        var proposal = new ExtractionProposalRequest(Guid.NewGuid(), job.Version, "review", "questions",
+            [target.Question.Id], [page.Id], []);
+        var first = await service.GenerateProposalAsync(Caller, job.Id, proposal);
+        await service.GenerateProposalAsync(Caller, job.Id, proposal with { RequestKey = Guid.NewGuid(), PreviousProposalId = first.Id, Instruction = "more context" });
+        var adjusted = await service.AdjustQuestionAsync(Caller, job.Id, target.Question.Id,
+            new(Guid.NewGuid(), job.Version, target.ItemId!.Value, "check"));
+        await service.ReanalyzeAsync(Caller, job.Id, new(Guid.NewGuid(), adjusted.Version, "check again", [2]));
+        Assert.Equal(new[] { 5, 5, 1, 1, 5, 5 }, calls.Select(c => c.Images.Count));
+        var initial = calls[0].Images.ToDictionary(i => i.SourceId);
+        foreach (var image in calls.SelectMany(c => c.Images))
+        {
+            Assert.Equal(initial[image.SourceId].DataUrl, image.DataUrl);
+            using var decoded = new MagickImage(Convert.FromBase64String(image.DataUrl.Split(',')[1]));
+            Assert.Equal(((int)decoded.Width, (int)decoded.Height), (image.Width, image.Height));
+        }
+        // Page two is never cropped: only staging verification and the first layout may fetch its original.
+        Assert.Equal(2, db.Oss.Invocations.Count(i => i.Method.Name == "DownloadAsync" && Equals(i.Arguments[0], job.Sources[1].Path)));
+        Assert.Equal(5, db.Oss.Invocations.Count(i => i.Method.Name == "UploadAsync" && Equals(i.Arguments[2], "image/jpeg")));
     }
 
     private static ExtractionService Service(PostgresTestDatabase database, Analyzer analyzer, LayoutClient? layout = null) =>

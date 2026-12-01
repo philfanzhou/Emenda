@@ -138,6 +138,8 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         var analyzer = new Analyzer();
         var service = Service(db, analyzer);
         var job = await Completed(service);
+        await using var inventory = db.CreateContext();
+        var storedBeforeProposal = await inventory.ExtractionObjects.CountAsync();
         var target = job.Questions[0];
         var request = new ExtractionProposalRequest(Guid.NewGuid(), job.Version, "Complete the second page", "questions", [target.Question.Id], [], []);
         var proposal = await service.GenerateProposalAsync(Caller, job.Id, request);
@@ -146,7 +148,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Equal(job.Version, (await service.GetAsync(Caller, job.Id)).Version);
         await using (var context = db.CreateContext())
         {
-            Assert.Equal(4, await context.ExtractionObjects.CountAsync());
+            Assert.Equal(storedBeforeProposal, await context.ExtractionObjects.CountAsync());
             using var pending = JsonDocument.Parse(MistakeSource.Analysis((await context.MistakeItems.SingleAsync()))!);
             Assert.Equal("Mistake", pending.RootElement.GetProperty("statement").GetString());
             Assert.Equal(job.Version, pending.RootElement.GetProperty("sourceVersion").GetInt32());
