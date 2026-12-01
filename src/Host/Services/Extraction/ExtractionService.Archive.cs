@@ -9,16 +9,6 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    public async Task<byte[]> ReadRetainedCropAsync(ExtractionAccess access, Guid itemId, int index, CancellationToken ct)
-    {
-        if (index < 0) throw new ExtractionException("not_found", 404);
-        await using var db = Open();
-        var (item, jobId) = await RetainedItemAsync(db, access, itemId, ct);
-        if (index >= item.SourceRegions.Count) throw new ExtractionException("not_found", 404);
-        var image = await ReadRetainedFileAsync(item, jobId, item.SourceRegions[index].SourceImagePath, ct);
-        return image.Bytes;
-    }
-
     /// <summary>
     /// A retained confirmed crop at a display size. The crop stays referenced after its task is deleted,
     /// so cleanup keeps it and its variants together; a missing variant is rendered from the verified file.
