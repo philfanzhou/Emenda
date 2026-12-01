@@ -16,20 +16,7 @@ public sealed class StructaDocLayoutClientTests
 {
     private const string CloudExchangeDeadlineNote = "The deployed cloud exchange deadline is 120 seconds";
 
-    private static readonly byte[] Png1x1 = BuildPng(1, 1);
-
-    private static byte[] BuildPng(int width, int height)
-    {
-        var bytes = new byte[32];
-        // Signature, IHDR length (13), "IHDR", big-endian dimensions.
-        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        signature.CopyTo(bytes);
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(8, 4), 13);
-        Encoding.ASCII.GetBytes("IHDR").CopyTo(bytes, 12);
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(16, 4), width);
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(20, 4), height);
-        return bytes;
-    }
+    private static readonly byte[] Png1x1 = LayoutTestImage.PngHeader(1, 1);
 
     private static byte[] BuildJpeg(int width, int height)
     {
@@ -130,7 +117,7 @@ public sealed class StructaDocLayoutClientTests
         // Captured inside the handler: the client disposes its request after the exchange,
         // so assertions must run on values recorded while the request was alive.
         CapturedMultipart? captured = null;
-        byte[] png = BuildPng(640, 480);
+        byte[] png = LayoutTestImage.PngHeader(640, 480);
         (StructaDocLayoutClient client, _) = CreateClient(async (request, _) =>
         {
             captured = await CapturedMultipart.ReadAsync(request);
@@ -395,13 +382,13 @@ public sealed class StructaDocLayoutClientTests
     {
         (StructaDocLayoutClient client, StubHandler handler) = CreateClient(
             (_, _) => Task.FromResult(Json(HttpStatusCode.OK, SuccessBody())));
-        var failure = await FailureOf(client, BuildPng(40_000, 100));
+        var failure = await FailureOf(client, LayoutTestImage.PngHeader(40_000, 100));
         Assert.Equal(LayoutDetectionFailure.InvalidInput, failure.Failure);
         Assert.Contains("pixel bounds", failure.Message);
         Assert.Equal(0, handler.RequestCount);
 
         var totalPixels = await Assert.ThrowsAsync<LayoutDetectionException>(
-            () => client.DetectLayoutAsync(new LayoutDetectionImage(BuildPng(20_000, 9_999), "image/png")));
+            () => client.DetectLayoutAsync(new LayoutDetectionImage(LayoutTestImage.PngHeader(20_000, 9_999), "image/png")));
         Assert.Equal(LayoutDetectionFailure.InvalidInput, totalPixels.Failure);
         Assert.Equal(0, handler.RequestCount);
     }
