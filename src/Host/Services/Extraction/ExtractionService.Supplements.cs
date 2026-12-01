@@ -13,9 +13,15 @@ public sealed partial class ExtractionService
         new(row.Id, row.QuestionId, row.ItemId, row.Status, row.Note, row.AcceptedVersion ?? row.ExpectedVersion,
             Payload.Read<List<ExtractionSource>>(row.SourcesJson));
 
-    private static async Task<ExtractionSnapshot> CurrentSnapshotAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct) =>
-        job.Version == 0 ? new([]) : await WithDeletionStateAsync(db, Payload.Read<ExtractionSnapshot>(
-            (await db.ExtractionRevisions.AsNoTracking().SingleAsync(r => r.JobId == job.Id && r.Version == job.Version, ct)).SnapshotJson), ct);
+    private static async Task<ExtractionSnapshot> CurrentSnapshotAsync(MistakeDbContext db, ExtractionJobEntity job,
+        CancellationToken ct, bool includeSupplements = false)
+    {
+        if (job.Version == 0) return new([]);
+        var json = await db.ExtractionRevisions.AsNoTracking()
+            .Where(r => r.JobId == job.Id && r.Version == job.Version)
+            .Select(r => r.SnapshotJson).SingleAsync(ct);
+        return await WithDeletionStateAsync(db, Payload.Read<ExtractionSnapshot>(json), ct, includeSupplements);
+    }
 
     private static ExtractionQuestionView Target(ExtractionSnapshot snapshot, Guid questionId, Guid itemId)
     {

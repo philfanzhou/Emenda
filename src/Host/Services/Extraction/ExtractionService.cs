@@ -224,15 +224,15 @@ public sealed partial class ExtractionService(
     private static async Task<ExtractionJobView> ViewAsync(MistakeDbContext db, ExtractionJobEntity job, int? version, CancellationToken ct)
     {
         var selected = version ?? job.Version;
-        var snapshot = selected == 0 ? new ExtractionSnapshot([]) : Payload.Read<ExtractionSnapshot>(
-            (await db.ExtractionRevisions.AsNoTracking().SingleAsync(r => r.JobId == job.Id && r.Version == selected, ct)).SnapshotJson);
-        snapshot = selected == job.Version ? await WithDeletionStateAsync(db, snapshot, ct, includeSupplements: true) : new([]);
+        var superseded = selected != job.Version;
+        var snapshot = superseded ? new ExtractionSnapshot([])
+            : await CurrentSnapshotAsync(db, job, ct, includeSupplements: true);
         var versions = await db.ExtractionRevisions.AsNoTracking().Where(r => r.JobId == job.Id).OrderByDescending(r => r.Version)
             .Select(r => new ExtractionVersionView(r.Version, r.RequestKey, r.Actor, r.Reason, r.Model, r.CreatedAt)).ToListAsync(ct);
         return new(job.Id, job.StudentId, job.Grade ?? 0, job.Status, selected, job.Attempt, job.ErrorCode,
             job.CreatedAt, job.UpdatedAt, Sources(job), snapshot.Questions.Where(q => !q.Question.Dismissed).ToList(), versions)
         {
-            Superseded = selected != job.Version,
+            Superseded = superseded,
             DismissedQuestions = snapshot.Questions.Where(q => q.Question.Dismissed).ToList()
         };
     }
