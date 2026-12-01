@@ -58,7 +58,7 @@ pending-review items only for source-backed incorrect attempts. It supports one 
 with multiple questions and one question spanning multiple images. Correct and unknown
 results remain available without creating mistakes.
 
-The **试卷分析** workspace at `/admin/extractions` shows original images and grading results.
+In **上传任务** at `/admin`, open a task’s **详情** to see its original images and grading results.
 Submit a hint to adjust one pending mistake or reanalyze a completed upload. Version history and failed-job retry are available.
 The feature defaults off; see [Automatic extraction](docs/modules/AutomaticExtraction.md)
 and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before enabling it.

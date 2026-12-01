@@ -122,8 +122,8 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  .topbar nav a{flex:1;justify-content:center;white-space:nowrap;padding:8px 5px;font-size:12px;gap:4px}
  .topbar nav svg{width:15px;height:15px}main{margin:0;padding:18px 12px}
  .registry-head,.registry-foot,.registry .student-picker{padding-inline:14px}.registry td{white-space:nowrap}
- .registry-login{align-items:flex-start;flex-direction:column}.workspace,.evidence{grid-template-columns:1fr!important}
- .workspace>aside{position:static}.workspace .job-list{max-height:230px}
+ .registry-login{align-items:flex-start;flex-direction:column}.evidence{grid-template-columns:1fr!important}
+
 }
 @media(max-width:600px){
  .registry-scroll{overflow:visible}

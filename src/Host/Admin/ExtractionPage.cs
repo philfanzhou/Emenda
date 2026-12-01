@@ -3,28 +3,16 @@ namespace Emenda.Host.Admin;
 /// <summary>Cookie-authenticated extraction workspace. All writes are explicit and carry the session antiforgery token.</summary>
 internal static class ExtractionPage
 {
-    public static string Render(bool analysisEnabled) => $$"""
+    public static string Render(Guid jobId, bool analysisEnabled) => $$"""
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-<title>试卷分析 · Emenda</title>
+<title>上传任务详情 · Emenda</title>
 <style>
 {{ConsoleLayout.Styles}}
-.workspace { display:grid; grid-template-columns:250px minmax(0,1fr); gap:18px; align-items:start; }
-aside { position:sticky; top:12px; }
-.queue-head,.queue-footer { padding:14px 16px; }
-.queue-head { border-bottom:1px solid var(--line); }
-.queue-footer { border-top:1px solid var(--line); }
-.queue-footer button { padding:4px 7px; }
-.job-list { list-style:none; padding:5px 7px; margin:0; max-height:55vh; overflow:auto; }
-.job-list button { width:100%; border:1px solid transparent; text-align:left; padding:10px 9px; }
-.job-list button[aria-current=true] { background:var(--tint); border-color:#c6bde5; }
-.job-list .delete-task { width:auto; text-align:center; margin:0 9px 8px; }
-.cleanup-status { margin:8px 7px; padding:8px; border-top:1px solid var(--line); }
-.job-list .spread { gap:4px; } .job-list strong { overflow-wrap:anywhere; }
 .task-head,.section-body { padding:20px 22px; }
 .task-head p,.read-text { margin-top:5px; }
 .tabs,.question-nav { display:flex; gap:12px; border-bottom:1px solid var(--line); padding:0 22px; }
@@ -51,50 +39,30 @@ summary { padding:7px 0; }
 .hint textarea {display:block;width:100%;min-height:80px;margin-top:4px;resize:vertical}
 .hint button {justify-self:start}
 .history-list li { padding:5px 0; overflow-wrap:anywhere; }
-#queueToggle {display:none}
 .tabs {flex-wrap:wrap;gap:4px 12px}
 .task-head h2 {overflow-wrap:anywhere}
 @media(max-width:780px) {
-  #queueToggle {display:block;width:100%;background:transparent;color:var(--accent);border:0;padding:12px;text-align:left}
-  #queueToggle::after {content:'▾';float:right}
-  #queueToggle[aria-expanded=true]::after {content:'▴'}
-  #queueToggle[aria-expanded=false] + #queueBody {display:none}
   .task-head,.section-body {padding:16px}
   .tabs,.question-nav {padding-inline:14px}
   .tabs {gap:0 8px}
   .tabs button {font-size:13px;white-space:nowrap}
-  .workspace .task-head h2 {min-width:0}
+  .task-head h2 {min-width:0}
 }
 </style>
 </head>
 <body>
-{{ConsoleLayout.Header("/admin/extractions")}}
+{{ConsoleLayout.Header("/admin")}}
 <main id="main-content">
   <div id="message" class="notice" role="status" aria-live="polite" hidden></div>
   <section id="login" class="panel login-hero" hidden>
     <h2>管理员登录</h2>
     <p id="loginHelp">登录后可查看试卷原图、核对判题结果和提交分析提示。</p>
-    <a class="button primary" href="/admin/auth/oidc/start?returnUrl=%2Fadmin%2Fextractions" target="_blank" rel="noopener">在新标签登录</a>
+    <a class="button primary" id="signin" href="/admin/auth/oidc/start">管理员登录</a>
     <button id="checkSession" type="button">重新检查会话</button>
   </section>
   <div id="console" hidden>
-    <div class="page-title"><div><h1 id="pageTitle">试卷分析</h1>
-      <p id="pageHelp" class="muted">核对错题入库结果，或补充提示让 AI 重新分析。</p>
-    </div></div>
-    <div class="workspace" id="workspace">
-      <aside id="taskList" class="panel" aria-labelledby="listTitle">
-        <button id="queueToggle" type="button" aria-expanded="false" aria-controls="queueBody">查看任务列表</button>
-        <div id="queueBody"><div class="queue-head">
-          <h2 id="listTitle">入库任务</h2>
-          {{ConsoleLayout.StudentPicker}}
-          <div id="listMessage" role="status" class="muted"></div>
-        </div>
-        <ol id="jobs" class="job-list"></ol>
-        <div id="cleanupStatus" class="cleanup-status" hidden><p id="cleanupMessage" role="status"></p><div class="row"><button id="checkCleanup" type="button">查询清理状态</button><button id="retryCleanup" type="button" class="danger" hidden>重试清理</button></div></div>
-        <div class="queue-footer spread"><button id="previous" type="button" disabled>上一页</button><span id="pageLabel" class="muted">第 1 页</span><button id="next" type="button" disabled>下一页</button></div></div>
-      </aside>
-      <section id="detail" class="panel" aria-label="任务详情"><p class="empty">选择入库任务，查看判题结果和原图。</p></section>
-    </div>
+    <div class="page-title"><div><a id="backToTasks" href="/admin">返回上传任务</a><h1>上传任务详情</h1></div></div>
+    <section id="detail" class="panel" aria-label="任务详情"></section>
   </div>
 </main>
 {{ConsoleLayout.ImagePreview}}
@@ -108,9 +76,19 @@ summary { padding:7px 0; }
   const MAX_POLLS = 60;
   const statusNames = { Staging:'原图校验中', Queued:'排队中', Running:'识别与判错中', Succeeded:'处理完成', Failed:'处理失败' };
   const outcomeNames = { correct:'正确', incorrect:'错误', unknown:'无法判断' };
-  const state = { authenticated:false, page:1, filter:'', list:[], job:null, selectedId:null, loading:0, pollEpoch:0, pollTimer:null, pollCount:0, polling:false, busy:false, section:'判题结果', questionId:null, retryKeys:new Map() };
-  let cleanupJobId = null;
+  const state = { authenticated:false, job:null, loading:0, pollEpoch:0, pollTimer:null, pollCount:0, polling:false, busy:false, section:'判题结果', questionId:null, retryKeys:new Map() };
+  const jobId = '{{jobId:D}}';
+  const listQuery = new URLSearchParams(location.search);
+  listQuery.delete('job');
+  const student = listQuery.get('studentId');
+  function setListLink() {
+    const href = '/admin' + (listQuery.size ? '?' + listQuery : '');
+    $('backToTasks').href = href;
+    document.querySelector('nav a[aria-current="page"]').href = href;
+  }
   const $ = id => document.getElementById(id);
+  setListLink();
+  $('signin').href = '/admin/auth/oidc/start?' + new URLSearchParams({returnUrl:location.pathname + location.search});
   function uuid() {
     // getRandomValues remains available on the documented LAN HTTP profile.
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -172,7 +150,7 @@ summary { padding:7px 0; }
       const response = await request('/admin/auth/oidc/session');
       if (!response.data || !response.data.authenticated) { showLogin(); return; }
       state.authenticated = true; $('who').textContent = response.data.username || '管理员'; $('login').hidden = true; $('console').hidden = false; $('logout').hidden = false;
-      await loadList();
+      await loadJob();
     } catch (error) { showLogin(error.status === 503 ? '管理端尚未配置统一身份登录。' : '无法恢复管理员会话：' + error.message); }
   }
   $('checkSession').onclick = checkSession;
@@ -185,108 +163,6 @@ summary { padding:7px 0; }
       else location.assign('/admin?authResult=localOnly');
     } catch (error) { notice('message', '退出失败：' + error.message, 'error'); }
   };
-  let listEpoch = 0;
-  const entry = new URLSearchParams(location.search);
-  let linkedJob = entry.get('job');
-  state.filter = (entry.get('studentId') || '').slice(0,36);
-  state.page = Math.max(1, Math.min(Number.parseInt(entry.get('page'), 10) || 1, 100000));
-  setupStudentPicker(state.filter, request, id => {
-    linkedJob = null; stopPolling(); state.loading++; state.selectedId = null; state.job = null;
-    state.list = []; renderList(); renderJob();
-    cleanupJobId = null; $('cleanupStatus').hidden = true;
-    state.filter = id; state.page = 1;
-    history.replaceState(null, '', location.pathname + (id ? '?' + new URLSearchParams({studentId:id}) : ''));
-    loadList();
-  });
-  async function loadList(refreshDetail = true, keepSelection = false) {
-    if (state.busy) return;
-    const epoch = ++listEpoch;
-    if (!state.filter) {
-      $('detail').inert = false; $('previous').disabled = true; $('next').disabled = true;
-      $('pageLabel').textContent = ''; $('listMessage').textContent = '请选择学生或输入完整学生 ID。';
-      if (linkedJob) { const id = linkedJob; linkedJob = null; await selectJob(id); }
-      else if (!state.job) expandQueue(true);
-      return;
-    }
-    $('detail').inert = true;
-    $('listMessage').textContent = '读取中…'; $('previous').disabled = true; $('next').disabled = true;
-    try {
-      const query = new URLSearchParams({ page:String(state.page), studentId:state.filter });
-      const body = await request(ROOT + '/summary?' + query);
-      if (epoch !== listEpoch) return;
-      if (!body.data.items.length && state.page > 1) {
-        state.page = 1; await loadList(refreshDetail, keepSelection); return;
-      }
-      state.list = body.data.items; renderList();
-      $('listMessage').textContent = state.list.length ? '' : '未找到入库任务。';
-      $('previous').disabled = state.page <= 1; $('next').disabled = !body.data.nextPage; $('pageLabel').textContent = '第 ' + state.page + ' 页';
-      if (keepSelection) return;
-      if (linkedJob) {
-        const id = linkedJob; linkedJob = null; await selectJob(id);
-      } else if (!state.list.some(job => job.id === state.selectedId)) {
-        if (state.list.length) await selectJob(state.list[0].id);
-        else {
-          expandQueue(true); stopPolling(); state.loading++; state.selectedId = null; state.job = null;
-          renderJob();
-        }
-      } else if (!state.job || state.job.id !== state.selectedId) await selectJob(state.selectedId);
-      else if (refreshDetail) await refreshCurrent(false);
-    } catch (error) { if (epoch === listEpoch) { expandQueue(true); $('listMessage').textContent = '列表读取失败：' + error.message; $('previous').disabled = state.page <= 1; } }
-    finally { if (epoch === listEpoch) $('detail').inert = false; }
-  }
-  function renderList() {
-    $('jobs').replaceChildren();
-    state.list.forEach(job => {
-      const li = node('li'), open = button('', () => { expandQueue(false); if ($('queueToggle').offsetWidth) $('queueToggle').focus(); selectJob(job.id); });
-      open.setAttribute('aria-current', String(job.id === state.selectedId));
-      const line = node('div', null, 'spread');
-      line.append(node('strong', job.studentId), statusBadge(job)); open.title = job.id;
-      open.append(line, node('span', job.caller + ' · ' + date(job.createdAt), 'muted'), node('div', job.id, 'mono'),
-        node('div', '错题 ' + job.mistakeCount + ' · 已确认 ' + job.confirmedCount, 'muted'));
-      const remove = button('删除任务', () => deleteExtraction(job), 'danger delete-task');
-      remove.setAttribute('aria-label', '删除任务 ' + job.id);
-      remove.disabled = state.busy;
-      li.append(open, remove); $('jobs').append(li);
-    });
-  }
-  function showCleanup(receipt) {
-    const states = { Pending:'任务已移除，文件正在清理', Failed:'部分文件清理失败，可重试', Completed:'清理完成' };
-    $('cleanupStatus').hidden = false;
-    $('cleanupMessage').textContent = receipt.jobId + '：' + (states[receipt.status] || receipt.status) + '。删除错题 ' +
-      receipt.deletedMistakes + ' 道，保留已确认题 ' + receipt.retainedConfirmed + ' 道。';
-    $('retryCleanup').hidden = receipt.status !== 'Failed';
-  }
-  async function deleteExtraction(job, retry = false) {
-    if (state.busy) return;
-    if (!window.confirm(retry ? '重试清理任务 ' + job.id + ' 的剩余文件？' :
-      '删除试卷任务 ' + job.id + '？当前已确认的错题会保留。')) return;
-    cleanupJobId = job.id;
-    state.busy = true; $('taskList').inert = true; renderList(); stopPolling();
-    $('checkCleanup').disabled = true; $('retryCleanup').disabled = true;
-    try {
-      showCleanup((await write('DELETE', jobUrl(job.id))).data);
-    } catch (error) {
-      $('cleanupStatus').hidden = false; $('retryCleanup').hidden = false;
-      $('cleanupMessage').textContent = '未确认清理结果：' + error.message + '。请先查询状态。';
-    } finally {
-      state.busy = false; $('taskList').inert = false; $('checkCleanup').disabled = false; $('retryCleanup').disabled = false;
-      await loadList(false);
-    }
-  }
-  $('checkCleanup').onclick = async () => {
-    if (!cleanupJobId || state.busy) return;
-    const id = cleanupJobId;
-    try { const body = await request(jobUrl(id) + '/deletion'); if (id === cleanupJobId) showCleanup(body.data); }
-    catch (error) { if (id === cleanupJobId) $('cleanupMessage').textContent = '无法确认清理状态：' + error.message; }
-  };
-  $('retryCleanup').onclick = () => { if (cleanupJobId) deleteExtraction({ id:cleanupJobId }, true); };
-  function expandQueue(open) {
-    $('queueToggle').setAttribute('aria-expanded', String(open));
-    $('queueToggle').textContent = open ? '收起任务列表' : '查看任务列表';
-  }
-  $('queueToggle').onclick = () => expandQueue($('queueToggle').getAttribute('aria-expanded') !== 'true');
-  $('previous').onclick = () => { if (state.page > 1) { state.page--; loadList(); } };
-  $('next').onclick = () => { state.page++; loadList(); };
   function stopPolling() { clearTimeout(state.pollTimer); state.pollTimer = null; state.pollEpoch++; state.polling = false; }
   function pollLabel() {
     if (!state.job || !isActive(state.job)) return '后台处理已结束。';
@@ -296,16 +172,16 @@ summary { padding:7px 0; }
   function startPolling() {
     stopPolling(); state.pollCount = 0;
     if (!state.job || !isActive(state.job) || document.hidden) return;
-    state.polling = true; const epoch = state.pollEpoch, id = state.selectedId;
+    state.polling = true; const epoch = state.pollEpoch;
     const tick = async function () {
-      if (epoch !== state.pollEpoch || id !== state.selectedId || document.hidden || !state.authenticated) return;
+      if (epoch !== state.pollEpoch || document.hidden || !state.authenticated) return;
       if (state.pollCount >= MAX_POLLS) { state.polling = false; renderPollLabel(); return; }
       state.pollCount++;
       try {
-        const body = await request(jobUrl(id));
-        if (epoch !== state.pollEpoch || id !== state.selectedId) return;
+        const body = await request(jobUrl(jobId));
+        if (epoch !== state.pollEpoch) return;
         acceptJob(body.data); renderJob();
-        if (!isActive(body.data)) { state.polling = false; renderPollLabel(); loadList(false); return; }
+        if (!isActive(body.data)) { state.polling = false; renderPollLabel(); return; }
         state.pollTimer = setTimeout(tick, 5000);
       } catch (error) {
         if (epoch !== state.pollEpoch) return;
@@ -316,32 +192,30 @@ summary { padding:7px 0; }
   }
   function renderPollLabel() { if ($('pollLabel')) $('pollLabel').textContent = pollLabel(); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) { stopPolling(); renderPollLabel(); } });
-  async function selectJob(id) {
-    if (state.busy) { notice('message', '写入尚未结束，请等待结果后再切换任务。', 'warning'); return; }
-    stopPolling(); state.section = '判题结果'; state.questionId = null; state.job = null; state.selectedId = id; renderList(); const epoch = ++state.loading;
+  async function loadJob() {
+    stopPolling(); const epoch = ++state.loading;
     $('detail').replaceChildren(node('h2', '任务详情'), node('p', '读取任务中…', 'muted'));
     try {
-      const body = await request(jobUrl(id));
-      if (epoch !== state.loading || id !== state.selectedId) return;
-      if (state.filter && body.data.studentId !== state.filter) {
-        state.selectedId = null; renderList(); expandQueue(true);
+      const body = await request(jobUrl(jobId));
+      if (epoch !== state.loading) return;
+      if (student && body.data.studentId !== student) {
         $('detail').replaceChildren(node('p', '此任务与当前选择的学生不匹配。', 'notice warning'));
         return;
       }
       acceptJob(body.data); renderJob(); startPolling();
-    } catch (error) { if (epoch === state.loading) $('detail').append(node('p', '读取失败：' + error.message, 'notice error'), button('重新读取此任务', () => selectJob(id))); }
+    } catch (error) { if (epoch === state.loading) $('detail').replaceChildren(node('p', '读取失败：' + error.message, 'notice error'), button('重新读取此任务', loadJob)); }
   }
   function acceptJob(job) {
     state.job = job;
     const retry = state.retryKeys.get(job.id);
     if (retry && (job.attempt > retry.attempt || job.status !== 'Failed')) state.retryKeys.delete(job.id);
-    state.list = state.list.map(item => item.id === job.id ? { ...item, status:job.status } : item); renderList();
+    if (!student) { listQuery.set('studentId', job.studentId); setListLink(); }
   }
   async function refreshCurrent(continuePolling) {
-    const id = state.selectedId; if (!id || state.busy) return;
+    if (state.busy) return;
     const epoch = ++state.loading;
     try {
-      const body = await request(jobUrl(id)); if (id !== state.selectedId || epoch !== state.loading || state.busy) return;
+      const body = await request(jobUrl(jobId)); if (epoch !== state.loading || state.busy) return;
       acceptJob(body.data); renderJob(); if (continuePolling) startPolling();
     } catch (error) { notice('message', '读取最新任务失败：' + error.message, 'error'); }
   }
@@ -357,7 +231,6 @@ summary { padding:7px 0; }
   function renderJob() {
     const job = state.job, root = $('detail');
     root.replaceChildren();
-    $('taskList').inert = state.busy;
     if (!job) {
       root.append(node('p', '本页没有入库任务。', 'empty'));
       return;
@@ -503,7 +376,7 @@ summary { padding:7px 0; }
           ...(view ? {itemId:view.itemId} : {allowedSubjects:[1,2,3,4,5,6,7,8,9]})};
         hintRequests.set(url, payload);
       }
-      state.loading++; state.busy = true; $('detail').inert = true; $('taskList').inert = true;
+      state.loading++; state.busy = true; $('detail').inert = true;
       status.textContent = 'AI 正在分析…';
       let accepted = false;
       try {
@@ -522,9 +395,8 @@ summary { padding:7px 0; }
           status.textContent = '分析请求未完成：' + error.message + '。可查询最新状态或重试。';
         }
       } finally {
-        state.busy = false; $('detail').inert = false; $('taskList').inert = false;
+        state.busy = false; $('detail').inert = false;
       }
-      if (accepted && state.authenticated) await loadList(false, true);
     };
     return panel;
   }
