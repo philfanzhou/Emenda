@@ -248,7 +248,7 @@ public class S3OssService : IOssService, IDisposable
                 await foreach (var item in ListObjectVersionsAsync(path, timeout.Token))
                 {
                     if (item.Key != path) continue;
-                    if (versions.Count >= 10000) return false;
+                    if (versions.Count >= 10000) break; // Purge this batch before retrying the remaining versions.
                     versions.Add(item.VersionId);
                 }
                 foreach (var version in versions)

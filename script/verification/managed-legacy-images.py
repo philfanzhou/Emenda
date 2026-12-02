@@ -168,9 +168,11 @@ def verify(image, previous_image=None):
             print("PASS shared image, four sizes, repeated upload, rollback and first deletion", flush=True)
 
             # Simulate incomplete object-family cleanup followed by storage outage and a process restart.
-            key, version = baseline[0]
+            key, version = next(pair for pair in baseline if pair[0].endswith("_thumbnail.jpg"))
             object_request("DELETE", private + "/" + key + "?versionId=" + version)
-            another = private + "/" + baseline[1][0]
+            assert call("GET", urls[1] + "/images/0?size=thumbnail")[:2] == bytes.fromhex("ffd8")
+            assert len(versions()) == 3
+            another = private + "/" + next(k for k, _ in baseline if k != key)
             object_request("PUT", another, object_request("GET", another))
             object_request("DELETE", another)
             assert len(versions()) == 5  # One missing key, an older data version, and a delete marker.

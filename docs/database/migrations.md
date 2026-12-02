@@ -2,7 +2,7 @@
 
 ## 20261204000000_ManagedLegacyImages
 
-Schema v32 新增 `managed_legacy_image` 和错题引用触发器。已有题目及其共享桶路径保持原样。迁移前会检查既有区域是否已经使用新保留的 `emenda-image:` 标识前缀，发现冲突会回滚升级。托管登记仍有记录时，降级会拒绝删除登记表。部署和验收步骤见[旧题图片托管与回收](../operations/legacy-image-ownership.md)。
+Schema v32 新增 `managed_legacy_image` 和错题引用触发器。已有题目及其共享桶路径保持原样。迁移前会检查既有区域是否已经使用新保留的 `emenda-image:` 标识前缀，发现冲突会回滚升级。v32 沿用 v31 的单向升级约定。EF 按迁移分别提交事务，降级请求会在 v32 拒绝，保留登记表、历史和引用触发器。需要回退时，使用配套的升级前备份。部署和验收步骤见[旧题图片托管与回收](../operations/legacy-image-ownership.md)。
 
 ## 20260514051544_InitialCreate
 
