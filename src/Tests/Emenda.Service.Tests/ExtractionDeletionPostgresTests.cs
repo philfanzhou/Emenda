@@ -111,6 +111,8 @@ public sealed class ExtractionDeletionPostgresTests
         var replacement = await service.SubmitAsync(Caller, upload with { SourceKey = "changed-key", Grade = 7 });
         Assert.NotEqual(job.Id, replacement.Id);
         Assert.Equal("source_conflict", (await Assert.ThrowsAsync<ExtractionException>(() =>
+            service.SubmitAsync(Caller, upload with { Grade = 7 }))).Code);
+        Assert.Equal("source_conflict", (await Assert.ThrowsAsync<ExtractionException>(() =>
             service.SubmitAsync(Caller, upload with { Images = [Image(9)] }))).Code);
     }
 
