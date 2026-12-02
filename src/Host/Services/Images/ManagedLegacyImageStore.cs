@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Emenda.Common.Oss;
 using Emenda.Database;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
     {
         public string Path { get; set; } = "";
         public string Store { get; set; } = "";
+        public string Sha256 { get; set; } = "";
         public string MediaType { get; set; } = "";
         public byte[]? Original { get; set; }
         public int ItemCount { get; set; }
@@ -41,7 +43,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
     internal async Task<IResult> ReadAsync(MistakeDbContext db, string path, string size, CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<Entry>($"""
-            SELECT path AS "Path", store AS "Store", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount"
+            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount"
             FROM managed_legacy_image WHERE path={path} AND item_count>0
             """).SingleOrDefaultAsync(ct);
         if (row is null) return Results.NotFound();
@@ -49,12 +51,28 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         var mime = size == ImageVariants.Full ? row.MediaType : ImageVariants.ContentType;
         if (row.Original is { } staged)
             return Results.File(size == ImageVariants.Full ? staged : ImageVariants.Render(staged)[size], mime);
-        var key = size == ImageVariants.Full ? row.ObjectKey : ImageVariants.PathFor(row.ObjectKey, size);
-        try { return Results.File(await storage.DownloadAsync(key), mime); }
+        try
+        {
+            if (size == ImageVariants.Full) return Results.File(await storage.DownloadAsync(row.ObjectKey), mime);
+            return Results.File(await ReadVariantAsync(storage, row, size, ct), mime);
+        }
         catch (Exception error) when (error is Minio.Exceptions.MinioException or HttpRequestException or IOException)
         {
             return Results.Json(new { success = false, errorKind = "image_unavailable" }, statusCode: 503);
         }
+    }
+
+    internal static async Task<byte[]> ReadVariantAsync(IOssService storage, Entry row, string size, CancellationToken ct)
+    {
+        if (await ImageVariants.TryReadAsync(storage, row.ObjectKey, size, ct) is { } cached) return cached;
+        await using var original = await storage.DownloadAsync(row.ObjectKey);
+        using var buffer = new MemoryStream();
+        await original.CopyToAsync(buffer, ct);
+        var bytes = buffer.ToArray();
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != row.Sha256)
+            throw new InvalidDataException("Managed legacy image digest mismatch.");
+        // A reader can outlive the last reference. Only the locked worker writes object versions.
+        return ImageVariants.Render(bytes)[size];
     }
 
     internal async Task<bool> RunOnceAsync(MistakeDbContext db, CancellationToken ct)
@@ -62,7 +80,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         if (storage is null) return false;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var batch = await db.Database.SqlQuery<Entry>($"""
-            SELECT path AS "Path", store AS "Store", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount"
+            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount"
             FROM managed_legacy_image WHERE store={Identity} AND next_attempt<=clock_timestamp()
             ORDER BY next_attempt, path LIMIT 1 FOR UPDATE SKIP LOCKED
             """).ToListAsync(ct);
