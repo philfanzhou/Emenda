@@ -1,6 +1,9 @@
 using Emenda.Common.Oss;
+using Emenda.Host.Services.Images;
 using Emenda.TestFixtures;
 using ImageMagick;
+using Moq;
+using System.Security.Cryptography;
 
 namespace Emenda.Service.Tests;
 
@@ -18,6 +21,29 @@ public sealed class ImageVariantTests
     [InlineData("../x", null)]
     [InlineData("small/../../x", null)]
     public void SizeVocabularyIsClosed(string? requested, string? expected) => Assert.Equal(expected, ImageVariants.Normalize(requested));
+
+    [Fact]
+    public async Task MissingManagedThumbnailUsesTheVerifiedOriginalWithoutWritingNewVersions()
+    {
+        using var image = RasterFixture.Create(300, 200);
+        var original = image.ToByteArray(MagickFormat.Png);
+        var row = new ManagedLegacyImageStore.Entry
+        {
+            Path = $"emenda-image:{Guid.NewGuid():N}",
+            MediaType = "image/png",
+            Sha256 = Convert.ToHexStringLower(SHA256.HashData(original))
+        };
+        var storage = new Mock<IOssService>(MockBehavior.Strict);
+        storage.Setup(s => s.ObjectExistsAsync(ImageVariants.PathFor(row.ObjectKey, "thumbnail"))).ReturnsAsync(false);
+        storage.Setup(s => s.DownloadAsync(row.ObjectKey)).ReturnsAsync(() => new MemoryStream(original));
+        var thumbnail = await ManagedLegacyImageStore.ReadVariantAsync(storage.Object, row, "thumbnail", default);
+        using var decoded = new MagickImage(thumbnail);
+        Assert.Equal(MagickFormat.Jpeg, decoded.Format);
+        Assert.Equal(200u, decoded.Width);
+        row.Sha256 = new string('0', 64);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ManagedLegacyImageStore.ReadVariantAsync(storage.Object, row, "thumbnail", default));
+    }
 
     [Fact]
     public void RenderIsUprightBoundedAndNeverEnlarges()

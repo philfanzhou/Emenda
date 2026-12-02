@@ -28,10 +28,15 @@ internal static class ManagedLegacyImageUpload
             buffer.Write(chunk, 0, n);
         }
         var bytes = buffer.ToArray();
-        if (!(mime == "image/png" ? bytes.AsSpan().StartsWith(new byte[] { 137,80,78,71,13,10,26,10 }) :
-                bytes.AsSpan().StartsWith(new byte[] { 255,216,255 }))) return Results.BadRequest();
-        try { ImageVariants.Render(bytes); }
-        catch (Exception ex) when (ex is ImageMagick.MagickException or InvalidDataException) { return Results.BadRequest(); }
+        try
+        {
+            QuestionImage.Inspect(bytes, mime);
+            ImageVariants.Render(bytes);
+        }
+        catch (Exception ex) when (ex is ArgumentException or ImageMagick.MagickException or InvalidDataException)
+        {
+            return Results.BadRequest();
+        }
         var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var item = await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item WHERE id={id} FOR UPDATE")
