@@ -31,12 +31,16 @@
       "docs/Integration/mistake-http-v9.json",
       "docs/Integration/mistake-http-v10.json",
       "docs/Integration/mistake-http-v11.json",
+      "docs/Integration/mistake-http-v12.json",
+      "docs/Integration/mistake-http-v13.json",
       "docs/Integration/emenda-intake-v1.json",
       "docs/Integration/emenda-extraction-v1.json",
       "docs/Integration/emenda-extraction-v2.json",
       "docs/Integration/emenda-extraction-v3.json",
       "docs/Integration/emenda-extraction-v4.json",
-      "docs/Integration/emenda-extraction-v5.json"
+      "docs/Integration/emenda-extraction-v5.json",
+      "docs/Integration/emenda-extraction-v6.json",
+      "script/verification/legacy-image-evidence.sql"
     ]
   },
   "export": {

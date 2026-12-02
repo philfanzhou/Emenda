@@ -1,5 +1,9 @@
 # 迁移历史
 
+## 20261204000000_ManagedLegacyImages
+
+Schema v32 新增 `managed_legacy_image` 和错题引用触发器。已有题目及其共享桶路径保持原样。迁移前会检查既有区域是否已经使用新保留的 `emenda-image:` 标识前缀，发现冲突会回滚升级。托管登记仍有记录时，降级会拒绝删除登记表。部署和验收步骤见[旧题图片托管与回收](../operations/legacy-image-ownership.md)。
+
 ## 20260514051544_InitialCreate
 
 **日期**: 2026-05-14

@@ -1,3 +1,4 @@
+using Emenda.Host.Services.Images;
 using System.Text.Json;
 using Emenda.Common.Oss;
 using Emenda.Database;
@@ -22,11 +23,11 @@ internal static class AdminMistakeEndpoints
                 Results.Ok(new { success = true, data = MistakeHttpEndpoints.ToDto(item, ImageVariants.Small, "/admin/api/mistakes") });
         });
         group.MapGet("/{id:guid}/images/{index:int}", (HttpContext http, Guid id, int index, string? size,
-            MistakeDbContext db, IOssService oss, ExtractionService extraction, ILoggerFactory logs, CancellationToken ct) =>
+            MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory logs, CancellationToken ct) =>
         {
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return MistakeImageEndpoints.ReadImageCoreAsync(new ExtractionAccess("admin", http.User.Identity?.Name ?? "admin", true),
-                id, index, size, db, oss, extraction, logs, ct);
+                id, index, size, db, oss, managed, extraction, logs, ct);
         });
         group.MapDelete("/{id:guid}", async (Guid id, IMistakeDomainService service) =>
         {

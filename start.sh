@@ -160,6 +160,7 @@ docker run -d \
   -e Oss__InternalSecure="${OSS_INTERNAL_SECURE}" \
   -e Oss__AccessKey="${OSS_ACCESS_KEY}" \
   -e Oss__SecretKey="${OSS_SECRET_KEY}" \
+  -e Oss__LegacyImageBucket="${OSS_LEGACY_IMAGE_BUCKET:-}" \
   -e Oss__BucketName="${OSS_BUCKET_NAME}" \
   -e Oss__PublicBaseUrl="${OSS_PUBLIC_BASE_URL}" \
   "${shared_originals[@]}" "${optional[@]}" \

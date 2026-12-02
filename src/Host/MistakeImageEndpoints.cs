@@ -1,3 +1,4 @@
+using Emenda.Host.Services.Images;
 using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Host.Security;
@@ -19,21 +20,22 @@ public static class MistakeImageEndpoints
     public static WebApplication MapMistakeImageEndpoints(this WebApplication app)
     {
         app.MapGet("/api/mistakes/{id:guid}/images/{index:int}", ReadImageAsync);
+        app.MapPut("/api/mistakes/{id:guid}/images/{index:int}", ManagedLegacyImageUpload.ReplaceAsync);
         return app;
     }
 
     private static async Task<IResult> ReadImageAsync(HttpContext http, Guid id, int index, string? size,
-        MistakeDbContext db, IOssService oss, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
+        MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         http.Response.Headers.XContentTypeOptions = "nosniff";
         var caller = http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] as string;
         if (string.IsNullOrWhiteSpace(caller)) return Error("caller_required", 401);
-        return await ReadImageCoreAsync(new ExtractionAccess(caller, caller), id, index, size, db, oss, extraction, loggers, ct);
+        return await ReadImageCoreAsync(new ExtractionAccess(caller, caller), id, index, size, db, oss, managed, extraction, loggers, ct);
     }
 
     internal static async Task<IResult> ReadImageCoreAsync(ExtractionAccess access, Guid id, int index, string? size,
-        MistakeDbContext db, IOssService oss, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
+        MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
     {
         if (ImageVariants.Normalize(size) is not { } display) return Error("invalid_size", 400);
         try
@@ -57,6 +59,8 @@ public static class MistakeImageEndpoints
                 if (question is null || crop < 0) return Error("not_found", 404);
                 return File(await extraction.ReadCropAsync(access, jobId, question.Question.Id, job.Version, crop, display, ct));
             }
+            if (path.StartsWith(ManagedLegacyImageSchema.Prefix, StringComparison.Ordinal))
+                return await managed.ReadAsync(db, path, display, ct);
             if (!path.StartsWith("mistakes/", StringComparison.Ordinal) || path.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
                 || ThumbnailHelper.IsThumbnailPath(path))
                 return Error("not_found", 404);

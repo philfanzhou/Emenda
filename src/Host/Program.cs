@@ -168,6 +168,8 @@ builder.Services.AddExtraction(builder.Configuration);
 var imageVariantOptions = builder.Configuration.GetSection(Emenda.Host.Services.Images.ImageVariantOptions.SectionName)
     .Get<Emenda.Host.Services.Images.ImageVariantOptions>() ?? new();
 builder.Services.AddSingleton(imageVariantOptions);
+builder.Services.AddSingleton<Emenda.Host.Services.Images.ManagedLegacyImageStore>();
+builder.Services.AddHostedService<Emenda.Host.Services.Images.ManagedLegacyImageWorker>();
 builder.Services.AddScoped<Emenda.Host.Services.Images.ImageVariantBacklog>();
 builder.Services.AddHostedService<Emenda.Host.Services.Images.ImageVariantWorker>();
 
@@ -253,6 +255,12 @@ app.Use(async (http, next) =>
         http.RequestServices.GetRequiredService<MistakeDbContext>().CallerScope =
             http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] as string ?? "";
     try { await next(http); }
+    catch (DbUpdateException error) when (!http.Response.HasStarted && error.InnerException is PostgresException
+        { SqlState: PostgresErrorCodes.CheckViolation, MessageText: "managed_legacy_image_unavailable" })
+    {
+        http.Response.StatusCode = StatusCodes.Status409Conflict;
+        await http.Response.WriteAsJsonAsync(new { success = false, errorKind = "managed_legacy_image_unavailable" });
+    }
     catch (DbUpdateException error) when (!http.Response.HasStarted && error.InnerException is PostgresException
         { SqlState: PostgresErrorCodes.CheckViolation, MessageText: "extraction_object_retired" })
     {

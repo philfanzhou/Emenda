@@ -53,7 +53,7 @@ public sealed class ConversationRemovalPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(30, upgraded.FromVersion);
-        Assert.Equal(31, upgraded.ToVersion);
+        Assert.Equal(32, upgraded.ToVersion);
         Assert.False(await TableAsync(db, "conversation_collection_job"));
         Assert.False(await TableAsync(db, "conversation_mistake_receipt"));
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""

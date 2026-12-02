@@ -1,10 +1,12 @@
 # Mistake 版本化 HTTP 合同
 
+当前合同为 [mistake-http-v13](./mistake-http-v13.json)。旧题新增按图片位置上传 PNG/JPEG 的接口，返回可在旧题间共享的图片标识。读图使用错题详情中的 URL。部署配置、事务和回收行为见[旧题图片托管](../operations/legacy-image-ownership.md)。
+
 v6 is the standalone-only surface: it removes the legacy upload/manual-add intake, the obsolete complete-review step, VL reanalysis and structured analysis, and the managed source intake/target/handoff/layout/reconciliation/return routes, and replaces platform Bearer authorization with the product caller key (`X-Emenda-Api-Key`). Its `x-ruoyu.versionChange` lists every removed operation. v5 added caller-scoped conversation collection, retired in v11. Historical v1–v5 artifacts retain their exact bytes.
 
 > The sections below were written for v3–v5 and still describe platform-era strict/resource authorization and managed-source behaviour; for v6 the published JSON is authoritative.
 
-[mistake-http-v8.json](./mistake-http-v8.json) 是当前 `/api/mistakes` 业务 wire 的唯一机器规格：OpenAPI 3.1、JSON Schema 2020-12 与显式 `x-ruoyu` 条件语义。人读文档不另建字段 catalog；旧 Portals 文档 中已标注过期的 gRPC 叙述不能用作当前 HTTP/managed 模式的 oracle。其他 namespace 由规格中的 `otherNamespaces` 单独登记；`/api/integrations/storage-audit/references` 曾属 StorageReferences v1，该端点已按 ADR-0030 第 4 步删除；不可变的 v3 规格仍登记这一 namespace，但服务不再提供它。
+[mistake-http-v13.json](./mistake-http-v13.json) 是当前 `/api/mistakes` 业务 wire 的唯一机器规格：OpenAPI 3.1、JSON Schema 2020-12 与显式 `x-ruoyu` 条件语义。人读文档不另建字段 catalog；旧 Portals 文档 中已标注过期的 gRPC 叙述不能用作当前 HTTP/managed 模式的 oracle。其他 namespace 由规格中的 `otherNamespaces` 单独登记；`/api/integrations/storage-audit/references` 曾属 StorageReferences v1，该端点已按 ADR-0030 第 4 步删除；不可变的 v3 规格仍登记这一 namespace，但服务不再提供它。
 
 ## Worksheet mistake detail
 
