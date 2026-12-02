@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/modules/problem/image-analysis.routes.ts b/apps/server/src/modules/problem/image-analysis.routes.ts
-index fdf9d41..6a4d603 100644
+index fdf9d41..4870d22 100644
 --- a/apps/server/src/modules/problem/image-analysis.routes.ts
 +++ b/apps/server/src/modules/problem/image-analysis.routes.ts
 @@ -10,6 +10,7 @@ import { callLabel } from "../../infra/llm/call-log";
@@ -10,7 +10,7 @@ index fdf9d41..6a4d603 100644
    worksheetImageDimensions,
  } from "./worksheet-image-dimensions";
 
-@@ -160,17 +161,22 @@ Put each question's regions in actual reading order across the supplied photos;
+@@ -160,17 +161,24 @@ Put each question's regions in actual reading order across the supplied photos;
  Solve each question independently before comparing the student's actual visible attempt. Do not mistake printed examples, answer keys, teacher marks or your own solution for a student attempt. No actual attempt, missing reliable reference, illegible or ambiguous content => outcome unknown. correct/incorrect require a genuine visible student attempt, independently verified referenceAnswer and specific visual comparison evidence. Never invent an attempt, reference or evidence to satisfy the schema. Uncertain continuity or content must remain unknown; do not manufacture a confident grouping or judgment. Return ONLY JSON {"questions":[{"questionNumber":null,"subject":1,"statement":"...","studentAnswer":null,"referenceAnswer":"","explanation":"","outcome":"unknown","evidence":"","regions":[{"sourceId":"provided UUID","x0":0,"y0":0,"x1":1,"y1":1}]}]}. Subject codes: ${SUBJECT_CODES_DESCRIPTION}. Return every recognizable whole-question group in worksheet reading order, including correct, incorrect and unknown outcomes. Use at most 32 nonzero normalized [0,1] regions per group, only supplied sourceIds. Statement and studentAnswer <=8000 characters, referenceAnswer/explanation/evidence <=16000. Empty questions allowed if no question can be identified. Group regions in display-upright coordinates. Do not emit IDs.`;
  const GRADE_PROMPT =
    "For each question, infer its content grade independently from curriculum, wording and required knowledge. Include a grade integer 1–12 in each question; use null when no single grade is reasonably supported. Mixed grades are valid. Optional studentGrade is background only, never a default or constraint. Correct and unknown outcomes may omit explanation. Keep evidence concise, but include specific comparison evidence for both correct and incorrect outcomes; unknown may omit evidence.";
@@ -25,7 +25,9 @@ index fdf9d41..6a4d603 100644
  }
 
 -export function worksheetAdmission(maxConcurrent: number): MiddlewareHandler {
-+export function worksheetAdmission(maxConcurrent: number): MiddlewareHandler<WorksheetEnv> {
++export function worksheetAdmission(
++  maxConcurrent: number,
++): MiddlewareHandler<WorksheetEnv> {
    let active = 0;
 +  let inFlightBytes = 0;
    return async (c, next) => {
@@ -35,7 +37,7 @@ index fdf9d41..6a4d603 100644
      if (active >= maxConcurrent) {
        c.header("Retry-After", "5");
        return c.json(
-@@ -179,20 +185,30 @@ export function worksheetAdmission(maxConcurrent: number): MiddlewareHandler {
+@@ -179,20 +187,33 @@ export function worksheetAdmission(maxConcurrent: number): MiddlewareHandler {
        );
      }
      active++;
@@ -62,7 +64,10 @@ index fdf9d41..6a4d603 100644
  }
 
 -async function readWorksheetBody(request: Request) {
-+async function readWorksheetBody(request: Request, reserveBytes: (bytes: number) => void) {
++async function readWorksheetBody(
++  request: Request,
++  reserveBytes: (bytes: number) => void,
++) {
    const tooLarge = () => new AppError(413, "PAYLOAD_TOO_LARGE", "请求过大");
 -  if (
 -    Number(request.headers.get("content-length")) > WORKSHEET_REQUEST_MAX_BYTES
@@ -71,7 +76,7 @@ index fdf9d41..6a4d603 100644
    if (!request.body) return "";
    const reader = request.body.getReader();
    let buffer = Buffer.alloc(0);
-@@ -202,10 +218,8 @@ async function readWorksheetBody(request: Request) {
+@@ -202,10 +223,8 @@ async function readWorksheetBody(request: Request) {
        const { value, done } = await reader.read();
        if (done) break;
        const end = bytes + value.byteLength;
@@ -84,7 +89,7 @@ index fdf9d41..6a4d603 100644
        if (end > buffer.length) {
          const capacity = Math.min(
            WORKSHEET_REQUEST_MAX_BYTES,
-@@ -219,12 +233,15 @@ async function readWorksheetBody(request: Request) {
+@@ -219,12 +238,15 @@ async function readWorksheetBody(request: Request) {
        bytes = end;
      }
      return new TextDecoder().decode(buffer.subarray(0, bytes));
@@ -101,7 +106,7 @@ index fdf9d41..6a4d603 100644
    routes.post("/analyze-images", async (c, next) => {
      const { key, modelId } = deps;
      if (
-@@ -248,13 +265,18 @@ export function imageAnalysisRoutes(deps: ImageAnalysisDeps) {
+@@ -248,13 +270,27 @@ export function imageAnalysisRoutes(deps: ImageAnalysisDeps) {
    routes.post("/analyze-images", deps.admission ?? worksheetAdmission(2));
    routes.post("/analyze-images", async (c) => {
      const { modelId } = deps;
@@ -114,14 +119,23 @@ index fdf9d41..6a4d603 100644
        throw new AppError(400, "INVALID_ANALYSIS_REQUEST", "题目分析请求无效");
      }
 +    const images = request.images.map(({ sourceId, regions, dataUrl }) => ({
-+      sourceId, regions, ...worksheetImageDimensions(dataUrl),
++      sourceId,
++      regions,
++      ...worksheetImageDimensions(dataUrl),
 +    }));
-+    if (images.reduce((sum, image) => sum + image.width * image.height, 0) > WORKSHEET_MODEL_PIXELS)
-+      throw new AppError(413, "ANALYSIS_PIXEL_BUDGET_EXCEEDED", "整卷图片总像素超限");
++    if (
++      images.reduce((sum, image) => sum + image.width * image.height, 0) >
++      WORKSHEET_MODEL_PIXELS
++    )
++      throw new AppError(
++        413,
++        "ANALYSIS_PIXEL_BUDGET_EXCEEDED",
++        "整卷图片总像素超限",
++      );
      const content: UserContent = [
        {
          type: "text",
-@@ -273,11 +295,7 @@ export function imageAnalysisRoutes(deps: ImageAnalysisDeps) {
+@@ -273,11 +309,7 @@ export function imageAnalysisRoutes(deps: ImageAnalysisDeps) {
            studentGrade: request.grade,
            ...(request.revision ? { revision: request.revision } : {}),
            // Emenda may declare original dimensions for a resized, upright preview.
