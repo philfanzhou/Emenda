@@ -3,6 +3,7 @@ Usage: python3 managed-legacy-images.py EMENDA_IMAGE [SCHEMA_V31_IMAGE] (Docker,
 """
 import binascii
 import json
+import os
 import secrets
 import struct
 import subprocess
@@ -57,7 +58,8 @@ def verify(image, previous_image=None):
 
         pg = start("postgres:18.7-alpine3.24", "pg", ["--tmpfs", "/var/lib/postgresql"],
                    {"POSTGRES_DB": "emenda", "POSTGRES_PASSWORD": password})
-        s3 = start("minio/minio:latest", "s3", ["-v", "/data", "-p", "127.0.0.1::9000"],
+        s3 = start(os.environ.get("EMENDA_TEST_MINIO_IMAGE", "minio/minio:latest"),
+                   "s3", ["-v", "/data", "-p", "127.0.0.1::9000"],
                    {"MINIO_ROOT_USER": "fixture", "MINIO_ROOT_PASSWORD": password}, ["server", "/data"])
 
         def port(container, internal):
@@ -101,6 +103,9 @@ def verify(image, previous_image=None):
                 '[{{"sourceImagePath":"{old}"}}]',1,now(),'legacy','{{"images":[{{"path":"{old}"}}]}}');""")
 
         sentinel = str(uuid.uuid4())
+        wait_for(lambda: subprocess.run(
+            ["docker", "exec", pg, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "emenda"]
+        ).returncode == 0, "PostgreSQL")
         if previous_image:
             docker("run", "--rm", "--network", name, "-e", "ConnectionStrings__Emenda=" + connection,
                    "-e", "Emenda__Security__AllowAnonymous=true", previous_image, "--upgrade-empty-db")

@@ -71,4 +71,6 @@ FROM managed_legacy_image;
 
 升级回归使用独立 PostgreSQL 和启用版本控制的 MinIO，覆盖共享、换图、并发、回滚及服务中断。`python3 script/verification/managed-legacy-images.py <待测镜像> <schema-v31镜像>` 可重跑。历史非标准尺寸缓存另见 [#75 运维流程](legacy-size-cache-audit.md)。
 
+CI 的 `Container image build` 作业用本次构建的 `emenda:ci` 运行上述回归，升级起点固定为已发布的 rc.32 镜像摘要。复现同一 MinIO 环境可先运行 `docker build -f script/verification/Dockerfile.minio -t emenda-minio:ci script/verification`，再用环境变量 `EMENDA_TEST_MINIO_IMAGE=emenda-minio:ci` 运行脚本。
+
 2026-12-02 在 测试环境二 的隔离实例中，从含历史错题的 rc.32 数据库升级成功。已验证重复上传、同图裁剪、共享图片四种尺寸可读、最后一题删除、A/B 换 B/C，以及最后引用移除与新增引用并发。故障用例预先移除一个文件、制造额外版本及删除标记，然后停用 MinIO；退役标识返回 409。重启 Emenda、恢复 MinIO 后，专用桶内测试文件的所有版本和登记行均归零，历史共享原图仍可读取。

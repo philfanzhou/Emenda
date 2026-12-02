@@ -59,7 +59,7 @@ jobs:
   container-build:
     name: Container image build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,3 +83,22 @@ jobs:
             APP_REVISION=${{ github.sha }}
             APP_CHANNEL=ci
           cache-from: type=gha,scope=emenda-release
+
+      - name: Build MinIO acceptance fixture
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./script/verification
+          file: script/verification/Dockerfile.minio
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: emenda-minio:ci
+          cache-from: type=gha,scope=emenda-minio-acceptance
+          cache-to: type=gha,scope=emenda-minio-acceptance,mode=min
+
+      - name: Verify legacy image upgrade and reclamation
+        env:
+          EMENDA_TEST_MINIO_IMAGE: emenda-minio:ci
+        run: >-
+          python3 script/verification/managed-legacy-images.py emenda:ci
+          ghcr.io/philfanzhou/emenda:0.1.1-rc.32@sha256:b44ea432258144489fac2cc22295f4eb08cf11451daafcf047fd33d9c06d4f31
