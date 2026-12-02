@@ -109,7 +109,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         var note = await service.RequestSupplementAsync(Caller, job.Id, target.Question.Id, request);
         Assert.Equal("Requested", note.Status);
         Assert.Equal(note.Id, (await service.GetAsync(Caller, job.Id)).Questions[0].Supplement!.Id);
-        var append = new ExtractionSupplementUpload(Guid.NewGuid(), note.Version, target.ItemId.Value, [Image(3)]);
+        var append = new ExtractionSupplementUpload(Guid.NewGuid(), note.Version, target.ItemId.Value, [ExtractionTestImages.Page(3)]);
         db.FailAfterPut = true;
         await Assert.ThrowsAsync<IOException>(() => service.AppendSupplementAsync(Caller, job.Id, target.Question.Id, note.Id, append));
         Assert.Equal(note.Version, (await service.GetAsync(Caller, job.Id)).Version);
@@ -290,19 +290,11 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
 
     private static async Task<ExtractionJobView> Completed(ExtractionService service)
     {
-        var queued = await service.SubmitAsync(Caller, new("student", 4, "worksheet", [Image(1), Image(2)]));
+        var queued = await service.SubmitAsync(Caller, new("student", 4, "worksheet", [ExtractionTestImages.Page(1), ExtractionTestImages.Page(2)]));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(Caller, queued.Id);
         Assert.Equal("Succeeded", job.Status);
         return job;
-    }
-
-    private static ExtractionImage Image(int n)
-    {
-        using var image = new ImageMagick.MagickImage(ExtractionHttpPostgresTests.TestPng());
-        image.Resize(20, 10);
-        image.Colorize(new ImageMagick.MagickColor((byte)(n * 40), 20, 40), new ImageMagick.Percentage(100));
-        return new() { ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };
     }
 
     private sealed class Analyzer : IQuestionAnalysisClient

@@ -20,7 +20,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         using var factory = new ExtractionHostFixture(database.Connection);
         using var caller = factory.CreateClient();
         caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
-        using var upload = Upload("versioned-review", [ExtractionHttpPostgresTests.TestPng()]);
+        using var upload = Upload("versioned-review", [ExtractionTestImages.Png()]);
         var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
         using (var scope = factory.Services.CreateScope())
             await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);

@@ -23,7 +23,7 @@ public sealed class ExtractionIsolationHttpPostgresTests
         caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
         using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
         await factory.AddCsrfAsync(admin, await factory.SeedSessionAsync(admin));
-        var bytes = ExtractionHttpPostgresTests.TestPng();
+        var bytes = ExtractionTestImages.Png();
         var adminJob = await SeedHistoricalAdminJobAsync(factory, "same-source", bytes);
 
         Assert.Empty(await DataAsync<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
@@ -71,7 +71,7 @@ public sealed class ExtractionIsolationHttpPostgresTests
         var foreignCredential = await DataAsync<JsonElement>(created);
         using var foreign = factory.CreateClient(new() { AllowAutoRedirect = false });
         foreign.DefaultRequestHeaders.Add("X-Emenda-Api-Key", foreignCredential.GetProperty("apiKey").GetString());
-        var bytes = ExtractionHttpPostgresTests.TestPng();
+        var bytes = ExtractionTestImages.Png();
         var ownJob = await SubmitAsync(caller, "/api/intake/extractions", "own-source", bytes);
         var foreignJob = await SubmitAsync(foreign, "/api/intake/extractions", "foreign-source", bytes);
         var adminJob = await SeedHistoricalAdminJobAsync(factory, "admin-source", bytes);
