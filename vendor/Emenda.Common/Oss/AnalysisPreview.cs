@@ -5,17 +5,27 @@ namespace Emenda.Common.Oss;
 /// <summary>Pixel budget shared by every analysis of the same worksheet.</summary>
 public sealed record AnalysisPreview
 {
-    public const int SinglePagePixels = 1920 * 2560;
-    public const int WorksheetPixels = 30 * 1280 * 1707;
+    // Input validation already bounds every source to this area.
+    public const int SinglePagePixels = 16_000_000;
+    public const int WorksheetPixels = 30 * 1920 * 2560;
     public const int MaxPagesPerRequest = 30;
     public int MaxPixels { get; }
     private AnalysisPreview(int maxPixels) => MaxPixels = maxPixels;
 
-    public static AnalysisPreview ForWorksheet(int pages)
+    public static AnalysisPreview ForWorksheet(IEnumerable<long> sourceAreas)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pages);
-        // A supplemented worksheet can have >30 pages; a scoped request still sends at most 30.
-        return new(Math.Min(SinglePagePixels, WorksheetPixels / Math.Min(pages, MaxPagesPerRequest)));
+        // A revision can select any 30 supplemented pages. Budget the largest possible subset.
+        var areas = sourceAreas.OrderDescending().Take(MaxPagesPerRequest).Reverse().ToArray();
+        if (areas.Length == 0 || areas[0] <= 0) throw new ArgumentException("Expected positive page areas.");
+        long remaining = WorksheetPixels;
+        for (var i = 0; i < areas.Length; i++)
+        {
+            var share = (int)Math.Min(SinglePagePixels, remaining / (areas.Length - i));
+            if (areas[i] >= share) return new(share);
+            // A small original uses only its own pixels. Larger pages share the remainder.
+            remaining -= areas[i];
+        }
+        return new(SinglePagePixels);
     }
 
     public (uint Width, uint Height) Dimensions(uint width, uint height)
@@ -36,8 +46,14 @@ public sealed record AnalysisPreview
     public static bool IsObjectPath(string path) => path.Split('/') is [_, _, var owner, _, _] &&
         Guid.TryParseExact(owner, "N", out var job) && IsObjectPath(job, path);
 
-    private static readonly HashSet<string> PixelBudgets = Enumerable.Range(1, MaxPagesPerRequest)
-        .Select(n => ForWorksheet(n).MaxPixels.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
+    private static readonly HashSet<string> LegacyPixelBudgets = Enumerable.Range(1, MaxPagesPerRequest)
+        .Select(n => Math.Min(1920 * 2560, 30 * 1280 * 1707 / n).ToString(CultureInfo.InvariantCulture))
+        .ToHashSet(StringComparer.Ordinal);
+
+    private static bool IsPixelBudget(string value) => LegacyPixelBudgets.Contains(value) ||
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var pixels)
+        && pixels >= WorksheetPixels / MaxPagesPerRequest && pixels <= SinglePagePixels
+        && value == pixels.ToString(CultureInfo.InvariantCulture);
 
     public static bool IsObjectPath(Guid job, string path)
     {
@@ -47,7 +63,7 @@ public sealed record AnalysisPreview
         return version switch
         {
             "analysis-v1" => parts[0] is "4" or "12" or "30" && parts[2] == "jpg",
-            "analysis-v2" => PixelBudgets.Contains(parts[0]) && parts[2] is "jpg" or "png",
+            "analysis-v2" => IsPixelBudget(parts[0]) && parts[2] is "jpg" or "png",
             _ => false
         };
     }

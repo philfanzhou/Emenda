@@ -8,7 +8,7 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed class AiTutorQuestionClient(HttpClient client, IOptions<ExtractionOptions> options) : IQuestionAnalysisClient
 {
-    internal const int RequestLimit = 16 * 1024 * 1024;
+    internal const int RequestLimit = 64 * 1024 * 1024;
     private const int ResponseLimit = 2 * 1024 * 1024;
     // Serialized bytes are sent only as HTTP JSON, never embedded in HTML.
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)

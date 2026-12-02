@@ -118,7 +118,7 @@ public sealed partial class ExtractionService
         {
             var accepted = Payload.Read<List<AcceptedLayout>>(job.LayoutJson);
             var inputs = new List<QuestionAnalysisImage>();
-            var profile = AnalysisPreview.ForWorksheet(sources.Count);
+            var profile = PreviewProfile(sources);
             foreach (var source in sources)
             {
                 byte[]? bytes = null;

@@ -8,9 +8,9 @@ public static class QuestionImage
 {
     public sealed record Metadata(int Width, int Height, int DisplayWidth, int DisplayHeight, int? Orientation);
 
-    public static Metadata Inspect(byte[] bytes, string contentType)
+    public static Metadata Inspect(byte[] bytes, string contentType, int maxEncodedBytes = 15 * 1024 * 1024)
     {
-        if (bytes.Length is 0 or > 15 * 1024 * 1024) throw new ArgumentException("Invalid image size.");
+        if (bytes.Length == 0 || bytes.Length > maxEncodedBytes) throw new ArgumentException("Invalid image size.");
         var png = bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
         var jpeg = bytes.AsSpan().StartsWith(new byte[] { 255, 216, 255 });
         if (!(contentType == "image/png" && png || contentType == "image/jpeg" && jpeg))
