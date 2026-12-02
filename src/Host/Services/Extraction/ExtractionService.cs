@@ -72,28 +72,32 @@ public sealed partial class ExtractionService(
         var owner = Owner(access);
         var identity = images.Select(i => new UploadImageIdentity(i.ContentType, Payload.HashBytes(i.Content))).ToList();
         var contentHash = Payload.HashJson(new { StudentId = studentId, Images = identity.Select(i => i.Hash) });
-        var sourceKey = suppliedSourceKey ?? contentHash;
         // Earlier SourcesJson removes duplicate pages and later includes supplements. Only the
         // original payload digest can identify the exact historical input with multiplicity/order.
         var legacyHashes = Enumerable.Range(1, 12).Select(g => LegacyPayloadHash(studentId, g, identity)).ToArray();
         var payloadHash = grade.HasValue ? legacyHashes[grade.Value - 1] : contentHash;
-        var admissionHashes = legacyHashes.Append(contentHash).ToArray();
-        var bindingHash = SourceBindingHash(owner, sourceKey);
         Guid jobId;
         await using (var db = Open())
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await LockAdmissionAsync(db, studentId, ct);
-            await LockAsync(db, $"extraction-source:{owner}:{sourceKey}", ct);
-            if (await db.ExtractionDeletions.AnyAsync(d => admissionHashes.Contains(d.AdmissionHash), ct))
-                throw new ExtractionException("job_deleted", 410);
-            if (suppliedSourceKey is not null && await db.ExtractionDeletions.AnyAsync(d => d.SourceBindingHash == bindingHash, ct))
-                throw new ExtractionException("source_conflict", 409);
+            // An explicit caller key identifies a particular submission, even after deletion.
+            // The images-only route deduplicates against live jobs so the photos can be submitted again.
+            if (suppliedSourceKey is not null)
+            {
+                await LockAsync(db, $"extraction-source:{owner}:{suppliedSourceKey}", ct);
+                var bindingHash = SourceBindingHash(owner, suppliedSourceKey);
+                var deleted = await db.ExtractionDeletions.Where(d => d.SourceBindingHash == bindingHash)
+                    .Select(d => d.AdmissionHash).FirstOrDefaultAsync(ct);
+                if (deleted == contentHash || deleted == payloadHash)
+                    throw new ExtractionException("job_deleted", 410);
+                if (deleted is not null) throw new ExtractionException("source_conflict", 409);
+            }
             var existing = suppliedSourceKey is null
                 ? await db.ExtractionJobs.Where(j => j.Caller == owner && j.StudentId == studentId &&
                     (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
                     .OrderBy(j => j.CreatedAt).ThenBy(j => j.Id).FirstOrDefaultAsync(ct)
-                : await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Caller == owner && j.SourceKey == sourceKey, ct);
+                : await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Caller == owner && j.SourceKey == suppliedSourceKey, ct);
             if (existing is not null)
             {
                 if (suppliedSourceKey is not null && existing.PayloadHash != payloadHash)
@@ -103,9 +107,6 @@ public sealed partial class ExtractionService(
             }
             else
             {
-                if (suppliedSourceKey is null && (await db.ExtractionDeletions.AnyAsync(d => d.SourceBindingHash == bindingHash, ct) ||
-                    await db.ExtractionJobs.AnyAsync(j => j.Caller == owner && j.SourceKey == sourceKey, ct)))
-                    throw new ExtractionException("source_conflict", 409);
                 if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
                 jobId = Guid.NewGuid();
                 var originals = new List<ExtractionSource>();
@@ -128,7 +129,8 @@ public sealed partial class ExtractionService(
                         metadata.DisplayWidth, metadata.DisplayHeight, metadata.Orientation));
                 }
                 var now = await NowAsync(db, ct);
-                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = sourceKey,
+                // The colon keeps this internal key outside the caller-supplied key alphabet.
+                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? $"images:{jobId:N}",
                     PayloadHash = payloadHash, ContentHash = contentHash, StudentId = studentId, Grade = grade,
                     SourcesJson = Payload.Serialize(originals), CreatedAt = now, UpdatedAt = now, Status = "Staging" });
                 db.ExtractionObjects.AddRange(originals.Where(s => StudentOriginalReference.From(s.Path) is null).Select(s => new ExtractionObjectEntity
