@@ -37,7 +37,7 @@ public sealed class ExtractionHttpPostgresTests
         form.Add(new StringContent("student-http"), "studentId");
         form.Add(new StringContent("4"), "grade");
         form.Add(new StringContent("worksheet-http"), "sourceKey");
-        var originalBytes = TestPng();
+        var originalBytes = ExtractionTestImages.Png();
         var image = new ByteArrayContent(originalBytes);
         image.Headers.ContentType = new MediaTypeHeaderValue("image/png");
         form.Add(image, "images", "page.png");
@@ -155,7 +155,7 @@ public sealed class ExtractionHttpPostgresTests
             })));
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
-        var originalBytes = TestPng();
+        var originalBytes = ExtractionTestImages.Png();
         async Task<HttpResponseMessage> Submit(string? student, bool extraField = false)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, PortalStudentAssertion.UploadPath);
@@ -200,9 +200,9 @@ public sealed class ExtractionHttpPostgresTests
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         await callers.UpsertAsync("agent-fixture", key, "fixture", "");
         var job = await service.SubmitAsync(new("http-tests", "http-tests"), new("student-a", 4, "source-a",
-            [new() { ContentType = "image/png", Content = TestPng() }]));
+            [new() { ContentType = "image/png", Content = ExtractionTestImages.Png() }]));
         var other = await service.SubmitAsync(new("agent-fixture", "agent-fixture"), new("student-b", 4, "source-b",
-            [new() { ContentType = "image/png", Content = TestPng() }]));
+            [new() { ContentType = "image/png", Content = ExtractionTestImages.Png() }]));
         await service.RunQueuedAsync(default);
         await service.RunQueuedAsync(default);
         var ownerAccess = new ExtractionAccess("http-tests", "http-tests");
@@ -310,12 +310,6 @@ public sealed class ExtractionHttpPostgresTests
         Assert.True(await oss.ObjectExistsAsync(ImageVariants.PathFor(legacyPath, "medium")));
     }
 
-    internal static byte[] TestPng()
-    {
-        // A real raster fixture, encoded from the decoder's permitted PNM input.
-        using var image = new ImageMagick.MagickImage(System.Text.Encoding.ASCII.GetBytes("P6\n2 1\n255\n\u00ff\0\0\0\0\u00ff"));
-        return image.ToByteArray(ImageMagick.MagickFormat.Png);
-    }
     private static async Task<T> Data<T>(HttpResponseMessage response)
     {
         var text = await response.Content.ReadAsStringAsync();

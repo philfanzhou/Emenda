@@ -258,21 +258,13 @@ public sealed class ExtractionAdjustmentPostgresTests
 
     private static async Task<ExtractionJobView> Completed(ExtractionService service)
     {
-        var queued = await service.SubmitAsync(Caller, new("student", 4, "two-pages", [Image(1), Image(2)]));
+        var queued = await service.SubmitAsync(Caller, new("student", 4, "two-pages", [ExtractionTestImages.Page(1), ExtractionTestImages.Page(2)]));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(Caller, queued.Id);
         Assert.Equal("Succeeded", job.Status);
         Assert.Equal(new[] { "12", "13" }, job.Questions.Select(q => q.Question.QuestionNumber));
         Assert.All(job.Questions, q => Assert.Single(q.Images));
         return job;
-    }
-
-    private static ExtractionImage Image(int n)
-    {
-        using var image = new ImageMagick.MagickImage(ExtractionHttpPostgresTests.TestPng());
-        image.Resize(20, 10);
-        image.Colorize(new ImageMagick.MagickColor((byte)(n * 40), 20, 40), new ImageMagick.Percentage(100));
-        return new() { ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };
     }
 
     /// <summary>Question 12 sits on the top half of page 1; question 13 on the top half of page 2.</summary>
