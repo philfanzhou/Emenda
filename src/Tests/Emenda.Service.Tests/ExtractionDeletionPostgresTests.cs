@@ -41,7 +41,7 @@ public sealed class ExtractionDeletionPostgresTests
         var firstId = first.ItemId!.Value;
         var secondId = second.ItemId!.Value;
         var original = Assert.Single(job.Sources).Path;
-        var preview = AnalysisPreview.ForWorksheet(1).ObjectPath(job.Id, job.Sources[0].Sha256);
+        var preview = AnalysisPreview.ForWorksheet(1).ObjectPath(job.Id, job.Sources[0].Sha256, job.Sources[0].ContentType);
         Assert.True(await database.Files.ObjectExistsAsync(preview));
         var supplement = await service.RequestSupplementAsync(Caller, job.Id, first.Question.Id,
             new(Guid.NewGuid(), job.Version, firstId, "Continue with a synthetic page"));

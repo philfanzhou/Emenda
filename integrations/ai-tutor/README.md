@@ -1,40 +1,20 @@
-# AI Tutor paired image-analysis implementation
+# AI Tutor worksheet integration
 
-`analyze-images.patch` contains the complete paired provider implementation for Emenda's `IQuestionAnalysisClient`, including endpoint wiring, environment configuration, contract validation, tests, and API documentation. It is source delivery, not a deployment or a business-data export.
+Deploy the AI Tutor changes in [PR #65](https://github.com/kingus188/ai-tutor/pull/65) and configure the proxy before enabling this Emenda version. Earlier senders remain within the new pixel budgets. Roll back Emenda first if the server needs to revert to 8 MiB.
 
-## Exact upstream baseline
+## Paired source patch
 
-- Repository: <https://github.com/kingus188/ai-tutor>
-- Baseline commit: `27c615a44049f668d0154d4f3b86eef283a061a2`
-- Patch paths are relative to the AI Tutor repository root. The patch contains no local checkout paths, real credentials, model output, or student business data. Image strings and keys in tests are synthetic fixtures.
+`analyze-images.patch` is the incremental provider update for AI Tutor baseline `9cf8886ac610ef8eaa69855f1f68b8ced67d61d3` in the paired PR. This baseline already includes the 16 MiB transport and inference-time changes. The patch adds the pixel validation and its boundary tests. Apply to that exact baseline in a clean checkout:
 
-The patch modifies `.env.example`, `docs/api.md`, `apps/server/src/app.ts`, `apps/server/src/config.ts`, `apps/server/src/index.ts`, and `apps/server/src/http/llm-rate-limit.ts`, and adds `apps/server/src/modules/problem/image-analysis.routes.ts` and `apps/server/test/image-analysis.test.ts`.
-
-## Apply and check locally
-
-Use a separate AI Tutor checkout at the exact baseline. Do not apply over unrelated local edits. Node must satisfy upstream's `>=22.19.0` requirement.
-
-```bash
-# Run from the AI Tutor checkout. Set this to your Emenda checkout location.
-EMENDA_ROOT=/path/to/Emenda
-
-git rev-parse HEAD
-# Expected: 27c615a44049f668d0154d4f3b86eef283a061a2
-
+```sh
 git apply --check "$EMENDA_ROOT/integrations/ai-tutor/analyze-images.patch"
 git apply "$EMENDA_ROOT/integrations/ai-tutor/analyze-images.patch"
 npm ci
+npm test
 npm run typecheck
 npm run build
-cd apps/server
-npx tsx --test test/image-analysis.test.ts
+npm run verify:public-api
 ```
-
-The worksheet-count and revision-context updates passed the exact-baseline apply check, typecheck, build and all 17 focused image-analysis tests using controlled models. `revision:{instruction,scope,questions}` preserves known group IDs and current context; automatic calls omit it. Emenda owns durable suggestions and explicit adoption. Real exam recognition quality requires validation with the configured vision model.
-
-Collection on request (`includedByRequest` on a correct revision group) needs the upstream change in [kingus188/ai-tutor#39](https://github.com/kingus188/ai-tutor/pull/39), which this patch predates. Deploy that AI Tutor version before an Emenda release that sends the flag: the strict request schema rejects unknown group fields.
-
-This historical baseline patch also predates the provider-side #41 encoded JPEG/PNG dimension check. It does not implement the newer `INVALID_ANALYSIS_IMAGE` / `ANALYSIS_IMAGE_DIMENSIONS_EXCEEDED` responses. The local #71 sender does not depend on those responses or a higher transport limit: it sends the preview's actual dimensions and retains the 8 MiB ceiling. Do not treat applying the historical patch as installing the newer provider changes.
 
 ## Runtime configuration
 
@@ -54,7 +34,7 @@ Configure the paired Emenda section `Emenda:Extraction`:
       "Enabled": false,
       "TutorBaseUrl": "http://127.0.0.1:8787",
       "TutorApiKey": "",
-      "OperationTimeoutSeconds": 300
+      "OperationTimeoutSeconds": 600
     }
   }
 }
@@ -64,9 +44,11 @@ Enable only when the operator has configured the paired service and injected the
 
 ## Wire contract and behavior
 
-`POST /api/v1/problems/analyze-images` accepts up to 8 MiB JSON: grade 1–12 and 1–30 ordered, unique upright JPEG/PNG data-URL images, each with source UUID, display width/height, and normalized proposed regions. Dimensions are at most 8192 on each axis and 16 million pixels. Boxes must be nonzero, finite, within `[0,1]`, and belong to their enclosing source.
+`POST /api/v1/problems/analyze-images` accepts up to 16 MiB JSON: grade 1–12 and 1–30 ordered, unique upright JPEG/PNG data-URL images, each with source UUID, display width/height, and normalized proposed regions. Dimensions are at most 8192 on each axis and 16 million pixels. Boxes must be nonzero, finite, within `[0,1]`, and belong to their enclosing source.
 
-Emenda uses the full worksheet page count (including accepted supplements), not the selected subset or instruction length, to choose its JPEG preview profile. Worksheets of 1–4, 5–12, and 13+ pages use long-edge ceilings of 1600, 1536, and 1280 px with per-page caps of 1024, 384, and 144 KiB respectively. The encoded JPEG dimensions are sent; normalized regions, layout detection, and formal crops still refer to the upright original. Initial analysis, retries, suggestions, adjustments and reanalysis share a private job-local cache keyed by source SHA-256 and profile version/tier. Changing the worksheet across a tier boundary selects a new profile. Oversized serialized requests fail locally with `analysis_request_too_large`; Emenda does not silently reduce resolution to fit a longer instruction.
+Emenda computes the per-page pixel budget from the full worksheet page count, including accepted supplements: `P = min(4,915,200, floor(65,548,800 / min(pages, 30)))`. The source dimensions are display-upright. If their product exceeds P, multiply both by `sqrt(P / area)` and floor each dimension (minimum 1). Never enlarge. The limits reflect GPT-6.2 Sol worksheet measurements, not a universal pixels-to-token conversion. The server checks encoded image dimensions against the same formula using the number of pages actually submitted.
+
+Keep the JPEG scan or plain PNG when possible. Strip private metadata, preserve PNG format and encode JPEG at quality 85 when a raster transform is required. Initial analysis, suggestions, adjustments and reanalysis use the same job-local v2 cache keyed by original SHA-256 and effective pixel budget. V1 objects remain recognizable for cleanup. Actual UTF-8 JSON bytes, including Base64, regions and revision context, independently enforce the transport limit. Emenda reports `analysis_request_too_large` for an oversized request without reducing pixels or dropping pages.
 
 The response is `{model,questions:[draft]}`, at most 2 MiB. Each draft accepts optional nullable `questionNumber`: a printed label of 1–64 characters, with no leading/trailing whitespace or Unicode control characters. Missing/null means unknown; unreadable or absent labels should be returned as null, never inferred from array position. Preserve composite labels such as `三、2（1）`. Repeated labels are allowed: they are neither unique identities nor sufficient evidence for grouping. Emenda assigns stable question UUIDs distinct from printed labels after accepting the complete response.
 

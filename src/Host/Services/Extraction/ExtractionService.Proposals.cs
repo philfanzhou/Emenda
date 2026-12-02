@@ -152,7 +152,7 @@ public sealed partial class ExtractionService
         var inputs = new List<QuestionAnalysisImage>();
         var profile = Emenda.Common.Oss.AnalysisPreview.ForWorksheet(Sources(job).Count);
         foreach (var source in sources)
-            inputs.Add(await AnalysisImageAsync(job, profile, source, regions.Where(r => r.SourceId == source.Id).ToList(), null, ct));
+            await AppendAnalysisImageAsync(inputs, job, profile, source, regions.Where(r => r.SourceId == source.Id).ToList(), null, ct);
         return await analysis.AnalyzeAsync(new(job.Grade, inputs) { Revision = new(instruction, scope, context) }, ct);
     }
 

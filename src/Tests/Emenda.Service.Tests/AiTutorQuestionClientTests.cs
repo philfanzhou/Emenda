@@ -145,7 +145,7 @@ public sealed class AiTutorQuestionClientTests
     public async Task RejectsOversizedRequestBeforeNetwork()
     {
         var client = Client((_, _) => throw new InvalidOperationException("must not send"));
-        var request = Request() with { Images = [new(Source, "data:image/png;base64," + new string('A', 8 * 1024 * 1024), 100, 100, [])] };
+        var request = Request() with { Images = [new(Source, "data:image/png;base64," + new string('A', 16 * 1024 * 1024), 100, 100, [])] };
         Assert.Equal("analysis_request_too_large", (await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(request))).Code);
     }
 
