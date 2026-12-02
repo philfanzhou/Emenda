@@ -357,7 +357,7 @@ public sealed class ExtractionDeletionPostgresTests
 
     private static ExtractionImage Image(int n)
     {
-        using var image = new ImageMagick.MagickImage(ExtractionHttpPostgresTests.TestPng());
+        using var image = new ImageMagick.MagickImage(ExtractionTestImages.Png());
         image.Resize(20, 10);
         image.Colorize(new ImageMagick.MagickColor((byte)(n * 23), 40, 80), new ImageMagick.Percentage(100));
         return new() { ContentType = "image/png", Content = image.ToByteArray(ImageMagick.MagickFormat.Png) };

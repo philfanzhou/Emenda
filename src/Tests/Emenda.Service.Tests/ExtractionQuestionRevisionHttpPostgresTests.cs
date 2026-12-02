@@ -223,7 +223,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         data.Add(new StringContent(Guid.NewGuid().ToString()), "requestKey");
         data.Add(new StringContent(supplement.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)), "expectedVersion");
         data.Add(new StringContent(target.ItemId.Value.ToString()), "itemId");
-        var image = new ByteArrayContent(ExtractionHttpPostgresTests.TestPng());
+        var image = new ByteArrayContent(ExtractionTestImages.Png());
         image.Headers.ContentType = new("image/png"); data.Add(image, "images", "page.png");
         var accepted = await DataAsync<ExtractionSupplementView>(await caller.PostAsync(root + $"/questions/{target.Question.Id}/supplements/{supplement.Id}/images", data));
         Assert.Equal("Completed", accepted.Status);
@@ -417,7 +417,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
         var queued = await service.SubmitAsync(access, new("student-partial", 4, "mixed-subjects",
-            [new() { ContentType = "image/png", Content = ExtractionHttpPostgresTests.TestPng() }]));
+            [new() { ContentType = "image/png", Content = ExtractionTestImages.Png() }]));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(access, queued.Id);
         return await database.AdoptWorksheetAsync(service, access, job.Id, new(Guid.NewGuid(), job.Version, "Add another subject",
