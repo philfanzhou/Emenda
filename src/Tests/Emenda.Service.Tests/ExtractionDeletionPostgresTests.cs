@@ -108,8 +108,8 @@ public sealed class ExtractionDeletionPostgresTests
         await service.RunCleanupAsync();
         Assert.False(await database.Files.ObjectExistsAsync(original));
         Assert.Equal("Completed", (await service.GetDeletionAsync(Admin, job.Id)).Status);
-        Assert.Equal("job_deleted", (await Assert.ThrowsAsync<ExtractionException>(() =>
-            service.SubmitAsync(Caller, upload with { SourceKey = "changed-key", Grade = 7 }))).Code);
+        var replacement = await service.SubmitAsync(Caller, upload with { SourceKey = "changed-key", Grade = 7 });
+        Assert.NotEqual(job.Id, replacement.Id);
         Assert.Equal("source_conflict", (await Assert.ThrowsAsync<ExtractionException>(() =>
             service.SubmitAsync(Caller, upload with { Images = [Image(9)] }))).Code);
     }
@@ -153,7 +153,7 @@ public sealed class ExtractionDeletionPostgresTests
     }
 
     [Fact]
-    public async Task ExactV21LegacyDigestSurvivesManifestDedupAndIsFencedAfterDeletion()
+    public async Task ExactV21LegacyDigestReplaysLiveJobAndAllowsReuploadAfterDeletion()
     {
         await using var database = await PostgresTestDatabase.CreateAsync(initialize: false);
         await using var db = database.CreateContext();
@@ -179,8 +179,9 @@ public sealed class ExtractionDeletionPostgresTests
         Assert.Equal(id, (await service.SubmitAsync(Caller, new("student", 6, "legacy", [image, image]))).Id);
         Assert.Equal(id, (await service.SubmitImagesAsync(Caller, "student", [image, image])).Id);
         await service.DeleteAsync(Admin, id);
-        Assert.Equal("job_deleted", (await Assert.ThrowsAsync<ExtractionException>(() =>
-            service.SubmitImagesAsync(new("other", "other"), "student", [image, image]))).Code);
+        var replacement = await service.SubmitImagesAsync(Caller, "student", [image, image]);
+        Assert.NotEqual(id, replacement.Id);
+        Assert.Equal(replacement.Id, (await service.SubmitImagesAsync(Caller, "student", [image, image])).Id);
         Assert.NotEqual(id, (await service.SubmitImagesAsync(Caller, "student", [image])).Id);
         var other = await service.SubmitImagesAsync(Caller, "different-student", [image, image]);
         Assert.Null((await db.ExtractionJobs.SingleAsync(j => j.Id == other.Id)).Grade);
@@ -188,6 +189,28 @@ public sealed class ExtractionDeletionPostgresTests
         Assert.Equal(PostgresErrorCodes.RaiseException, guard.SqlState);
         var truncate = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync("TRUNCATE extraction_deletion"));
         Assert.Equal(PostgresErrorCodes.RaiseException, truncate.SqlState);
+    }
+
+    [Fact]
+    public async Task ConcurrentReuploadsOfDeletedPhotosCreateOneNewAnalysis()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var service = Service(database, new(1));
+        var images = Enumerable.Range(1, 13).Select(Image).ToList();
+        var old = await service.SubmitImagesAsync(Caller, "student", images);
+        await service.DeleteAsync(Admin, old.Id);
+
+        var uploads = await Task.WhenAll(service.SubmitImagesAsync(Caller, "student", images),
+            service.SubmitImagesAsync(Caller, "student", images));
+        var replacement = uploads[0];
+        Assert.NotEqual(old.Id, replacement.Id);
+        Assert.Equal(replacement.Id, uploads[1].Id);
+        Assert.Equal(13, replacement.Sources.Count);
+        await service.RunCleanupAsync();
+        Assert.Equal("Completed", (await service.GetDeletionAsync(Admin, old.Id)).Status);
+        await service.RunQueuedAsync(default);
+        Assert.Equal("Succeeded", (await service.GetAsync(Caller, replacement.Id)).Status);
+        Assert.Equal(replacement.Id, Assert.Single(await service.ListAsync(Caller, "student")).Id);
     }
 
     [Fact]
@@ -373,7 +396,7 @@ public sealed class ExtractionDeletionPostgresTests
             {
                 Subject = 2, Grade = 5, Statement = $"Synthetic question {index + 1}", StudentAnswer = "3", ReferenceAnswer = "2",
                 Evidence = "Visible answer 3 differs from 2", Explanation = "Add one and one", Outcome = "incorrect",
-                Regions = [new(request.Images[0].SourceId, index / 2.0, 0, (index + 1) / 2.0, 1)]
+                Regions = request.Images.Select(image => new ExtractionRegion(image.SourceId, index / 2.0, 0, (index + 1) / 2.0, 1)).ToList()
             }).ToList());
         }
     }

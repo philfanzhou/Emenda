@@ -145,7 +145,7 @@ Mistakes enter through the AI Tutor-backed path only:
 - `POST /api/intake/extractions` — asynchronous automatic extraction (StructaDoc layout plus
   AI Tutor recognition and judgement). It defaults off; see
   [Automatic extraction](../modules/AutomaticExtraction.md) for configuration, limits and
-  the `emenda-extraction-v6` contract.
+  the `emenda-extraction-v7` contract.
 
 The removed entry points `POST /api/intake/uploads`, `POST /api/mistakes/upload`,
 `POST /api/mistakes` and `/api/mistakes/conversation-collections` are no longer mapped.
@@ -167,7 +167,7 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 | `GET /health/live` | Anonymous | Process liveness |
 | `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when layout detection is enabled |
 | `GET /contracts/mistake-http-v13.json` | Anonymous | Lifecycle contract |
-| `GET /contracts/emenda-extraction-v6.json` | Anonymous | Extraction intake contract |
+| `GET /contracts/emenda-extraction-v7.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |
 
 Earlier contracts (`mistake-http-v1`…`v5`, `emenda-intake-v1`) remain available with an
