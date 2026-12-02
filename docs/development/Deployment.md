@@ -14,6 +14,7 @@ runs in the default `Production` ASP.NET Core environment and keeps the dynamic 
 | Static caller credential | `EMENDA_API_KEY` (required) | `Emenda:Security:Callers:0:ApiKey` |
 | Stable caller name | `EMENDA_CALLER_NAME` (default `platform`) | `Emenda:Security:Callers:0:Name` |
 | Persistent credential mount | `EMENDA_DATA_DIR` (default named volume `emenda-data`) | file `/app/data/emenda-callers.json` |
+| Private bucket for managed legacy images | `OSS_LEGACY_IMAGE_BUCKET` (optional) | `Oss:LegacyImageBucket` |
 | Internal S3 endpoint | `OSS_INTERNAL_ENDPOINT` (required) | `Oss:InternalEndpoint` |
 | Internal TLS | `OSS_INTERNAL_SECURE` (default `false`) | `Oss:InternalSecure` |
 | S3 credentials | `OSS_ACCESS_KEY`, `OSS_SECRET_KEY` (required) | `Oss:AccessKey`, `Oss:SecretKey` |
@@ -102,7 +103,7 @@ No identity-provider configuration is needed to use the business API.
 ## Schema upgrades
 
 Startup transactionally creates or upgrades the product schema it owns. The current target
-is schema v31 (`20261203000000_RetireConversationCollection`), which retires AI Tutor
+is schema v32 (`20261204000000_ManagedLegacyImages`). It adds the private legacy image registry and its reference trigger. Configure `Oss__LegacyImageBucket` to enable byte uploads, using a bucket reserved for this Emenda database on its configured S3 endpoint. Back up that bucket with the database. See [the legacy image lifecycle](../operations/legacy-image-ownership.md). Schema v31 (`20261203000000_RetireConversationCollection`) retires AI Tutor
 conversation collection: both collection tables, every conversation mistake and its process
 logs are copied unchanged into `legacy_archive` and removed, together with
 `mistake_item.conversation_active`; extraction and legacy mistakes are untouched. The
@@ -165,7 +166,7 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 |---|---|---|
 | `GET /health/live` | Anonymous | Process liveness |
 | `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when layout detection is enabled |
-| `GET /contracts/mistake-http-v12.json` | Anonymous | Lifecycle contract |
+| `GET /contracts/mistake-http-v13.json` | Anonymous | Lifecycle contract |
 | `GET /contracts/emenda-extraction-v6.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |
 

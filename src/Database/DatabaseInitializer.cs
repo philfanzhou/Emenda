@@ -52,6 +52,7 @@ public static partial class DatabaseInitializer
         PracticeRemovalSchema.Migration,
         ReleaseQuestionBinding.MigrationId,
         ConversationRemovalSchema.Migration,
+        ManagedLegacyImageSchema.Migration,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -418,6 +419,7 @@ public static partial class DatabaseInitializer
         if (schema.Corrections) expectedTables.UnionWith(ExtractionCorrectionsSchema.Tables);
         if (schema.Deletion) expectedTables.Add("extraction_deletion");
         if (version >= 23) expectedTables.UnionWith(ImageVariantSchema.Tables);
+        if (version >= 32) expectedTables.Add("managed_legacy_image");
         if (schema.RetiredPractice) expectedTables.Remove("mistake_practice");
         var mismatch = Compare("relation", expectedTables, relations);
         if (mismatch is not null) return Invalid(mismatch);
@@ -451,6 +453,9 @@ public static partial class DatabaseInitializer
             expectedColumns.UnionWith(ExtractionDeletionSchema.Columns);
         }
         if (version >= 23) expectedColumns.UnionWith(ImageVariantSchema.Columns);
+        if (version >= 32) expectedColumns.UnionWith(["managed_legacy_image|path|text|N", "managed_legacy_image|store|text|N",
+            "managed_legacy_image|sha256|text|N", "managed_legacy_image|media_type|text|N", "managed_legacy_image|item_count|integer|N",
+            "managed_legacy_image|original|bytea|Y", "managed_legacy_image|next_attempt|timestamp with time zone|Y"]);
         if (version >= 24) expectedColumns.UnionWith(UnifiedMistakeSchema.Columns);
         if (version >= 26) expectedColumns.ExceptWith(UnifiedSourceContractionSchema.DroppedColumns);
         if (!RetiredIntakeTablesSchema.ReanalyzePresent(version))
@@ -539,6 +544,7 @@ public static partial class DatabaseInitializer
         if (schema.Corrections) expectedIndexes.UnionWith(ExtractionCorrectionsSchema.Indexes);
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
         if (version >= 23) expectedIndexes.UnionWith(ImageVariantSchema.Indexes);
+        if (version >= 32) expectedIndexes.UnionWith(["managed_legacy_image_pkey|managed_legacy_image|path|U", "ix_managed_legacy_image_due|managed_legacy_image|next_attempt|N"]);
         if (!RetiredIntakeTablesSchema.ReanalyzePresent(version))
             expectedIndexes.RemoveWhere(index => index.Contains("|reanalyze_job|", StringComparison.Ordinal));
         if (version < 2)
@@ -596,6 +602,7 @@ public static partial class DatabaseInitializer
         if (schema.Corrections) expectedConstraints.UnionWith(ExtractionCorrectionsSchema.Constraints);
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
         if (version >= 23) expectedConstraints.UnionWith(ImageVariantSchema.Constraints);
+        if (version >= 32) expectedConstraints.Add("managed_legacy_image_pkey|p|path|-|-|-|V");
         if (version >= 24) expectedConstraints.UnionWith(UnifiedMistakeSchema.Constraints);
         mismatch = Compare("constraint", expectedConstraints, constraints);
         if (mismatch is not null) return Invalid(mismatch);

@@ -219,6 +219,10 @@ public class S3OssService : IOssService, IDisposable
         return await PurgeVersionsAsync(objectPath);
     }
 
+    // Called on the private legacy-image bucket. Construct the key from the recorded ID only.
+    public Task<bool> DeleteManagedLegacyImageAsync(Guid id, bool png) =>
+        PurgeVersionsAsync($"mistakes/owned-legacy/{id:N}/original.{(png ? "png" : "jpg")}");
+
     public Task<bool> DeleteExtractionOriginalAsync(string objectPath)
     {
         var segments = objectPath.Split('/');

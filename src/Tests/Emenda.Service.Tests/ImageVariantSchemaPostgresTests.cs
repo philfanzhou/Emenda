@@ -41,7 +41,7 @@ public sealed class ImageVariantSchemaPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(22, upgraded.FromVersion);
-        Assert.Equal(31, upgraded.ToVersion);
+        Assert.Equal(32, upgraded.ToVersion);
         var queued = await db.Database.SqlQuery<string>($"SELECT path AS \"Value\" FROM image_variant_task ORDER BY path COLLATE \"C\"").ToListAsync();
         // v23 queued the conversation image too; v31 drops every task under the retired mistakes/conversation/ prefix.
         Assert.Equal(new[] { legacy, source.Path, crop.Path }.Order(StringComparer.Ordinal), queued);

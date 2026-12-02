@@ -29,9 +29,9 @@ public sealed class LegacyImageEvidencePostgresTests
             VALUES ({key},'portal','test',repeat('b',64),{response}::jsonb,now())
             """);
         await DatabaseInitializer.UpgradeToTargetAsync(db);
-        Assert.Equal((true, 0L), await Evidence(db, original));
+        Assert.Equal((true, 0L, 0L), await Evidence(db, original));
         foreach (var path in ThumbnailHelper.GetAllThumbnailPaths(original).Append(original.Replace("00.jpg", "01.jpg")))
-            Assert.Equal((false, 0L), await Evidence(db, path));
+            Assert.Equal((false, 0L, 0L), await Evidence(db, path));
     }
 
     [Fact]
@@ -47,27 +47,27 @@ public sealed class LegacyImageEvidencePostgresTests
         db.AddRange(first, second);
         await db.SaveChangesAsync();
         var service = Domain(db);
-        Assert.Equal((false, 2L), await Evidence(reader, a));
+        Assert.Equal((false, 2L, 0L), await Evidence(reader, a));
         await service.UpdateMistakeItemPartialAsync(second.Id, sourceRegions: [new() { SourceImagePath = a,
             BoundingBox = new() { X1 = 1, Y1 = 2, X2 = 30, Y2 = 40 } }]);
         await service.ReviewMistakeItemAsync(second.Id, (int)ReviewStatus.Rejected, "test", null);
-        Assert.Equal((false, 2L), await Evidence(reader, a));
+        Assert.Equal((false, 2L, 0L), await Evidence(reader, a));
         List<SourceRegionModel> replacement = [new() { SourceImagePath = b }, new() { SourceImagePath = c }];
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
             await service.UpdateMistakeItemPartialAsync(first.Id, sourceRegions: replacement);
-            Assert.Equal((false, 2L), await Evidence(reader, a));
+            Assert.Equal((false, 2L, 0L), await Evidence(reader, a));
             await tx.RollbackAsync();
         }
         db.ChangeTracker.Clear();
-        Assert.Equal((false, 2L), await Evidence(reader, a));
-        Assert.Equal((false, 0L), await Evidence(reader, c));
+        Assert.Equal((false, 2L, 0L), await Evidence(reader, a));
+        Assert.Equal((false, 0L, 0L), await Evidence(reader, c));
         await service.UpdateMistakeItemPartialAsync(first.Id, sourceRegions: replacement);
-        Assert.Equal((false, 1L), await Evidence(reader, a));
-        Assert.Equal((false, 1L), await Evidence(reader, b));
-        Assert.Equal((false, 1L), await Evidence(reader, c));
+        Assert.Equal((false, 1L, 0L), await Evidence(reader, a));
+        Assert.Equal((false, 1L, 0L), await Evidence(reader, b));
+        Assert.Equal((false, 1L, 0L), await Evidence(reader, c));
         Assert.True(await service.DeleteMistakeItemAsync(second.Id));
-        Assert.Equal((false, 0L), await Evidence(reader, a));
+        Assert.Equal((false, 0L, 0L), await Evidence(reader, a));
     }
 
     [Fact]
@@ -84,10 +84,31 @@ public sealed class LegacyImageEvidencePostgresTests
         // Hold the same kind of key lock the extraction collector uses, without invoking any collector.
         await using var tx = await observer.Database.BeginTransactionAsync();
         await observer.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({original},0))");
-        Assert.Equal((false, 0L), await Evidence(observer, original));
+        Assert.Equal((false, 0L, 1L), await Evidence(observer, original));
         writer.Database.SetCommandTimeout(TimeSpan.FromSeconds(5));
         await Domain(writer).UpdateMistakeItemPartialAsync(item.Id, sourceRegions: [new() { SourceImagePath = original }]);
-        Assert.Equal((false, 1L), await Evidence(observer, original));
+        Assert.Equal((false, 1L, 0L), await Evidence(observer, original));
+    }
+
+    [Fact]
+    public async Task CountsRetainedOriginalAndDistinctItemsSharingDisplayPaths()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        const string original = "mistakes/old.dir/page.1.jpg";
+        var variants = ThumbnailHelper.GetAllThumbnailPaths(original);
+        var retained = Item();
+        retained.SourceUploadId = $"extract:{Guid.NewGuid():N}";
+        MistakeSource.SetAnalysis(retained, JsonSerializer.Serialize(new
+        {
+            sourceVersion = 1, retainedFiles = new[] { new { path = original } }
+        }));
+        db.AddRange(retained, Item(original, variants[0]), Item(variants.ToArray()),
+            Item("mistakes/old.dir/page.1.png"), Item("mistakes/other/page.1.png",
+                "mistakes/old.dir/page.10.png", "mistakes/old.dir/Page.1.png"));
+        await db.SaveChangesAsync();
+
+        Assert.Equal((false, 2L, 3L), await Evidence(db, original));
     }
 
     private static MistakeItemEntity Item(params string[] paths) => new()
@@ -99,7 +120,7 @@ public sealed class LegacyImageEvidencePostgresTests
     private static MistakeDomainService Domain(MistakeDbContext db) =>
         new(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
 
-    private static async Task<(bool, long)> Evidence(MistakeDbContext db, string path)
+    private static async Task<(bool Receipt, long ExactItems, long RelatedItems)> Evidence(MistakeDbContext db, string path)
     {
         // Bind psql's quoted variable through the driver; run the actual verification query on the caller's connection.
         var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "legacy-image-evidence.sql"));
@@ -110,7 +131,7 @@ public sealed class LegacyImageEvidencePostgresTests
             cmd.Parameters.AddWithValue("path", path);
             await using var rows = await cmd.ExecuteReaderAsync();
             Assert.True(await rows.ReadAsync());
-            return (rows.GetBoolean(0), rows.GetInt64(1));
+            return (rows.GetBoolean(0), rows.GetInt64(1), rows.GetInt64(2));
         }
         finally { await db.Database.CloseConnectionAsync(); }
     }
