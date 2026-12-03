@@ -8,7 +8,7 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed class AiTutorQuestionClient(HttpClient client, IOptions<ExtractionOptions> options) : IQuestionAnalysisClient
 {
-    internal const int RequestLimit = 8 * 1024 * 1024;
+    internal const int RequestLimit = 64 * 1024 * 1024;
     private const int ResponseLimit = 2 * 1024 * 1024;
     // Serialized bytes are sent only as HTTP JSON, never embedded in HTML.
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -40,6 +40,8 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         try
         {
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+                throw new ExtractionException("analysis_request_too_large", 413);
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new ExtractionException(response.StatusCode switch
                 {
@@ -118,7 +120,8 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         foreach (var image in request.Images)
         {
             var data = image.DataUrl.AsSpan(image.DataUrl.IndexOf(',') + 1);
-            if (data.Length == 0 || data.Length > RequestLimit) throw new ExtractionException("invalid_analysis_request");
+            if (data.Length > RequestLimit) throw new ExtractionException("analysis_request_too_large", 413);
+            if (data.Length == 0) throw new ExtractionException("invalid_analysis_request");
             var decoded = new byte[data.Length / 4 * 3 + 3];
             if (!Convert.TryFromBase64Chars(data, decoded, out _)) throw new ExtractionException("invalid_analysis_request");
         }

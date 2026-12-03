@@ -118,7 +118,7 @@ public sealed partial class ExtractionService
         {
             var accepted = Payload.Read<List<AcceptedLayout>>(job.LayoutJson);
             var inputs = new List<QuestionAnalysisImage>();
-            var profile = AnalysisPreview.ForWorksheet(sources.Count);
+            var profile = PreviewProfile(sources);
             foreach (var source in sources)
             {
                 byte[]? bytes = null;
@@ -133,7 +133,7 @@ public sealed partial class ExtractionService
                 var regions = retained.Result.Regions.Where(r => r.Box.X0 < r.Box.X1 && r.Box.Y0 < r.Box.Y1)
                     .Select(r => ToDisplayRegion(source, r)).ToList();
 
-                inputs.Add(await AnalysisImageAsync(job, profile, source, regions, bytes, ct));
+                await AppendAnalysisImageAsync(inputs, job, profile, source, regions, bytes, ct);
             }
             analyzed = await analysis.AnalyzeAsync(new(job.Grade, inputs), ct);
             if (string.IsNullOrWhiteSpace(analyzed.Model) || analyzed.Model.Length > 128)

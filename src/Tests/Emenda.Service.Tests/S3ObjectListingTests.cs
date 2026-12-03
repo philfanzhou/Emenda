@@ -87,7 +87,7 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         listener.Start();
         var jobId = Guid.NewGuid();
         var prefix = $"mistakes/extractions/{jobId:N}/";
-        var key = analysisPreview ? AnalysisPreview.ForWorksheet(1).ObjectPath(jobId, new string('a', 64)) :
+        var key = analysisPreview ? AnalysisPreview.ForWorksheet([1L]).ObjectPath(jobId, new string('a', 64), "image/jpeg") :
             prefix + $"versions/{Guid.NewGuid():N}/{Guid.NewGuid():N}/0-{new string('a', 16)}.png";
         var versions = new HashSet<string> { "old", "older", "marker" };
         var listedPrefixes = new List<string?>();

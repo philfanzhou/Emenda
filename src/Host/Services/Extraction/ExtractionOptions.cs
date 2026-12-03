@@ -7,7 +7,7 @@ public sealed class ExtractionOptions
     public bool Enabled { get; set; }
     public string TutorBaseUrl { get; set; } = "";
     public string TutorApiKey { get; set; } = "";
-    public int OperationTimeoutSeconds { get; set; } = 300;
+    public int OperationTimeoutSeconds { get; set; } = 600;
 
     public bool IsConfigured => Enabled && OperationTimeoutSeconds is >= 1 and <= 1800
         && TutorApiKey.Length is >= 32 and <= 256 && !TutorApiKey.Any(char.IsControl)

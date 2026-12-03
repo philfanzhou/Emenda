@@ -35,7 +35,7 @@ Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 Engl
 | `Emenda__Extraction__Enabled` | `true` |
 | `Emenda__Extraction__TutorBaseUrl` | 运维配置的 AI Tutor HTTP(S) origin，无路径、凭据、query 或 fragment |
 | `Emenda__Extraction__TutorApiKey` | 独立服务密钥，32–256 字符，与 AI Tutor 配置一致 |
-| `Emenda__Extraction__OperationTimeoutSeconds` | AI 分析预算，默认 300 秒，范围 1–1800 |
+| `Emenda__Extraction__OperationTimeoutSeconds` | AI 分析预算，默认 600 秒，范围 1–1800 |
 | `Mistake__Layout__Enabled` | `true`，沿用既有 StructaDoc BaseUrl/ApiKey 配置 |
 
 AI Tutor 配套实现新增 `POST /api/v1/problems/analyze-images`。需配置 `EMENDA_ANALYSIS_KEY` 和 `QUESTION_INTAKE_MODEL`，后者必须是已有启用模型配置，不硬编码供应商或模型名称。运行在来源受限后端网络，浏览器不得持有服务密钥。部署顺序为先升级 AI Tutor 并验证能力，再启用 Emenda；不对旧供应商回退，不把聊天自由文本解析为判错合同。
@@ -48,7 +48,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 - 30 张满额原图共 450 MiB，Emenda 再允许 64 KiB 表单开销。上传路径每层反向代理应允许至少 451 MiB。ASP.NET Core 会把大表单分片暂存到磁盘，服务受理时还会持有全部原图字节；按并发上传数预留临时空间和内存。
 - 上传完成即返回任务，Portal 轮询结果。版面检测逐页执行并保存进度；AI 分析的默认 300 秒从整卷分析调用开始计算。部署时按慢速上传、逐页版面检测和模型响应分别验证超时。
-- 同一次分析携带全部有序预览，JSON 请求最多 8 MiB。页数越多，每页预览可用字节越少；原图和审核裁图保留原始分辨率。响应上限 2 MiB；整卷没有固定题组数上限，每组仍最多 32 个区域。模型必须完整结束才接受结果，达到输出上限不会发布前半卷。上线前检查 AI Tutor 的 `LLM_MAX_OUTPUT_TOKENS` 和目标模型的输出容量，用密集小字、跨页题及超过 32 题的试卷验收。
+- 同一次分析携带全部有序预览，完整 JSON 请求最多 64 MiB。整卷总预算为 147,456,000 像素。按原图面积从小到大分配，小页保留原尺寸并把余量留给大页；大页超过最终均分额度时，宽高各乘 sqrt(额度 / 原面积) 后向下取整。任务补页超过 30 张时按最大的 30 张计算，保证任意修订选区均可复用同一份预览。首次分析和修订使用相同像素预算和缓存。超出传输预算明确返回 413；原图和审核裁图保留原始分辨率。响应上限 2 MiB；整卷没有固定题组数上限，每组仍最多 32 个区域。模型必须完整结束才接受结果，达到输出上限不会发布前半卷。上线前检查 AI Tutor 的 `WORKSHEET_MAX_OUTPUT_TOKENS` 和目标模型的输出容量，用密集小字、跨页题及超过 32 题的试卷验收。
 
 ## 接口
 
