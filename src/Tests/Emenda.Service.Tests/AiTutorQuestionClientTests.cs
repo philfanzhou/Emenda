@@ -120,14 +120,17 @@ public sealed class AiTutorQuestionClientTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, "analysis_credentials_rejected")]
-    [InlineData(HttpStatusCode.TooManyRequests, "analysis_rate_limited")]
-    [InlineData(HttpStatusCode.TemporaryRedirect, "analysis_provider_unavailable")]
-    public async Task DoesNotRetryFailures(HttpStatusCode status, string code)
+    [InlineData(HttpStatusCode.Unauthorized, "analysis_credentials_rejected", 503)]
+    [InlineData(HttpStatusCode.TooManyRequests, "analysis_rate_limited", 503)]
+    [InlineData(HttpStatusCode.TemporaryRedirect, "analysis_provider_unavailable", 503)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, "analysis_request_too_large", 413)]
+    public async Task DoesNotRetryFailures(HttpStatusCode status, string code, int expectedStatus)
     {
         var calls = 0;
         var client = Client((_, _) => { calls++; return Task.FromResult(new HttpResponseMessage(status)); });
-        Assert.Equal(code, (await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(Request()))).Code);
+        var error = await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(Request()));
+        Assert.Equal(code, error.Code);
+        Assert.Equal(expectedStatus, error.Status);
         Assert.Equal(1, calls);
     }
 

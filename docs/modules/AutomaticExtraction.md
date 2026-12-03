@@ -35,7 +35,7 @@ Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 Engl
 | `Emenda__Extraction__Enabled` | `true` |
 | `Emenda__Extraction__TutorBaseUrl` | 运维配置的 AI Tutor HTTP(S) origin，无路径、凭据、query 或 fragment |
 | `Emenda__Extraction__TutorApiKey` | 独立服务密钥，32–256 字符，与 AI Tutor 配置一致 |
-| `Emenda__Extraction__OperationTimeoutSeconds` | AI 分析预算，默认 300 秒，范围 1–1800 |
+| `Emenda__Extraction__OperationTimeoutSeconds` | AI 分析预算，默认 600 秒，范围 1–1800 |
 | `Mistake__Layout__Enabled` | `true`，沿用既有 StructaDoc BaseUrl/ApiKey 配置 |
 
 AI Tutor 配套实现新增 `POST /api/v1/problems/analyze-images`。需配置 `EMENDA_ANALYSIS_KEY` 和 `QUESTION_INTAKE_MODEL`，后者必须是已有启用模型配置，不硬编码供应商或模型名称。运行在来源受限后端网络，浏览器不得持有服务密钥。部署顺序为先升级 AI Tutor 并验证能力，再启用 Emenda；不对旧供应商回退，不把聊天自由文本解析为判错合同。

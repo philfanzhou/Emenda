@@ -40,6 +40,8 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         try
         {
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+                throw new ExtractionException("analysis_request_too_large", 413);
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new ExtractionException(response.StatusCode switch
                 {
