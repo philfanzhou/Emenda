@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using ImageMagick;
 
 namespace Emenda.Common.Oss;
@@ -27,93 +26,6 @@ public static class QuestionImage
         var w = checked((int)image.Width);
         var h = checked((int)image.Height);
         return new(w, h, orientation is >= 5 and <= 8 ? h : w, orientation is >= 5 and <= 8 ? w : h, orientation);
-    }
-
-    public static byte[] Preview(byte[] bytes, AnalysisPreview profile)
-    {
-        ImageDecoderPolicy.EnsureInitialized();
-        using var image = new MagickImage(bytes);
-        var png = image.Format == MagickFormat.Png;
-        var upright = image.Orientation is Orientation.Undefined or Orientation.TopLeft;
-        image.AutoOrient();
-        var (width, height) = profile.Dimensions(image.Width, image.Height);
-        if (width != image.Width || height != image.Height)
-            image.Resize(new MagickGeometry(width, height) { IgnoreAspectRatio = true });
-        else if (upright)
-        {
-            if (png && IsPlainPng(bytes)) return bytes;
-            if (!png && CleanJpeg(bytes) is { } clean) return clean;
-        }
-
-        image.Strip();
-        if (png) return image.ToByteArray(MagickFormat.Png);
-        image.Quality = 85;
-        return image.ToByteArray(MagickFormat.Jpeg);
-    }
-
-    // Copy compressed scans verbatim and omit metadata (e.g. EXIF/ICC) and trailing data.
-    // For uncommon marker layouts let the image library produce a clean encoding.
-    private static byte[]? CleanJpeg(byte[] bytes)
-    {
-        if (bytes.Length < 4 || bytes[0] != 0xff || bytes[1] != 0xd8) return null;
-        var offset = 2;
-        var keep = 0;
-        using var output = new MemoryStream();
-        while (offset + 1 < bytes.Length && bytes[offset] == 0xff)
-        {
-            var start = offset;
-            while (offset < bytes.Length && bytes[offset] == 0xff) offset++;
-            if (offset == bytes.Length) return null;
-            var marker = bytes[offset++];
-            if (marker == 0xd9)
-            {
-                if (keep == 0) return offset == bytes.Length ? bytes : bytes[..offset];
-                output.Write(bytes.AsSpan(keep, offset - keep));
-                return output.ToArray();
-            }
-            if (offset + 2 > bytes.Length) return null;
-            var length = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(offset));
-            if (length < 2 || length > bytes.Length - offset) return null;
-            var jfif = marker == 0xe0 && length == 16 && bytes.AsSpan(offset + 2, 5).SequenceEqual("JFIF\0"u8)
-                && bytes[offset + 14] == 0 && bytes[offset + 15] == 0;
-            // APP14 can control the colour transform; let the decoder handle it.
-            if (marker == 0xee) return null;
-            if (!jfif && (marker is >= 0xe0 and <= 0xef or 0xfe))
-            {
-                output.Write(bytes.AsSpan(keep, start - keep));
-                keep = offset + length;
-            }
-            offset += length;
-            if (marker != 0xda) continue;
-            // Entropy data escapes FF as FF00. Restart markers also belong to the scan.
-            while (offset < bytes.Length)
-            {
-                var delta = bytes.AsSpan(offset).IndexOf((byte)0xff);
-                if (delta < 0) return null;
-                offset += delta;
-                var next = offset + 1;
-                while (next < bytes.Length && bytes[next] == 0xff) next++;
-                if (next == bytes.Length) return null;
-                if (bytes[next] != 0 && bytes[next] is not (>= 0xd0 and <= 0xd7)) break;
-                offset = next + 1;
-            }
-        }
-        return null;
-    }
-
-    private static bool IsPlainPng(byte[] bytes)
-    {
-        for (var offset = 8; offset + 12 <= bytes.Length;)
-        {
-            var length = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(offset));
-            if (length > bytes.Length - offset - 12) return false;
-            var type = bytes.AsSpan(offset + 4, 4);
-            offset += (int)length + 12;
-            if (type.SequenceEqual("IEND"u8)) return length == 0 && offset == bytes.Length;
-            if (!type.SequenceEqual("IHDR"u8) && !type.SequenceEqual("PLTE"u8) && !type.SequenceEqual("IDAT"u8) && !type.SequenceEqual("tRNS"u8))
-                return false;
-        }
-        return false;
     }
 
     public static (byte[] Bytes, int Width, int Height) Crop(byte[] bytes, double x0, double y0, double x1, double y1)

@@ -228,8 +228,8 @@ public sealed class ExtractionWorkflowPostgresTests
         var layout = new LayoutClient();
         var service = Service(database, analyzer, layout);
         var job = await service.SubmitAsync(Caller, Upload());
-        // The original and its analysis preview precede the formal crop.
-        database.BeforeUpload = attempt => attempt == 3 ? Task.FromException(new IOException("crop store unavailable")) : Task.CompletedTask;
+        // The source upload precedes the formal crop.
+        database.BeforeUpload = attempt => attempt == 2 ? Task.FromException(new IOException("crop store unavailable")) : Task.CompletedTask;
         await service.RunQueuedAsync(default);
         var failed = await service.GetAsync(Caller, job.Id);
         failed.Status.Should().Be("Failed");
@@ -470,22 +470,17 @@ public sealed class ExtractionWorkflowPostgresTests
             new(Guid.NewGuid(), job.Version, target.ItemId!.Value, "check"));
         await service.ReanalyzeAsync(Caller, job.Id, new(Guid.NewGuid(), adjusted.Version, "check again", [2]));
         Assert.Equal(new[] { 5, 5, 1, 1, 5, 5 }, calls.Select(c => c.Images.Count));
-        var initial = calls[0].Images.ToDictionary(i => i.SourceId);
+        var originals = job.Sources.Select((source, index) => (source.Id, upload.Images[index].Content)).ToDictionary();
         foreach (var image in calls.SelectMany(c => c.Images))
         {
-            Assert.Equal(initial[image.SourceId].DataUrl, image.DataUrl);
-            using var decoded = new MagickImage(Convert.FromBase64String(image.DataUrl.Split(',')[1]));
+            var bytes = await image.ReadOriginalAsync(default);
+            Assert.Equal(originals[image.SourceId], bytes);
+            using var decoded = new MagickImage(bytes);
             Assert.Equal(((int)decoded.Width, (int)decoded.Height), (image.Width, image.Height));
         }
-        // Page two is never cropped: only staging verification and the first layout may fetch its original.
-        Assert.Equal(2, db.Oss.Invocations.Count(i => i.Method.Name == "DownloadAsync" && Equals(i.Arguments[0], job.Sources[1].Path)));
-        var profile = AnalysisPreview.ForWorksheet(job.Sources.Select(s => (long)s.Width * s.Height));
-        foreach (var source in job.Sources)
-        {
-            var path = profile.ObjectPath(job.Id, source.Sha256, source.ContentType);
-            Assert.Single(db.Oss.Invocations, i => i.Method.Name == "UploadAsync" &&
-                $"mistakes/{i.Arguments[4]}/{i.Arguments[1]}" == path && Equals(i.Arguments[2], source.ContentType));
-        }
+        Assert.DoesNotContain(db.Oss.Invocations, i => i.Method.Name == "UploadAsync" &&
+            i.Arguments.Any(a => a is string path && path.Contains("/analysis-v2/")));
+
     }
 
     private static ExtractionService Service(PostgresTestDatabase database, Analyzer analyzer, LayoutClient? layout = null) =>

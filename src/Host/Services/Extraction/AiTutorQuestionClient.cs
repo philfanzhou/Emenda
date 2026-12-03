@@ -8,7 +8,6 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed class AiTutorQuestionClient(HttpClient client, IOptions<ExtractionOptions> options) : IQuestionAnalysisClient
 {
-    internal const int RequestLimit = 64 * 1024 * 1024;
     private const int ResponseLimit = 2 * 1024 * 1024;
     // Serialized bytes are sent only as HTTP JSON, never embedded in HTML.
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -29,14 +28,13 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         var settings = options.Value;
         if (!settings.IsConfigured) throw new ExtractionException("analysis_unavailable", 503);
         ValidateRequest(request);
-        var body = JsonSerializer.SerializeToUtf8Bytes(request, Json);
-        if (body.Length > RequestLimit) throw new ExtractionException("analysis_request_too_large", 413);
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.OperationTimeoutSeconds));
         using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(settings.TutorBaseUrl), "/api/v1/problems/analyze-images"));
         message.Headers.Add("X-Emenda-Analysis-Key", settings.TutorApiKey);
-        message.Content = new ByteArrayContent(body);
-        message.Content.Headers.ContentType = new("application/json");
+        message.Content = new WorksheetOriginalContent(request, Json);
+        message.Content.Headers.ContentType = new("application/x-ndjson");
         try
         {
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -114,17 +112,11 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         var sources = request.Images.Where(i => i is not null).Select(i => i.SourceId).ToHashSet();
         if (sources.Contains(Guid.Empty) || sources.Count != request.Images.Count || request.Images.Any(i => i is null
             || i.Width is < 1 or > 8192 || i.Height is < 1 or > 8192 || (long)i.Width * i.Height > 16000000
-            || i.DataUrl is null || !(i.DataUrl.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal) || i.DataUrl.StartsWith("data:image/png;base64,", StringComparison.Ordinal))
+            || i.ContentType is not ("image/jpeg" or "image/png") || i.ByteLength < 1 || i.ReadOriginalAsync is null
             || i.Regions is null || i.Regions.Count > 256 || i.Regions.Any(r => !ValidRegion(r, [i.SourceId]))))
             throw new ExtractionException("invalid_analysis_request");
-        foreach (var image in request.Images)
-        {
-            var data = image.DataUrl.AsSpan(image.DataUrl.IndexOf(',') + 1);
-            if (data.Length > RequestLimit) throw new ExtractionException("analysis_request_too_large", 413);
-            if (data.Length == 0) throw new ExtractionException("invalid_analysis_request");
-            var decoded = new byte[data.Length / 4 * 3 + 3];
-            if (!Convert.TryFromBase64Chars(data, decoded, out _)) throw new ExtractionException("invalid_analysis_request");
-        }
+        if (request.Images.Any(i => i.ByteLength > Rules.MaxImageBytes))
+            throw new ExtractionException("analysis_request_too_large", 413);
         if (request.Revision is { } revision)
         {
             if (string.IsNullOrWhiteSpace(revision.Instruction) || revision.Instruction.Length > 4000

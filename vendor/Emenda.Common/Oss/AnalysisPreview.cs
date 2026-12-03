@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Emenda.Common.Oss;
 
-/// <summary>Pixel budget shared by every analysis of the same worksheet.</summary>
+/// <summary>Legacy v1/v2 object naming and recognition for cleanup of pre-migration previews.</summary>
 public sealed record AnalysisPreview
 {
     // Input validation already bounds every source to this area.
@@ -26,14 +26,6 @@ public sealed record AnalysisPreview
             remaining -= areas[i];
         }
         return new(SinglePagePixels);
-    }
-
-    public (uint Width, uint Height) Dimensions(uint width, uint height)
-    {
-        var area = (long)width * height;
-        if (area <= MaxPixels) return (width, height);
-        var scale = Math.Sqrt((double)MaxPixels / area);
-        return (Math.Max(1, (uint)(width * scale)), Math.Max(1, (uint)(height * scale)));
     }
 
     public string ObjectPath(Guid job, string sha256, string contentType)

@@ -146,8 +146,8 @@ public sealed class ExtractionException(string code, int status = 400) : Excepti
     public int Status { get; } = status;
 }
 
-public sealed record QuestionAnalysisImage(Guid SourceId, string DataUrl, int Width, int Height,
-    List<ExtractionRegion> Regions);
+public sealed record QuestionAnalysisImage(Guid SourceId, string ContentType, long ByteLength, int Width, int Height,
+    List<ExtractionRegion> Regions, Func<CancellationToken, Task<byte[]>> ReadOriginalAsync);
 public sealed record QuestionAnalysisRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Grade,
     List<QuestionAnalysisImage> Images)

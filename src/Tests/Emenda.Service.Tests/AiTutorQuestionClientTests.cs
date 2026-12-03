@@ -12,7 +12,7 @@ public sealed class AiTutorQuestionClientTests
     private static readonly Guid Source = Guid.NewGuid();
     private static readonly Guid Other = Guid.NewGuid();
     private static readonly ExtractionRegion Region = new(Source, 0, 0, 1, 1);
-    private static QuestionAnalysisRequest Request() => new(3, [new(Source, "data:image/png;base64,iVBORw0KGgo=", 100, 100, [Region])]);
+    private static QuestionAnalysisRequest Request() => new(3, [new(Source, "image/png", 8, 100, 100, [Region], _ => Task.FromResult(Convert.FromBase64String("iVBORw0KGgo=")))]);
     private static ExtractionQuestionDraft Draft() => new() { Subject = 2, Statement = "1+1", Outcome = "unknown", Regions = [Region] };
     private static ExtractionOptions Settings() => new() { Enabled = true, TutorBaseUrl = "http://localhost:8787", TutorApiKey = new string('k', 32) };
 
@@ -27,8 +27,11 @@ public sealed class AiTutorQuestionClientTests
         {
             Assert.Equal("/api/v1/problems/analyze-images", message.RequestUri!.AbsolutePath);
             Assert.Equal(new string('k', 32), message.Headers.GetValues("X-Emenda-Analysis-Key").Single());
-            var body = await message.Content!.ReadFromJsonAsync<QuestionAnalysisRequest>(ct);
-            Assert.Equal(request.Images.Select(i => i.SourceId), body!.Images.Select(i => i.SourceId));
+            Assert.Equal("application/x-ndjson", message.Content!.Headers.ContentType!.MediaType);
+            var lines = (await message.Content.ReadAsStringAsync(ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(request.Images.Count, JsonDocument.Parse(lines[0]).RootElement.GetProperty("pages").GetArrayLength());
+            Assert.Equal(request.Images.Select(i => i.SourceId), lines.Skip(1).Select(line => JsonDocument.Parse(line).RootElement.GetProperty("sourceId").GetGuid()));
+            Assert.Equal(request.Images.Select(_ => "data:image/png;base64,iVBORw0KGgo="), lines.Skip(1).Select(line => JsonDocument.Parse(line).RootElement.GetProperty("dataUrl").GetString()));
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new QuestionAnalysisResult("vision", [draft])) };
         });
         var result = await client.AnalyzeAsync(request);
@@ -44,8 +47,8 @@ public sealed class AiTutorQuestionClientTests
         var body = $$"""{"model":"vision","questions":[{"subject":2,"grade":6,"statement":"1+1","studentAnswer":"2","referenceAnswer":"2","outcome":"correct","evidence":"Matches 2","regions":[{"sourceId":"{{Source}}","x0":0,"y0":0,"x1":1,"y1":1}]},{"subject":2,"grade":8,"statement":"x+2=3","studentAnswer":null,"referenceAnswer":"1","outcome":"unknown","regions":[{"sourceId":"{{Source}}","x0":0,"y0":0,"x1":1,"y1":1}]}]}""";
         var client = Client(async (message, ct) =>
         {
-            var request = await message.Content!.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
-            Assert.False(request.TryGetProperty("grade", out _));
+            var manifest = JsonDocument.Parse((await message.Content!.ReadAsStringAsync(ct)).Split('\n')[0]);
+            Assert.Equal(JsonValueKind.Null, manifest.RootElement.GetProperty("grade").ValueKind);
             return new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
         });
         var result = await client.AnalyzeAsync(Request() with { Grade = null });
@@ -76,8 +79,9 @@ public sealed class AiTutorQuestionClientTests
         {
             var client = Client(async (message, ct) =>
             {
-                var sent = await message.Content!.ReadFromJsonAsync<QuestionAnalysisRequest>(ct);
-                Assert.Equal(question.Id, sent!.Revision!.Questions.Single().Id);
+                var header = (await message.Content!.ReadAsStringAsync(ct)).Split('\n')[0];
+                var revision = JsonDocument.Parse(header).RootElement.GetProperty("revision");
+                Assert.Equal(question.Id, revision.GetProperty("questions")[0].GetProperty("id").GetGuid());
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 { Content = JsonContent.Create(new QuestionAnalysisResult("vision", [question with { Id = id }])) };
             });
@@ -148,7 +152,7 @@ public sealed class AiTutorQuestionClientTests
     public async Task RejectsOversizedRequestBeforeNetwork()
     {
         var client = Client((_, _) => throw new InvalidOperationException("must not send"));
-        var request = Request() with { Images = [new(Source, "data:image/png;base64," + new string('A', 64 * 1024 * 1024), 100, 100, [])] };
+        var request = Request() with { Images = [Request().Images[0] with { ByteLength = 15 * 1024 * 1024 + 1 }] };
         Assert.Equal("analysis_request_too_large", (await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(request))).Code);
     }
 
@@ -220,11 +224,11 @@ public sealed class AiTutorQuestionClientTests
             var json = await message.Content!.ReadAsStringAsync(ct);
             Assert.Contains("++++", json);
             Assert.DoesNotContain("\\u002B", json, StringComparison.OrdinalIgnoreCase);
-            var parsed = await message.Content.ReadFromJsonAsync<QuestionAnalysisRequest>(ct);
-            Assert.Equal(dataUrl, parsed!.Images[0].DataUrl);
+            var parsed = JsonDocument.Parse(json.Split('\n')[1]);
+            Assert.Equal(dataUrl, parsed.RootElement.GetProperty("dataUrl").GetString());
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new QuestionAnalysisResult("vision", [Draft()])) };
         });
-        var request = Request() with { Images = [new(Source, dataUrl, 100, 100, [Region])] };
+        var request = Request() with { Images = [Request().Images[0] with { ByteLength = 3, ReadOriginalAsync = _ => Task.FromResult(Convert.FromBase64String("++++")) }] };
         Assert.Equal("vision", (await client.AnalyzeAsync(request)).Model);
     }
 
