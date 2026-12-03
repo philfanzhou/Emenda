@@ -30,14 +30,14 @@ public sealed class MistakeMaterializerParityPostgresTests
         var unsaved = Guid.NewGuid();
         foreach (var context in new[] { db, old })
         {
-            AddJob(context, live, "caller:school");
-            AddJob(context, admin, "admin:");
+            ExtractionJobFixture.AddSucceededJob(context, live, "caller:school");
+            ExtractionJobFixture.AddSucceededJob(context, admin, "admin:");
             await context.SaveChangesAsync();
         }
         // The trigger looks the task up at insert time; the materializer resolves one added in the same save.
-        AddJob(old, unsaved, "caller:fresh");
+        ExtractionJobFixture.AddSucceededJob(old, unsaved, "caller:fresh");
         await old.SaveChangesAsync();
-        AddJob(db, unsaved, "caller:fresh");
+        ExtractionJobFixture.AddSucceededJob(db, unsaved, "caller:fresh");
 
         var cases = new List<(PreUnifiedRow Row, string? Caller)>
         {
@@ -112,12 +112,6 @@ public sealed class MistakeMaterializerParityPostgresTests
         if (row.AnalysisSnapshot is { } analysis) MistakeSource.SetAnalysis(item, analysis);
         return item;
     }
-
-    private static void AddJob(MistakeDbContext db, Guid id, string caller) => db.ExtractionJobs.Add(new()
-    {
-        Id = id, Caller = caller, StudentId = "s", SourceKey = "worksheet", PayloadHash = "hash", Version = 1,
-        Status = "Succeeded", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
-    });
 
     private static MistakeItemEntity Item(string source, string[] paths, Action<MistakeItemEntity> configure)
     {
