@@ -247,6 +247,46 @@ public sealed class ExtractionWorkflowPostgresTests
         (await service.RetryAsync(Caller, job.Id, retry)).Attempt.Should().Be(2);
     }
 
+    [Fact]
+    public async Task ExhaustedJobRequiresOneExplicitAdminRetryPerAdditionalAttempt()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var analyzer = DefaultAnalyzer();
+        var service = Service(database, analyzer);
+        var job = await service.SubmitAsync(Caller, Upload());
+        await using var db = database.CreateContext();
+        var row = await db.ExtractionJobs.SingleAsync();
+        row.Attempt = 5;
+        row.Status = "Failed";
+        await db.SaveChangesAsync();
+
+        var denied = await Assert.ThrowsAsync<ExtractionException>(() => service.RetryAsync(Caller, job.Id, new(Guid.NewGuid())));
+        denied.Code.Should().Be("attempts_exhausted");
+        var retry = new ExtractionRetryRequest(Guid.NewGuid());
+        await Task.WhenAll(service.RetryAsync(Admin, job.Id, retry), service.RetryAsync(Admin, job.Id, retry));
+        (await Assert.ThrowsAsync<ExtractionException>(() => service.RetryAsync(Admin, job.Id, new(Guid.NewGuid())))).Code.Should().Be("retry_not_available");
+
+        // Simulate the first extra attempt losing its lease before it can finish.
+        await db.Entry(row).ReloadAsync();
+        row.Status.Should().Be("Queued");
+        row.Status = "Running";
+        row.Attempt = 6;
+        row.LeaseUntil = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+        await service.RunQueuedAsync(default);
+        var expired = await service.RetryAsync(Admin, job.Id, retry);
+        expired.Status.Should().Be("Failed");
+        expired.Attempt.Should().Be(6);
+        analyzer.Calls.Should().Be(0);
+
+        await service.RetryAsync(Admin, job.Id, new(Guid.NewGuid()));
+        await service.RunQueuedAsync(default);
+        var recovered = await service.GetAsync(Caller, job.Id);
+        recovered.Status.Should().Be("Succeeded");
+        recovered.Attempt.Should().Be(7);
+        analyzer.Calls.Should().Be(1);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

@@ -8,7 +8,7 @@ namespace Emenda.Host;
 public static class MistakeContractEndpoints
 {
     public const string Version = "mistake-http-v13";
-    public const string ExtractionVersion = "emenda-extraction-v7";
+    public const string ExtractionVersion = "emenda-extraction-v8";
     private static readonly byte[] Document = ReadDocument(Version);
     private static readonly IReadOnlyDictionary<string, byte[]> CurrentDocuments = new Dictionary<string, byte[]>
     {
@@ -31,6 +31,7 @@ public static class MistakeContractEndpoints
             ["mistake-http-v10"] = (ReadDocument("mistake-http-v10"), Version),
             ["mistake-http-v12"] = (ReadDocument("mistake-http-v12"), Version),
             ["mistake-http-v11"] = (ReadDocument("mistake-http-v11"), Version),
+            ["emenda-extraction-v7"] = (ReadDocument("emenda-extraction-v7"), ExtractionVersion),
             ["emenda-extraction-v6"] = (ReadDocument("emenda-extraction-v6"), ExtractionVersion),
             ["emenda-extraction-v5"] = (ReadDocument("emenda-extraction-v5"), ExtractionVersion),
             ["emenda-extraction-v4"] = (ReadDocument("emenda-extraction-v4"), ExtractionVersion),

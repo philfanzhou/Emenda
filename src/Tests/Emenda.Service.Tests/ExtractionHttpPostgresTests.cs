@@ -187,6 +187,37 @@ public sealed class ExtractionHttpPostgresTests
     }
 
     [Fact]
+    public async Task OnlyAuthenticatedAdminWithCsrfCanGrantTheSixthAttempt()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
+        using var caller = factory.CreateClient();
+        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        var job = await service.SubmitAsync(new("http-tests", "http-tests"), new("student-a", 4, "source-a",
+            [new() { ContentType = "image/png", Content = ExtractionTestImages.Png() }]));
+        await using (var db = database.CreateContext())
+            await db.ExtractionJobs.Where(j => j.Id == job.Id).ExecuteUpdateAsync(set =>
+                set.SetProperty(j => j.Status, "Failed").SetProperty(j => j.Attempt, 5));
+
+        var request = new ExtractionRetryRequest(Guid.NewGuid());
+        using var denied = await caller.PostAsJsonAsync($"/api/intake/extractions/{job.Id}/retry", request);
+        Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+        Assert.Equal("attempts_exhausted", (await denied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        var url = $"/admin/api/extractions/{job.Id}/retry";
+        var session = await factory.SeedSessionAsync(admin);
+        Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsJsonAsync(url, request)).StatusCode);
+        await factory.AddCsrfAsync(admin, session);
+        Assert.Equal("Queued", (await Data<ExtractionJobView>(await admin.PostAsJsonAsync(url, request))).Status);
+        await service.RunQueuedAsync(default);
+        var replay = await Data<ExtractionJobView>(await admin.PostAsJsonAsync(url, request));
+        Assert.Equal("Succeeded", replay.Status);
+        Assert.Equal(6, replay.Attempt);
+    }
+
+    [Fact]
     public async Task Operations_ListsAcrossCallers_RequiresGrantAndCsrf_AndRemovesDeletedTask()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

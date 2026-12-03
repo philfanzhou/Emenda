@@ -1,6 +1,6 @@
 # 试卷分析、建议与补图
 
-现行机器契约为 [emenda-extraction-v7](emenda-extraction-v7.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
+现行机器契约为 [emenda-extraction-v8](emenda-extraction-v8.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
 
 ## 版本与裁图
 

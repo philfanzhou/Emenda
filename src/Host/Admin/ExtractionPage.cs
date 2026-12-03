@@ -243,9 +243,9 @@ summary { padding:7px 0; }
     bar.append(title, actions); head.append(bar, node('p', job.grade + ' 年级 · ' + date(job.createdAt) + ' 创建 · 当前版本 v' + job.version, 'muted'));
     if (isActive(job)) { const label = node('p', pollLabel(), 'muted'); label.id = 'pollLabel'; head.append(label); }
     if (job.status === 'Failed') {
-      const retry = button(state.retryKeys.has(job.id) ? '明确重发同一重试键' : '重试失败任务', retryJob);
-      retry.disabled = job.attempt >= 5;
-      head.append(node('p', '失败原因：' + (job.errorCode || '原因未知') + ' · 已尝试 ' + job.attempt + ' / 5 次', 'notice error'), retry);
+      const retry = button('重试', retryJob);
+      retry.disabled = job.version !== 0;
+      head.append(node('p', '失败原因：' + (job.errorCode || '原因未知') + ' · 已尝试 ' + job.attempt + ' 次', 'notice error'), retry);
     }
     if (job.status === 'Succeeded')
       head.append(analysisEnabled ? hintPanel(job) : node('p', '当前部署未启用 AI 分析，可继续查阅已保存的结果。', 'muted'));
@@ -300,14 +300,14 @@ summary { padding:7px 0; }
     root.append(job.sources.length ? list : node('p', '暂无保留原图。', 'empty'));
   }
   async function retryJob() {
-    const job = state.job; if (state.busy || job.status !== 'Failed' || job.attempt >= 5) return;
-    if (!confirm('明确重试本任务？将使用稳定请求键，不自动重放；已有历史仍保留。')) return;
+    const job = state.job; if (state.busy || job.status !== 'Failed' || job.version !== 0) return;
+    if (!confirm('用原图重新分析这份试卷？')) return;
     const retry = state.retryKeys.get(job.id) || { requestKey:uuid(), attempt:job.attempt };
     const key = retry.requestKey; state.retryKeys.set(job.id, retry); state.busy = true; renderJob();
     try {
       const body = await write('POST', jobUrl(job.id) + '/retry', { requestKey:key });
-      state.retryKeys.delete(job.id); acceptJob(body.data); notice('message', '重试已接受，请求键：' + key + '。');
-    } catch (error) { notice('message', '重试未确认：' + error.message + '。请求键保留为 ' + key + '，请先查询当前状态；仅再次明确点击才重发。', 'error'); }
+      state.retryKeys.delete(job.id); acceptJob(body.data); notice('message', '重试请求已受理。');
+    } catch (error) { notice('message', '未能确认重试结果：' + error.message + '。请先查询最新状态。', 'error'); }
     finally { state.busy = false; renderJob(); startPolling(); }
   }
   function renderQuestion(root, view, index, version) {

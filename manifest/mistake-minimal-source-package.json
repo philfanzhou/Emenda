@@ -41,6 +41,7 @@
       "docs/Integration/emenda-extraction-v5.json",
       "docs/Integration/emenda-extraction-v6.json",
       "docs/Integration/emenda-extraction-v7.json",
+      "docs/Integration/emenda-extraction-v8.json",
       "script/verification/legacy-image-evidence.sql"
     ]
   },
