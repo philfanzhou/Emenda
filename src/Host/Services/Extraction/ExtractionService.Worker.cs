@@ -29,7 +29,8 @@ public sealed partial class ExtractionService
             if (db.Entry(candidate).State == EntityState.Detached) return;
             now = await NowAsync(db, stoppingToken);
             if (candidate.Status != "Queued" && !(candidate.Status == "Running" && candidate.LeaseUntil < now)) return;
-            if (candidate.Attempt >= Rules.MaxAttempts)
+            // A queued retry was explicitly admitted. Reclaiming an expired lease has no such authorization.
+            if (candidate.Status == "Running" && candidate.Attempt >= Rules.MaxAttempts)
             {
                 candidate.Status = "Failed";
                 candidate.ErrorCode = "attempts_exhausted";

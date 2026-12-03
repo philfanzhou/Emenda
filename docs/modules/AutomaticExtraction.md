@@ -61,7 +61,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | 空路径 | 可选 `studentId`、`page`；每页 20 条 |
 | GET | `/{id}` | 来源、状态、当前结果和版本列表 |
 | GET | `/{id}/summary` | 调用方自有任务，按学科（带名称）与内容年级分组；`total` 含正确、错误和无法判断，`incorrect` 只计判错；只有错题有明细和当前版裁图链接 |
-| POST | `/{id}/retry` | `{requestKey}`；仅失败且未完成任务，最多总计 5 次尝试 |
+| POST | `/{id}/retry` | `{requestKey}`；仅失败且未完成任务，用户自助最多累计 5 次尝试（含首次）；达到上限后，管理员可在管理后台手动追加一次，沿用原任务、原图与检查点。重复提交同一请求键只受理一次，超限后租约过期不会自动追加尝试 |
 | GET | `/{id}/sources/{sourceId}` | 校验摘要后读取精确原图 |
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |

@@ -247,11 +247,12 @@ public sealed partial class ExtractionService(
         await LockAsync(db, id.ToString(), ct);
         var job = await FindAsync(db, access, id, ct);
         var keys = Payload.Read<List<Guid>>(job.RetryKeysJson);
-        if (!keys.Contains(request.RequestKey))
+        var newRequest = !keys.Contains(request.RequestKey);
+        if (newRequest)
         {
             if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
             if (job.Status != "Failed" || job.Version != 0) throw new ExtractionException("retry_not_available", 409);
-            if (job.Attempt >= Rules.MaxAttempts) throw new ExtractionException("attempts_exhausted", 409);
+            if (!access.Administrator && job.Attempt >= Rules.MaxAttempts) throw new ExtractionException("attempts_exhausted", 409);
             keys.Add(request.RequestKey);
             job.RetryKeysJson = Payload.Serialize(keys);
             job.LastRetryKey = request.RequestKey;
@@ -262,6 +263,8 @@ public sealed partial class ExtractionService(
         }
         var view = await ViewAsync(db, job, null, ct);
         await tx.CommitAsync(ct);
+        if (newRequest && access.Administrator)
+            logger.LogInformation("Administrator {Actor} queued extraction retry {RequestKey} for {JobId} after {Attempt} attempts", access.Actor, request.RequestKey, id, job.Attempt);
         return view;
     }
 }
