@@ -1,3 +1,4 @@
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Domain.Models;
 using Emenda.Host.Services.Extraction;
@@ -478,7 +479,13 @@ public sealed class ExtractionWorkflowPostgresTests
         }
         // Page two is never cropped: only staging verification and the first layout may fetch its original.
         Assert.Equal(2, db.Oss.Invocations.Count(i => i.Method.Name == "DownloadAsync" && Equals(i.Arguments[0], job.Sources[1].Path)));
-        Assert.Equal(5, db.Oss.Invocations.Count(i => i.Method.Name == "UploadAsync" && Equals(i.Arguments[2], "image/jpeg")));
+        var profile = AnalysisPreview.ForWorksheet(job.Sources.Select(s => (long)s.Width * s.Height));
+        foreach (var source in job.Sources)
+        {
+            var path = profile.ObjectPath(job.Id, source.Sha256, source.ContentType);
+            Assert.Single(db.Oss.Invocations, i => i.Method.Name == "UploadAsync" &&
+                $"mistakes/{i.Arguments[4]}/{i.Arguments[1]}" == path && Equals(i.Arguments[2], source.ContentType));
+        }
     }
 
     private static ExtractionService Service(PostgresTestDatabase database, Analyzer analyzer, LayoutClient? layout = null) =>
