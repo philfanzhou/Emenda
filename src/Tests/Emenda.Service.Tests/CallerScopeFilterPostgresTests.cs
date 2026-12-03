@@ -19,9 +19,9 @@ public sealed class CallerScopeFilterPostgresTests
         var school = Guid.NewGuid();
         var tutor = Guid.NewGuid();
         var admin = Guid.NewGuid();
-        AddJob(db, school, "caller:school");
-        AddJob(db, tutor, "caller:tutor");
-        AddJob(db, admin, "admin:");
+        ExtractionJobFixture.AddSucceededJob(db, school, "caller:school");
+        ExtractionJobFixture.AddSucceededJob(db, tutor, "caller:tutor");
+        ExtractionJobFixture.AddSucceededJob(db, admin, "admin:");
         var deletedResolved = Guid.NewGuid();
         var deletedUnresolved = Guid.NewGuid();
         var deletedOther = Guid.NewGuid();
@@ -67,12 +67,6 @@ public sealed class CallerScopeFilterPostgresTests
             Assert.Equal(5, await schoolScope.MistakeItems.CountAsync());
         }
     }
-
-    private static void AddJob(MistakeDbContext db, Guid id, string caller) => db.ExtractionJobs.Add(new()
-    {
-        Id = id, Caller = caller, StudentId = "s", SourceKey = "worksheet", PayloadHash = "hash", Version = 1,
-        Status = "Succeeded", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
-    });
 
     private static void Receipt(MistakeDbContext db, Guid job, string caller) => db.ExtractionDeletions.Add(new()
     {

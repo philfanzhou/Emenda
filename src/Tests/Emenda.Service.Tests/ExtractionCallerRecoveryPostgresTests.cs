@@ -25,8 +25,8 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(UnifiedMistakeSchema.Migration);
         // Callers are known from live tasks. The application escapes "+" in "a+b" as backslash-u002B, which is exactly
         // what plain concatenation yields for another valid caller whose literal name is "a", backslash, "u002Bb".
-        AddJob(db, Guid.NewGuid(), "caller:school");
-        AddJob(db, Guid.NewGuid(), "caller:a" + (char)92 + "u002Bb");
+        ExtractionJobFixture.AddSucceededJob(db, Guid.NewGuid(), "caller:school");
+        ExtractionJobFixture.AddSucceededJob(db, Guid.NewGuid(), "caller:a" + (char)92 + "u002Bb");
         await db.SaveChangesAsync();
         var school = await RetainedAsync(db, "school");
         var escaped = await RetainedAsync(db, "a+b");
@@ -88,12 +88,6 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         await db.SaveChangesAsync();
         return item.Id;
     }
-
-    private static void AddJob(MistakeDbContext db, Guid id, string caller) => db.ExtractionJobs.Add(new()
-    {
-        Id = id, Caller = caller, StudentId = "s", SourceKey = "worksheet", PayloadHash = "hash", Version = 1,
-        Status = "Succeeded", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
-    });
 
     private static Task<string?> CallerAsync(MistakeDbContext db, Guid id) =>
         db.Database.SqlQuery<string?>($"SELECT source_caller AS \"Value\" FROM mistake_item WHERE id={id}").SingleAsync();

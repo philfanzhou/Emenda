@@ -26,7 +26,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(ExtractionCallerRecoverySchema.Migration);
         var live = Guid.NewGuid();
         var deleted = Guid.NewGuid();
-        AddJob(db, live, "caller:school");
+        ExtractionJobFixture.AddSucceededJob(db, live, "caller:school");
         await db.SaveChangesAsync();
         var retainedCrop = $"mistakes/extractions/{deleted:N}/retained/crop.png";
         var retainedAnalysis = Analysis.Replace("\"sourceVersion\":3", $$"""
@@ -96,7 +96,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         await using var db = database.CreateContext();
         await db.GetService<IMigrator>().MigrateAsync(ExtractionCallerRecoverySchema.Migration);
         var job = Guid.NewGuid();
-        AddJob(db, job, "caller:school");
+        ExtractionJobFixture.AddSucceededJob(db, job, "caller:school");
         await db.SaveChangesAsync();
         await PreUnifiedRows.InsertAsync(db, new(Item($"extract:{job:N}", 2, $"mistakes/extractions/{job:N}/retained/a.png"), Analysis),
             new(Item("", 1, "mistakes/conversation/o.jpg"), ConversationSource: """{"version":1,"statement":"s"}""", ConversationCaller: "school"));
@@ -137,12 +137,6 @@ public sealed class UnifiedSourceContractionPostgresTests
         SELECT jsonb_build_object('id',id,'kind',source_kind,'caller',source_caller,'content',content,'detail',source_detail,
             'updated',updated_at)::text AS "Value" FROM mistake_item WHERE {withConversation} OR source_kind <> 'conversation' ORDER BY id
         """).ToListAsync();
-
-    private static void AddJob(MistakeDbContext db, Guid id, string caller) => db.ExtractionJobs.Add(new()
-    {
-        Id = id, Caller = caller, StudentId = "s", SourceKey = "worksheet", PayloadHash = "hash", Version = 1,
-        Status = "Succeeded", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
-    });
 
     private static MistakeItemEntity Item(string source, int status, params string[] paths) => new()
     {

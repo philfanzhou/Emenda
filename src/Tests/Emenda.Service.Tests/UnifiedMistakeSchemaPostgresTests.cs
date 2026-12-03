@@ -21,7 +21,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(ImageVariantSchema.Migration);
         var liveJob = Guid.NewGuid();
         var deletedJob = Guid.NewGuid();
-        AddJob(db, liveJob, "caller:school");
+        ExtractionJobFixture.AddSucceededJob(db, liveJob, "caller:school");
         db.ExtractionDeletions.Add(new()
         {
             JobId = deletedJob, AdmissionHash = new string('a', 64), SourceBindingHash = new string('b', 64),
@@ -135,7 +135,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         await using var db = database.CreateContext();
         var job = Guid.NewGuid();
-        AddJob(db, job, "caller:school");
+        ExtractionJobFixture.AddSucceededJob(db, job, "caller:school");
         await db.SaveChangesAsync();
         var item = Item($"extract:{job:N}", $"mistakes/extractions/{job:N}/retained/a.png");
         db.MistakeItems.Add(item);
@@ -201,12 +201,6 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER trg_mistake_item_source ON mistake_item");
         await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseInitializer.UpgradeToTargetAsync(db));
     }
-
-    private static void AddJob(MistakeDbContext db, Guid id, string caller) => db.ExtractionJobs.Add(new()
-    {
-        Id = id, Caller = caller, StudentId = "s", SourceKey = "worksheet", PayloadHash = "hash", Version = 1,
-        Status = "Succeeded", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
-    });
 
     private static MistakeItemEntity Item(string source, params string[] paths) => new()
     {
