@@ -1,20 +1,6 @@
 # AI Tutor worksheet integration
 
-Deploy the AI Tutor changes in [PR #65](https://github.com/kingus188/ai-tutor/pull/65) and configure the proxy before enabling this Emenda version. Allow 64 MiB worksheet JSON at the proxy. Earlier senders remain within the new pixel budgets. Roll back Emenda first if the server needs to revert to 8 MiB.
-
-## Paired source patch
-
-`analyze-images.patch` is the incremental provider update for AI Tutor baseline `9cf8886ac610ef8eaa69855f1f68b8ced67d61d3` in the paired PR. This baseline already includes the 16 MiB transport and inference-time changes. The patch raises the worksheet transport limit to 64 MiB and adds total-pixel validation and boundary tests. Apply to that exact baseline in a clean checkout:
-
-```sh
-git apply --check "$EMENDA_ROOT/integrations/ai-tutor/analyze-images.patch"
-git apply "$EMENDA_ROOT/integrations/ai-tutor/analyze-images.patch"
-npm ci
-npm test
-npm run typecheck
-npm run build
-npm run verify:public-api
-```
+Deploy the AI Tutor provider with streamed worksheet originals before this sender. Requests use authenticated UTF-8 NDJSON: one manifest carrying grade, revision and ordered page dimensions, followed by one JSON object per original page. Allow up to 30 JPEG/PNG pages of 15 MiB each plus their base64 and metadata on this private route. AI Tutor orients images and allocates the worksheet model pixel budget. Retrying, revising and reanalyzing read the same verified source bytes. Existing private preview objects remain eligible for cleanup. For rollback, revert the sender first.
 
 ## Runtime configuration
 
@@ -44,11 +30,7 @@ Enable only when the operator has configured the paired service and injected the
 
 ## Wire contract and behavior
 
-`POST /api/v1/problems/analyze-images` accepts up to 64 MiB JSON: grade 1–12 and 1–30 ordered, unique upright JPEG/PNG data-URL images, each with source UUID, display width/height, and normalized proposed regions. Dimensions are at most 8192 on each axis and 16 million pixels. Boxes must be nonzero, finite, within `[0,1]`, and belong to their enclosing source.
-
-The worksheet has a total budget of 147,456,000 pixels (30 × 1920 × 2560), calibrated using exact reads of fine decimals, stacked fractions and exponents in a 30-page paired test. Emenda computes the budget from the full job. A supplemented job can select any 30 pages, so use the largest 30 source areas for the calculation. Starting with the smallest of those pages, assign its native area if it fits its equal share; each untouched small page leaves more room for the remaining large pages. If all native areas fit, retain original dimensions. Above the final share P, multiply both upright dimensions by sqrt(P / area) and floor them (minimum 1). No upscaling. The server validates the actual submitted areas against the same aggregate budget and the existing per-image safety bounds.
-
-Keep the JPEG scan or plain PNG when possible. Strip private metadata, preserve PNG format and encode JPEG at quality 85 when a raster transform is required. Initial analysis, suggestions, adjustments and reanalysis use the same job-local v2 cache keyed by original SHA-256 and effective pixel budget. V1 objects remain recognizable for cleanup. Actual UTF-8 JSON bytes, including Base64, regions and revision context, independently enforce the transport limit. Emenda reports `analysis_request_too_large` for an oversized request without reducing pixels or dropping pages. The server shares a 64 MiB in-flight body allowance across both listeners and returns 429 with Retry-After when it is occupied.
+The manifest gives the original page sizes in submission order. Each following JSON line carries one source UUID, JPEG/PNG data URL, original width and height, and normalized proposed regions. AI Tutor verifies the encoded images, applies EXIF orientation and the 147,456,000-pixel model budget to this selection, and passes the prepared sizes and unchanged region coordinates to the model. A new revision reads the selected originals again. Response JSON is limited to 2 MiB.
 
 The response is `{model,questions:[draft]}`, at most 2 MiB. Each draft accepts optional nullable `questionNumber`: a printed label of 1–64 characters, with no leading/trailing whitespace or Unicode control characters. Missing/null means unknown; unreadable or absent labels should be returned as null, never inferred from array position. Preserve composite labels such as `三、2（1）`. Repeated labels are allowed: they are neither unique identities nor sufficient evidence for grouping. Emenda assigns stable question UUIDs distinct from printed labels after accepting the complete response.
 

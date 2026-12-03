@@ -48,7 +48,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 - 30 张满额原图共 450 MiB，Emenda 再允许 64 KiB 表单开销。上传路径每层反向代理应允许至少 451 MiB。ASP.NET Core 会把大表单分片暂存到磁盘，服务受理时还会持有全部原图字节；按并发上传数预留临时空间和内存。
 - 上传完成即返回任务，Portal 轮询结果。版面检测逐页执行并保存进度；AI 分析的默认 300 秒从整卷分析调用开始计算。部署时按慢速上传、逐页版面检测和模型响应分别验证超时。
-- 同一次分析携带全部有序预览，完整 JSON 请求最多 64 MiB。整卷总预算为 147,456,000 像素。按原图面积从小到大分配，小页保留原尺寸并把余量留给大页；大页超过最终均分额度时，宽高各乘 sqrt(额度 / 原面积) 后向下取整。任务补页超过 30 张时按最大的 30 张计算，保证任意修订选区均可复用同一份预览。首次分析和修订使用相同像素预算和缓存。超出传输预算明确返回 413；原图和审核裁图保留原始分辨率。响应上限 2 MiB；整卷没有固定题组数上限，每组仍最多 32 个区域。模型必须完整结束才接受结果，达到输出上限不会发布前半卷。上线前检查 AI Tutor 的 `WORKSHEET_MAX_OUTPUT_TOKENS` 和目标模型的输出容量，用密集小字、跨页题及超过 32 题的试卷验收。
+- Emenda sends the verified original bytes in page order for initial analysis, retry, adjustment and revision. AI Tutor prepares model images and keeps normalized regions aligned after orientation and resizing. The response limit is 2 MiB, with up to 32 regions per group. A partial model answer cannot publish a partial worksheet. See the [provider contract](../../integrations/ai-tutor/README.md).
 
 ## 接口
 

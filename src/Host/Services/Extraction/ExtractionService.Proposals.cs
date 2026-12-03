@@ -150,9 +150,8 @@ public sealed partial class ExtractionService
     {
         if (sources.Count is < 1 or > Rules.MaxSources) throw new ExtractionException("analysis_request_too_large", 413);
         var inputs = new List<QuestionAnalysisImage>();
-        var profile = PreviewProfile(Sources(job));
         foreach (var source in sources)
-            await AppendAnalysisImageAsync(inputs, job, profile, source, regions.Where(r => r.SourceId == source.Id).ToList(), null, ct);
+            inputs.Add(AnalysisSource(source, regions.Where(r => r.SourceId == source.Id).ToList()));
         return await analysis.AnalyzeAsync(new(job.Grade, inputs) { Revision = new(instruction, scope, context) }, ct);
     }
 

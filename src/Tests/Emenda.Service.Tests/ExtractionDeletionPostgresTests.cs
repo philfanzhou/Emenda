@@ -42,7 +42,9 @@ public sealed class ExtractionDeletionPostgresTests
         var secondId = second.ItemId!.Value;
         var original = Assert.Single(job.Sources).Path;
         var preview = AnalysisPreview.ForWorksheet([1L]).ObjectPath(job.Id, job.Sources[0].Sha256, job.Sources[0].ContentType);
-        Assert.True(await database.Files.ObjectExistsAsync(preview));
+        // Simulate a legacy private preview retained by a job created before original transport.
+        await database.Files.UploadAsync(Image(1).Content, preview.Split('/')[^1], "image/png", OssBucket.Mistakes,
+            string.Join('/', preview.Split('/').Skip(1).SkipLast(1)));
         var supplement = await service.RequestSupplementAsync(Caller, job.Id, first.Question.Id,
             new(Guid.NewGuid(), job.Version, firstId, "Continue with a synthetic page"));
         var addition = await service.AppendSupplementAsync(Caller, job.Id, first.Question.Id, supplement.Id,
