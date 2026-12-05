@@ -110,7 +110,7 @@ public static partial class ExtractionEndpoints
             async (HttpContext http, Guid id, Guid questionId, int version, int index, string? size, IExtractionService service, CancellationToken ct) =>
                 Image(http, await service.ReadCropAsync(Access(http, administrator), id, questionId, version, index, size, ct)));
         group.MapPost("/{id:guid}/questions/{questionId:guid}/review",
-            async (HttpContext http, Guid id, Guid questionId, IExtractionService service,
+            async (HttpContext http, Guid id, Guid questionId, ExtractionService service,
                 Emenda.Database.MistakeDbContext db, Emenda.Domain.Services.IMistakeDomainService mistakes, CancellationToken ct) =>
                 await ReviewAsync(http, administrator, id, questionId, service, db, mistakes, ct));
         MapCorrectionRoutes(group, images, administrator);

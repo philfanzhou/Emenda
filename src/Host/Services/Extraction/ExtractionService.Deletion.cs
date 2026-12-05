@@ -1,4 +1,5 @@
 using Emenda.Database;
+using Emenda.Database.Entities;
 using Emenda.Domain.Models;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
@@ -17,10 +18,7 @@ public sealed partial class ExtractionService
 
         var objectPaths = await ListJobObjectPathsAsync(id, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        // Same order as submit. Admission is never held across a storage call.
-        await LockAdmissionAsync(db, job.StudentId, ct);
-        await LockAsync(db, $"extraction-source:{job.Caller}:{job.SourceKey}", ct);
-        await LockAsync(db, id.ToString(), ct);
+        await LockForDeletionAsync(db, job, ct);
         await RegisterJobObjectsAsync(db, id, objectPaths, ct);
         job = await db.ExtractionJobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct);
         if (job is null)
@@ -29,6 +27,22 @@ public sealed partial class ExtractionService
             return await RequeueDeletionAsync(db, id, ct);
         }
 
+        await DeleteJobRowsAsync(db, job, ct);
+        await tx.CommitAsync(ct);
+        return await GetDeletionCoreAsync(id, ct);
+    }
+
+    private static async Task LockForDeletionAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct)
+    {
+        // Match the admission lock order used by submit, then serialize with other job writes.
+        await LockAdmissionAsync(db, job.StudentId, ct);
+        await LockAsync(db, $"extraction-source:{job.Caller}:{job.SourceKey}", ct);
+        await LockAsync(db, job.Id.ToString(), ct);
+    }
+
+    private async Task DeleteJobRowsAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct)
+    {
+        var id = job.Id;
         var sourceId = $"extract:{id:N}";
         // Review decisions and concurrent item writes must settle before choosing what stays.
         var items = await db.MistakeItems.FromSqlInterpolated($"""
@@ -78,8 +92,6 @@ public sealed partial class ExtractionService
         await db.ExtractionRevisions.Where(r => r.JobId == id).ExecuteDeleteAsync(ct);
         await db.ExtractionQuestions.Where(q => q.JobId == id).ExecuteDeleteAsync(ct);
         await db.ExtractionJobs.Where(j => j.Id == id).ExecuteDeleteAsync(ct);
-        await tx.CommitAsync(ct);
-        return await GetDeletionCoreAsync(id, ct);
     }
 
     private async Task<ExtractionDeletionView> RequeueDeletionAsync(MistakeDbContext db,

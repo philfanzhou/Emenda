@@ -21,6 +21,30 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         }));
 
     [Fact]
+    public async Task ConcurrentConfirmationsDeleteOnceAndKeepBothMistakes()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var host = new ExtractionHostFixture(database.Connection);
+        using var family = Caller(host);
+        var job = await SeedAsync(host, database);
+        var root = $"/api/intake/extractions/{job.Id}";
+        var receipts = await Task.WhenAll(job.Questions.Select(async question =>
+        {
+            using var response = await family.PostAsJsonAsync($"{root}/questions/{question.Question.Id}/review",
+                new ExtractionReviewRequest(job.Version, question.ItemId!.Value, 2, "parent", null));
+            return (await DataAsync<JsonElement>(response)).GetProperty("jobDeleted").GetBoolean();
+        }));
+        Assert.Equal(2, receipts.Length);
+        Assert.Single(receipts, deleted => deleted);
+        Assert.Equal(HttpStatusCode.NotFound, (await family.GetAsync(root)).StatusCode);
+        foreach (var question in job.Questions)
+        {
+            var item = await DataAsync<JsonElement>(await family.GetAsync($"/api/mistakes/{question.ItemId}"));
+            Assert.Equal(2, item.GetProperty("reviewStatus").GetInt32());
+        }
+    }
+
+    [Fact]
     public async Task AddingMissedQuestion33_RequiresOnlyOneConfirmationAndReplaysWithoutDuplicates()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -186,9 +210,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal(pending.GetProperty("content").GetRawText(), confirmed.GetProperty("content").GetRawText());
         using var retired = await caller.PutAsJsonAsync(route, new { question = target.Question with { StudentAnswer = "4" } });
         Assert.Equal(HttpStatusCode.NotFound, retired.StatusCode);
-        var full = await DataAsync<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
-        Assert.Equal(job.Version, full.Version);
-        Assert.Equal(QuestionState(job.Questions), QuestionState(full.Questions));
+        Assert.Equal(HttpStatusCode.NotFound, (await caller.GetAsync($"/api/intake/extractions/{job.Id}")).StatusCode);
         Assert.Equal(otherBefore, (await DataAsync<JsonElement>(await caller.GetAsync($"/api/mistakes/{other.ItemId}")))
             .GetProperty("content").GetRawText());
     }
