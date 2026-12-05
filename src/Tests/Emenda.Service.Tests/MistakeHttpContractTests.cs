@@ -103,15 +103,16 @@ public sealed class MistakeHttpContractTests
     [InlineData("mistake-http-v1", "mistake-http-v14")][InlineData("mistake-http-v2", "mistake-http-v14")]
     [InlineData("mistake-http-v3", "mistake-http-v14")][InlineData("mistake-http-v4", "mistake-http-v14")]
     [InlineData("mistake-http-v5", "mistake-http-v14")][InlineData("mistake-http-v6", "mistake-http-v14")]
-    [InlineData("emenda-extraction-v10", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v9", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v8", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v7", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v6", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v5", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v4", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v3", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v2", "emenda-extraction-v11")]
+    [InlineData("emenda-extraction-v11", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v10", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v9", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v8", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v7", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v6", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v5", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v4", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v3", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v2", "emenda-extraction-v12")]
     [InlineData("mistake-http-v8", "mistake-http-v14")]
     [InlineData("mistake-http-v9", "mistake-http-v14")]
     [InlineData("mistake-http-v10", "mistake-http-v14")]
@@ -119,8 +120,8 @@ public sealed class MistakeHttpContractTests
     [InlineData("mistake-http-v12", "mistake-http-v14")]
     [InlineData("mistake-http-v11", "mistake-http-v14")]
     [InlineData("mistake-http-v7", "mistake-http-v14")]
-    [InlineData("emenda-intake-v1", "emenda-extraction-v11")]
-    [InlineData("emenda-extraction-v1", "emenda-extraction-v11")]
+    [InlineData("emenda-intake-v1", "emenda-extraction-v12")]
+    [InlineData("emenda-extraction-v1", "emenda-extraction-v12")]
     public async Task PreviousPublishedBytesStayAvailableWithTheirOwnHashAndHistoricalMarkerAsync(string version, string successor)
     {
         using var factory = new StandaloneWebApplicationFactory(null);
@@ -169,7 +170,7 @@ public sealed class MistakeHttpContractTests
         await app.StartAsync();
         using var client = app.GetTestClient();
         (await client.GetAsync("/contracts/mistake-http-v14.json")).StatusCode.Should().Be(HttpStatusCode.OK);
-        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v11.json");
+        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v12.json");
         extraction.EnsureSuccessStatusCode();
         extraction.Headers.Contains("X-Emenda-Contract-Status").Should().BeFalse();
         using var contract = System.Text.Json.JsonDocument.Parse(await extraction.Content.ReadAsStringAsync());
@@ -181,7 +182,7 @@ public sealed class MistakeHttpContractTests
         {
             foreach (var suffix in new[] { "/questions", "/questions/{questionId}" })
                 paths.TryGetProperty(prefix + suffix, out _).Should().BeFalse();
-            foreach (var suffix in new[] { "/reanalyze", "/reanalysis-requests", "/questions/{questionId}/adjust" })
+            foreach (var suffix in new[] { "/reanalyze", "/reanalysis-requests", "/questions/{questionId}/adjust", "/questions/{questionId}/adjustment-requests" })
                 paths.GetProperty(prefix + suffix).TryGetProperty("post", out _).Should().BeTrue();
             var adoption = paths.GetProperty(prefix + "/proposals/{proposalId}/adopt").GetProperty("post");
             var schema = adoption.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");

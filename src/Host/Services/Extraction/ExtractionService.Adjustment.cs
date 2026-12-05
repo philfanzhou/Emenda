@@ -12,14 +12,24 @@ public sealed partial class ExtractionService
     /// Applies one natural-language instruction to a single pending question, directly and in place.
     /// Every original page is sent to the model; only the selected question may change.
     /// </summary>
-    public async Task<ExtractionQuestionRevisionView> AdjustQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
-        ExtractionAdjustmentRequest request, CancellationToken ct = default)
+    public Task<ExtractionQuestionRevisionView> AdjustQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
+        ExtractionAdjustmentRequest request, CancellationToken ct = default) =>
+        AdjustQuestionCoreAsync(access, id, questionId, request, null, ct);
+
+    private static ExtractionAdjustmentRequest NormalizeAdjustment(Guid questionId, ExtractionAdjustmentRequest request)
     {
         var instruction = request?.Instruction?.Trim();
         if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 1 || request.ItemId == Guid.Empty
             || questionId == Guid.Empty || string.IsNullOrEmpty(instruction) || instruction.Length > 2000)
             throw new ExtractionException("invalid_request");
-        request = request with { Instruction = instruction };
+        return request with { Instruction = instruction };
+    }
+
+    private async Task<ExtractionQuestionRevisionView> AdjustQuestionCoreAsync(ExtractionAccess access, Guid id, Guid questionId,
+        ExtractionAdjustmentRequest request, Guid? executing, CancellationToken ct)
+    {
+        request = NormalizeAdjustment(questionId, request);
+        var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "adjust", questionId, request });
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
@@ -34,6 +44,7 @@ public sealed partial class ExtractionService
                 if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
                 return QuestionResult(await ViewAsync(db, job, replay.Version, ct), questionId);
             }
+            await RequireIdleAsync(db, id, ct, executing);
             await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
@@ -52,7 +63,7 @@ public sealed partial class ExtractionService
         try
         {
             result = await ReviseCoreAsync(access, id, new(request.RequestKey, request.ExpectedVersion, instruction, [adjusted], hash, analyzed.Model),
-                questionId, ct, pending: [(questionId, request.ItemId)]);
+                questionId, ct, pending: [(questionId, request.ItemId)], executing: executing);
         }
         catch (ExtractionException)
         {

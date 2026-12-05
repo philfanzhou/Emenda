@@ -62,6 +62,40 @@ public sealed class ExtractionReanalysisPostgresTests
     }
 
     [Fact]
+    public async Task RunningQuestionAdjustmentRejectsSiblingRemovalAndUnlocksOnCompletion()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var analyzer = new Analyzer
+        {
+            BeforeRevision = () => { started.TrySetResult(); return finish.Task; },
+            Revise = questions => [questions.Single() with { Evidence = "Checked the original answer" }]
+        };
+        var service = Service(db, analyzer);
+        var job = await Completed(service);
+        var target = job.Questions[0];
+        var sibling = job.Questions[2];
+        var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), job.Version, target.ItemId!.Value, "Check the answer.");
+        await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id, request);
+        var worker = Service(db, analyzer).RunQueuedReanalysisAsync(default);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var current = (await service.ListAsync(Caller, job.StudentId)).Single();
+            Assert.Equal(("question", "Running"), (current.ReanalysisScope, current.ReanalysisStatus));
+            var denied = await Assert.ThrowsAsync<ExtractionException>(() => service.RemoveMistakeAsync(Caller, job.Id, sibling.Question.Id,
+                new(job.Version, sibling.ItemId!.Value, (int)ReviewStatus.PendingReview)));
+            Assert.Equal("processing_in_progress", denied.Code);
+            Assert.Equal("Running", (await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id, request)).Status);
+        }
+        finally { finish.TrySetResult(); }
+        await worker;
+        Assert.Equal("Succeeded", (await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id, request)).Status);
+        Assert.Single(analyzer.Requests);
+    }
+
+    [Fact]
     public async Task InterruptedWorkerReplaysPublicationBeforeCompletingTheAdmission()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
@@ -76,7 +110,7 @@ public sealed class ExtractionReanalysisPostgresTests
             row.Status = "ReanalysisRunning";
             await state.SaveChangesAsync();
             // Simulate loss of the worker after the revision commit and before its final status update.
-            await service.ReanalyzeAsync(Caller, job.Id, request with { RequestKey = row.Id });
+            await service.ReanalyzeCoreAsync(Caller, job.Id, request with { RequestKey = row.Id }, row.Id, default);
         }
         await Service(db, analyzer).RunQueuedReanalysisAsync(default);
         var result = await service.GetAsync(Caller, job.Id);

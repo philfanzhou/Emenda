@@ -167,7 +167,7 @@ public sealed partial class ExtractionService
     {
         await using var db = Open();
         await FindAsync(db, access, id, ct);
-        return ProposalView(await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix), ct)
+        return ProposalView(await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix) && !p.Status.StartsWith(AdjustmentPrefix), ct)
             ?? throw new ExtractionException("not_found", 404));
     }
 
@@ -176,7 +176,7 @@ public sealed partial class ExtractionService
         await using var jobLock = await SerializeJobAsync(id, ct);
         await using var db = Open();
         await FindAsync(db, access, id, ct);
-        var row = await db.ExtractionProposals.SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix), ct)
+        var row = await db.ExtractionProposals.SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix) && !p.Status.StartsWith(AdjustmentPrefix), ct)
             ?? throw new ExtractionException("not_found", 404);
         if (row.Status == "Accepted") throw new ExtractionException("proposal_not_pending", 409);
         row.Status = "Discarded";

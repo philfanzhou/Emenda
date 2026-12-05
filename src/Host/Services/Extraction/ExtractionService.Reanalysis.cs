@@ -20,8 +20,12 @@ public sealed partial class ExtractionService
     /// Only what the hint supports changes; see <see cref="Rules.Reanalysis"/>. A result with no change keeps
     /// the version and records the key so that a retry replays the same receipt.
     /// </summary>
-    public async Task<ExtractionReanalysisView> ReanalyzeAsync(ExtractionAccess access, Guid id,
-        ExtractionReanalysisRequest request, CancellationToken ct = default)
+    public Task<ExtractionReanalysisView> ReanalyzeAsync(ExtractionAccess access, Guid id,
+        ExtractionReanalysisRequest request, CancellationToken ct = default) =>
+        ReanalyzeCoreAsync(access, id, request, null, ct);
+
+    internal async Task<ExtractionReanalysisView> ReanalyzeCoreAsync(ExtractionAccess access, Guid id,
+        ExtractionReanalysisRequest request, Guid? executing, CancellationToken ct)
     {
         request = NormalizeReanalysis(request);
         var instruction = request.Instruction;
@@ -34,6 +38,7 @@ public sealed partial class ExtractionService
         {
             job = await FindAsync(db, access, id, ct);
             if (await ReanalysisReplayAsync(db, job, request.RequestKey, hash, ct) is { } replay) return replay;
+            await RequireIdleAsync(db, id, ct, executing);
             await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
@@ -59,7 +64,7 @@ public sealed partial class ExtractionService
         var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, request.AllowedSubjects.ToHashSet(),
             analyzed.Questions, sources, i => Payload.Identity($"reanalyze:{id:N}:{key:N}:{i}"));
         if (merged.Select(Payload.HashJson).SequenceEqual(snapshot.Questions.Select(q => Payload.HashJson(q.Question))))
-            return await RecordUnchangedAsync(access, job, request, hash, ct);
+            return await RecordUnchangedAsync(access, job, request, hash, executing, ct);
         var changedItems = snapshot.Questions.Where(q => q.ItemId is { } item && pendingItems.Contains(item)
                 && merged.Single(m => m.Id == q.Question.Id) is var next && Payload.HashJson(next) != Payload.HashJson(q.Question))
             .Select(q => (q.Question.Id, q.ItemId!.Value)).ToList();
@@ -67,7 +72,7 @@ public sealed partial class ExtractionService
         try
         {
             result = await ReviseCoreAsync(access, id, new(key, request.ExpectedVersion, instruction, merged, hash, analyzed.Model), null, ct,
-                pending: changedItems);
+                pending: changedItems, executing: executing);
         }
         catch (ExtractionException)
         {
@@ -107,7 +112,7 @@ public sealed partial class ExtractionService
     private const string UnchangedStatus = "Unchanged";
 
     private async Task<ExtractionReanalysisView> RecordUnchangedAsync(ExtractionAccess access, ExtractionJobEntity job,
-        ExtractionReanalysisRequest request, string hash, CancellationToken ct)
+        ExtractionReanalysisRequest request, string hash, Guid? executing, CancellationToken ct)
     {
         await using var jobLock = await SerializeJobAsync(job.Id, ct);
         await using var db = Open();
@@ -115,6 +120,7 @@ public sealed partial class ExtractionService
         await LockAsync(db, job.Id.ToString(), ct);
         var current = await FindAsync(db, access, job.Id, ct);
         if (await ReanalysisReplayAsync(db, current, request.RequestKey, hash, ct) is { } replay) return replay;
+        await RequireIdleAsync(db, job.Id, ct, executing);
         await EnsureKeyAvailableAsync(db, job.Id, request.RequestKey, ct);
         if (current.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         db.ExtractionProposals.Add(new() { Id = Guid.NewGuid(), JobId = job.Id, RequestKey = request.RequestKey, PayloadHash = hash,
