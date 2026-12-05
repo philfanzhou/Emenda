@@ -112,21 +112,13 @@ public sealed partial class ExtractionService(
                 var originals = new List<ExtractionSource>();
                 for (var i = 0; i < images.Count; i++)
                 {
-                    if (originals.Any(s => s.Sha256 == identity[i].Hash && s.ContentType == identity[i].ContentType)) continue;
-                    QuestionImage.Metadata metadata;
-                    try { metadata = QuestionImage.Inspect(images[i].Content, images[i].ContentType); }
-                    catch (Exception error) when (error is ArgumentException or ImageMagick.MagickException or InvalidDataException)
-                    { throw new ExtractionException("invalid_image"); }
-                    var sourceId = Guid.NewGuid();
-                    var extension = images[i].ContentType == "image/png" ? "png" : "jpg";
-                    // Only the assertion-verified images route omits the grade/source key. Never
-                    // enroll a student named in the legacy multipart fields.
-                    var path = grade is null && studentOriginals?.Enrolled(studentId) == true
+                    var input = identity[i];
+                    if (originals.Any(s => MatchesInput(s, input.Hash, input.ContentType))) continue;
+                    // Only the assertion-verified images route can enroll a shared original.
+                    string PathFor(Guid sourceId, string type) => grade is null && studentOriginals?.Enrolled(studentId) == true
                         ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Path
-                        : $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{extension}";
-                    originals.Add(new(sourceId, path,
-                        images[i].ContentType, images[i].Content.Length, identity[i].Hash,
-                        metadata.DisplayWidth, metadata.DisplayHeight, metadata.Orientation));
+                        : $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
+                    originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
                 }
                 var now = await NowAsync(db, ct);
                 // The colon keeps this internal key outside the caller-supplied key alphabet.
@@ -150,7 +142,7 @@ public sealed partial class ExtractionService(
         for (var i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
-            var index = identity.FindIndex(input => input.Hash == source.Sha256 && input.ContentType == source.ContentType);
+            var index = identity.FindIndex(input => MatchesInput(source, input.Hash, input.ContentType));
             sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
             if (sources[i] != source)
             {

@@ -150,7 +150,7 @@ public sealed partial class ExtractionService
     // No image ID means the POST may have completed remotely. Preserve the staging
     // record for replay instead of reporting a successful deletion or guessing a hold.
     private static IEnumerable<string> CleanupSourcePaths(IEnumerable<ExtractionSource> sources) => sources.Select(s =>
-        StudentOriginalReference.From(s.Path) is { Image: var image } && image == Guid.Empty
+        s.PendingTurn.HasValue || StudentOriginalReference.From(s.Path) is { Image: var image } && image == Guid.Empty
             ? throw new ExtractionException("original_attach_pending", 409) : s.Path);
 
     private static void RequireDeletionAccess(ExtractionAccess access)

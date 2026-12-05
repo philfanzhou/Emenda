@@ -2,6 +2,7 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed class ExtractionOptions
 {
+    public bool AutoOrientPages { get; set; } = true;
     public bool CleanupLegacyObjects { get; set; }
     public const string SectionName = "Emenda:Extraction";
     public bool Enabled { get; set; }

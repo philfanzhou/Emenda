@@ -30,6 +30,8 @@ public sealed partial class ExtractionService
         request = NormalizeReanalysis(request);
         var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "reanalyze", request });
+        request = request with { ExpectedVersion = await PrepareRevisionPagesAsync(id, request.ExpectedVersion,
+            new(access, request.RequestKey, hash, executing), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
         HashSet<Guid> protectedIds, pendingItems;
@@ -42,6 +44,7 @@ public sealed partial class ExtractionService
             await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
+            await RequireOrientedSupplementsAsync(db, id, ct);
             if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
             snapshot = await CurrentSnapshotAsync(db, job, ct);
             var itemIds = snapshot.Questions.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
@@ -59,7 +62,7 @@ public sealed partial class ExtractionService
         // The model runs without the job lock; publication rechecks the version and every pending item it changes.
         var sources = Sources(job);
         var analyzed = await AnalyzeRevisionAsync(job, sources, snapshot.Questions.Select(q => q.Question).ToList(),
-            ReanalysisGuidance + instruction, "all", [], ct);
+            ReanalysisGuidance + instruction, "all", [], ct, refreshLayout: true);
         var key = request.RequestKey;
         var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, request.AllowedSubjects.ToHashSet(),
             analyzed.Questions, sources, i => Payload.Identity($"reanalyze:{id:N}:{key:N}:{i}"));

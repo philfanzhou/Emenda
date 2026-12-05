@@ -105,6 +105,8 @@ if [ -n "${EMENDA_EXTRACTION_ENABLED:-}" ]; then
     optional+=(-e "Emenda__Extraction__Enabled=${EMENDA_EXTRACTION_ENABLED}"
                 -e "Emenda__Extraction__TutorBaseUrl=${EMENDA_TUTOR_BASE_URL}"
                 -e "Emenda__Extraction__TutorApiKey=${EMENDA_TUTOR_API_KEY}")
+    [ -n "${EMENDA_EXTRACTION_AUTO_ORIENT_PAGES:-}" ] &&
+        optional+=(-e "Emenda__Extraction__AutoOrientPages=${EMENDA_EXTRACTION_AUTO_ORIENT_PAGES}")
     [ -n "${EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS:-}" ] &&
         optional+=(-e "Emenda__Extraction__CleanupLegacyObjects=${EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS}")
 fi

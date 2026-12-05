@@ -141,6 +141,19 @@ public sealed partial class ExtractionService
         }
     }
 
+    private async Task<ExtractionCrop> StoreCropAsync(Guid jobId, Guid requestKey, ExtractionSource original,
+        ExtractionRegion region, CancellationToken ct)
+    {
+        var bytes = await VerifiedSourceAsync(original, ct);
+        var crop = QuestionImage.Crop(bytes, region.X0, region.Y0, region.X1, region.Y1);
+        if (crop.Bytes.Length > Rules.MaxCropBytes) throw new ExtractionException("crop_too_large", 413);
+        var hash = Payload.HashBytes(crop.Bytes);
+        var key = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{Payload.HashJson(region)}-{hash}.png";
+        await TrackObjectAsync(jobId, key, ct);
+        await StoreAsync(key, crop.Bytes, "image/png", ct);
+        return new ExtractionCrop(key, crop.Width, crop.Height, region.SourceId, region, crop.Bytes.LongLength, hash);
+    }
+
     private async Task<ExtractionSnapshot> BuildSnapshotAsync(Guid jobId, Guid requestKey,
         List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct)
     {
@@ -165,14 +178,7 @@ public sealed partial class ExtractionService
                     continue;
                 }
                 var original = sources.Single(s => s.Id == region.SourceId);
-                var bytes = await VerifiedSourceAsync(original, ct);
-                var crop = QuestionImage.Crop(bytes, region.X0, region.Y0, region.X1, region.Y1);
-                if (crop.Bytes.Length > Rules.MaxCropBytes) throw new ExtractionException("crop_too_large", 413);
-                var hash = Payload.HashBytes(crop.Bytes);
-                var key = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{Payload.HashJson(region)}-{hash}.png";
-                await TrackObjectAsync(jobId, key, ct);
-                await StoreAsync(key, crop.Bytes, "image/png", ct);
-                var created = new ExtractionCrop(key, crop.Width, crop.Height, region.SourceId, region, crop.Bytes.LongLength, hash);
+                var created = await StoreCropAsync(jobId, requestKey, original, region, ct);
                 crops.Add(created);
                 reusable.Add(region, created);
             }

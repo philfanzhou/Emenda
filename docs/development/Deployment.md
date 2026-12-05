@@ -6,10 +6,13 @@ optional admin console uses standard OIDC with SignaCore or another configured i
 runs in the default `Production` ASP.NET Core environment and keeps the dynamic caller file at
 `/app/data/emenda-callers.json`.
 
+The runtime image includes the Tesseract CLI and its `osd` language data for worksheet orientation. For a non-container installation, install both on the host and make `tesseract` available on the service process's PATH. PostgreSQL advisory locks limit simultaneous page checks and rotations to two across Emenda processes using the same database. See [Automatic extraction](../modules/AutomaticExtraction.md) for the fallback and image format rules.
+
 ## Configuration
 
 | Purpose | `start.sh` environment | Host configuration |
 |---|---|---|
+| Worksheet orientation detection (default enabled) | `EMENDA_EXTRACTION_AUTO_ORIENT_PAGES` | `Emenda:Extraction:AutoOrientPages` |
 | Dedicated PostgreSQL connection | `EMENDA_DB_CONNECTION` (required) | `ConnectionStrings:Emenda` |
 | Static caller credential | `EMENDA_API_KEY` (required) | `Emenda:Security:Callers:0:ApiKey` |
 | Stable caller name | `EMENDA_CALLER_NAME` (default `platform`) | `Emenda:Security:Callers:0:Name` |
@@ -28,6 +31,12 @@ runs in the default `Production` ASP.NET Core environment and keeps the dynamic 
 | Worksheet extraction | `EMENDA_EXTRACTION_ENABLED`; then `EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY` (required), `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` | `Emenda:Extraction:*` ([Automatic extraction](../modules/AutomaticExtraction.md)) |
 | Layout detection | `EMENDA_LAYOUT_ENABLED`; then `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY` (required), `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:*` ([StructaDoc](../Integration/StructaDoc.md)) |
 | Portal student assertions | `EMENDA_STUDENT_ASSERTION_ISSUER`; then `EMENDA_STUDENT_ASSERTION_AUDIENCE`, `EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE` (a PEM file; required), `EMENDA_STUDENT_ASSERTION_CALLER` (default the caller name) | `Emenda:Security:PortalStudentAssertions:0:*` ([Integration](../Integration/README.md)) |
+
+### Repair a stored worksheet
+
+Run `dotnet Emenda.Host.dll orient-extraction <job-id> <expected-version>` with the target environment's normal Emenda configuration. The command handles one idle completed or failed job. It also examines completed supplements. It uses the same confidence threshold, concurrency limit and encoder as the extraction worker. It keeps stable source links, stages corrected objects and thumbnails, then switches metadata and transforms existing question regions in one transaction. It preserves prior judgments and reviewer decisions.
+
+For Emenda-owned sources, retirement checks other live references, deletes every S3 version of the old key and its display variants, and verifies removal. Retry the same command after a storage interruption or a pending-cleanup response. Student-owned content uses the owner's attach/release protocol. Other owners' references keep shared bytes alive. The command does not initiate a historical bulk scan.
 
 ### Optional Student-managed originals
 

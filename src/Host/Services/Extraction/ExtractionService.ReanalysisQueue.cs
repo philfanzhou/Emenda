@@ -17,6 +17,14 @@ public sealed partial class ExtractionService
     private sealed record QueuedInstruction(ExtractionAccess Access, ExtractionReanalysisRequest? Request,
         Guid? QuestionId = null, ExtractionAdjustmentRequest? Adjustment = null);
 
+    private static Task<bool> HasQueuedSupplementAsync(MistakeDbContext db, Guid id, CancellationToken ct) =>
+        db.ExtractionSupplements.AnyAsync(s => s.JobId == id && s.Status == "Queued", ct);
+
+    private static async Task RequireOrientedSupplementsAsync(MistakeDbContext db, Guid id, CancellationToken ct)
+    {
+        if (await HasQueuedSupplementAsync(db, id, ct)) throw new ExtractionException("processing_in_progress", 409);
+    }
+
     private static async Task RequireIdleAsync(MistakeDbContext db, Guid jobId, CancellationToken ct, Guid? executing = null)
     {
         if (await ActiveCorrections(db).AnyAsync(p => p.JobId == jobId && p.Id != executing, ct))
@@ -110,7 +118,7 @@ public sealed partial class ExtractionService
             var lockKey = Payload.LockKey($"reanalysis-worker:{id:N}");
             if (!await ownership.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock({lockKey}) AS \"Value\"").SingleAsync(ct)) continue;
             var row = await pending.SingleOrDefaultAsync(p => p.Id == id, ct);
-            if (row is null) continue;
+            if (row is null || await HasQueuedSupplementAsync(db, row.JobId, ct)) continue;
             var work = Payload.Read<QueuedInstruction>(row.RequestJson!);
             var prefix = work.QuestionId.HasValue ? AdjustmentPrefix : ReanalysisPrefix;
             row.Status = prefix + "Running";

@@ -88,7 +88,7 @@ public sealed partial class ExtractionService
 
     private static async Task PublishRevisionAsync(MistakeDbContext db, ExtractionJobEntity job,
         ExtractionSnapshot snapshot, ExtractionSnapshot? prior, Guid requestKey, string payloadHash,
-        string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null)
+        string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null, bool geometryOnly = false)
     {
         var now = await NowAsync(db, ct);
         var current = await db.ExtractionQuestions.Where(q => q.JobId == job.Id).ToListAsync(ct);
@@ -111,6 +111,26 @@ public sealed partial class ExtractionService
             var changed = old is null || !row.Active || Payload.HashJson(old.Question) != Payload.HashJson(proposed.Question);
             row.Active = true;
             MistakeItemEntity? item = row.ItemId is { } itemId ? items.GetValueOrDefault(itemId) : null;
+            if (geometryOnly && old is not null)
+            {
+                if (item is not null && !old.Images.SequenceEqual(proposed.Images))
+                {
+                    var paths = old.Images.Zip(proposed.Images).Where(pair => pair.First.Path != pair.Second.Path)
+                        .DistinctBy(pair => pair.First.Path).ToDictionary(pair => pair.First.Path);
+                    var originals = Sources(job).ToDictionary(s => s.Id);
+                    item.SourceRegions = item.SourceRegions.Select(region =>
+                    {
+                        if (!paths.TryGetValue(region.SourceImagePath, out var pair)) return region;
+                        var crop = pair.First;
+                        var turn = originals[crop.SourceId].UploadRotation!.Degrees;
+                        return new SourceRegionEntry { SourceImagePath = pair.Second.Path,
+                            BoundingBox = region.BoundingBox is { } box ? RotateBox(box, crop.Width, crop.Height, turn) : null };
+                    }).ToList();
+                    item.UpdatedAt = now;
+                }
+                published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });
+                continue;
+            }
             var collected = Rules.Collected(proposed.Question);
             // A question published unknown before unknown ones were collected has no crops yet, and its item, if any, was
             // rejected only because of that judgment. The first revision that rebuilds the snapshot creates or reopens the
