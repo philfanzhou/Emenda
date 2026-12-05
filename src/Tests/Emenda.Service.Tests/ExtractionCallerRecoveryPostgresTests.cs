@@ -28,7 +28,8 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         ExtractionJobFixture.AddSucceededJob(db, Guid.NewGuid(), "caller:school");
         ExtractionJobFixture.AddSucceededJob(db, Guid.NewGuid(), "caller:a" + (char)92 + "u002Bb");
         await db.SaveChangesAsync();
-        var school = await RetainedAsync(db, "school");
+        var extractionQuestionId = Guid.NewGuid();
+        var school = await RetainedAsync(db, "school", extractionQuestionId);
         var escaped = await RetainedAsync(db, "a+b");
         var unknown = await RetainedAsync(db, "ghost");
         var updatedAt = await db.MistakeItems.AsNoTracking().OrderBy(i => i.Id).Select(i => i.UpdatedAt).ToListAsync();
@@ -45,7 +46,10 @@ public sealed class ExtractionCallerRecoveryPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(24, upgraded.FromVersion);
-        Assert.Equal(32, upgraded.ToVersion);
+        Assert.Equal(33, upgraded.ToVersion);
+        var retained = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == school);
+        Assert.Null(retained.QuestionId);
+        Assert.Equal(extractionQuestionId, JsonSerializer.Deserialize<JsonElement>(retained.SourceDetail!).GetProperty("questionId").GetGuid());
         Assert.Equal("school", await CallerAsync(db, school));
         // A name the database cannot hash exactly is never compared, so the a+b row is not handed to that other caller;
         // it stays NULL and stays visible through the receipt.
@@ -70,7 +74,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         Assert.Equal(25, (await DatabaseInitializer.UpgradeToTargetAsync(db)).FromVersion);
     }
 
-    private static async Task<Guid> RetainedAsync(MistakeDbContext db, string caller)
+    private static async Task<Guid> RetainedAsync(MistakeDbContext db, string caller, Guid? questionId = null)
     {
         var job = Guid.NewGuid();
         db.ExtractionDeletions.Add(new()
@@ -80,7 +84,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         });
         var item = new MistakeItemEntity
         {
-            Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = $"extract:{job:N}", ReviewStatus = 2,
+            Id = Guid.NewGuid(), QuestionId = questionId?.ToString("D"), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = $"extract:{job:N}", ReviewStatus = 2,
             SourceRegions = [new() { SourceImagePath = $"mistakes/extractions/{job:N}/retained/crop.png" }],
             CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
         };

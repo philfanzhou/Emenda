@@ -35,7 +35,7 @@ Emenda 现在有两条错题来源，都由 Ruoyu Portal 发起：
 | 字段 | 上传提取 | 答疑采集 | 平台时代遗留 |
 |---|---|---|---|
 | `source_upload_id` | `extract:{jobId:N}` | `''` | 旧上传 ID |
-| `question_id` | 提取题目 ID | **NULL**（题目 ID 只在 `conversation_source.questionId`） | 旧值 |
+| `question_id` | 提取题目 ID（v33 起移到 `source_detail.questionId`，本列留给题库关联） | **NULL**（题目 ID 只在 `conversation_source.questionId`） | 旧值 |
 | `analysis_snapshot` | `{statement, studentAnswer, referenceAnswer, explanation, evidence, sourceVersion}`，任务删除后还会被塞入 `retainedFiles` 清单 | NULL | NULL |
 | `conversation_source` | NULL | 完整 `ConversationQuestionSnapshot`（题干、作答、证据、参考答案、知识点、原文、图片、attempts、模型分析） | NULL |
 | `conversation_caller` | NULL（调用方要从 `extraction_job.caller` 或 `extraction_deletion.owner_hash` 反查） | 调用方名 | NULL |

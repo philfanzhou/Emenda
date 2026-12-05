@@ -14,7 +14,7 @@
 | `reviewer_id` | `VARCHAR(36)` | NULL | — | 审核人ID |
 | `reviewed_at` | `TIMESTAMPTZ` | NULL | — | 审核时间 |
 | `root_cause` | `TEXT` | NULL | — | 错误根因（AI 生成，老师审核时可修改） |
-| `question_id` | `VARCHAR(36)` | NULL | — | 关联的题目ID |
+| `question_id` | `VARCHAR(36)` | NULL | — | 题库题目 ID；关联前为 NULL |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NULL, ConcurrencyCheck | — | 最后更新时间，乐观并发控制 |
 | `source_kind` | `TEXT` | NOT NULL, CHECK | — | 来源：`extraction` / `legacy`（`conversation` 已在 v31 下线） |
@@ -27,7 +27,7 @@ v26（阶段 C）起这四列就是错题来源的唯一记录：旧列 `analysi
 `MistakeSource` 写入它独有的部分（分析文字和保留文件），`MistakeMaterializer` 在每次 EF 保存时补全其余部分：
 `extraction`/`legacy`、提取任务及其调用方、`source_detail` 的任务字段，以及与 `source_regions` 一一对应的 `content.images`。
 任务已删除的提取错题，`source_caller` 由 v25 迁移从删除回执的 `owner_hash` 反查；反查不到时为 NULL。
-`source_detail`：提取为 `{ jobId, questionId, sourceVersion, retainedFiles }`（有分析时才有 `sourceVersion`，
+`source_detail`：提取为 `{ jobId, questionId, sourceVersion, retainedFiles }`（其中 `questionId` 是提取任务内部题目 ID，有分析时才有 `sourceVersion`，
 任务删除后才有 `retainedFiles`）。
 `content` 的结构：
 

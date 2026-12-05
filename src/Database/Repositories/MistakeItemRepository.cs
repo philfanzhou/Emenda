@@ -47,13 +47,12 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     /// <summary>
     /// Extraction items (including retained items after job deletion) keep the identity their source
-    /// assigned: their student, source, question and image regions. Corrections go through the
+    /// assigned: their student, source and image regions. Corrections go through the
     /// extraction revision API.
     /// </summary>
     private async Task EnsureIdentityAsync(MistakeItemEntity stored, MistakeItemModel proposed, CancellationToken ct)
     {
         if ((proposed.StudentId != stored.StudentId || proposed.SourceUploadId != stored.SourceUploadId
-             || proposed.QuestionId != stored.QuestionId
              || !SameRegions(MapSourceRegions(proposed.SourceRegions), stored.SourceRegions))
             && (stored.SourceKind == MistakeSource.Extraction
                 || await _dbContext.ExtractionQuestions.AnyAsync(q => q.ItemId == stored.Id, ct)))

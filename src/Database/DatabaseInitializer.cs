@@ -53,6 +53,7 @@ public static partial class DatabaseInitializer
         ReleaseQuestionBinding.MigrationId,
         ConversationRemovalSchema.Migration,
         ManagedLegacyImageSchema.Migration,
+        SeparateCatalogQuestionId.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;

@@ -117,7 +117,7 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.Equal(q13.Question.Regions, again.Question.Regions);
         Assert.True(await db.Files.ObjectExistsAsync(Assert.Single(again.Images).Path), "recropped from the retained original");
         await using var context = db.CreateContext();
-        var item = await context.MistakeItems.SingleAsync(i => i.QuestionId == again.Question.Id.ToString("D"));
+        var item = await context.MistakeItems.SingleAsync(i => i.Id == again.ItemId);
         Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
         Assert.Equal(2, await context.MistakeItems.CountAsync());
     }

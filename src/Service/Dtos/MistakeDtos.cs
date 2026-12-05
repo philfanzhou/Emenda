@@ -103,6 +103,7 @@ public class ReviewMistakeItemResponse
 
 public class UpdateMistakeItemRequest
 {
+    public string? QuestionId { get; set; }
     public string Id { get; set; } = string.Empty;
     public string StudentId { get; set; } = string.Empty;
     public int Subject { get; set; }

@@ -54,7 +54,16 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         Assert.Empty((await DataAsync(await foreign.GetAsync($"/api/mistakes/by-upload/{item.SourceUploadId}")))
             .GetProperty("items").EnumerateArray());
 
-        Assert.Equal(HttpStatusCode.NotFound, (await foreign.PutAsJsonAsync(route, new { grade = 5 })).StatusCode);
+        var catalogId = Guid.NewGuid().ToString("D");
+        Assert.Equal(string.Empty, detail.GetProperty("questionId").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await foreign.PutAsJsonAsync(route, new { questionId = catalogId })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(route, new { questionId = new string('a', 37) })).StatusCode);
+        foreach (var id in new[] { catalogId, catalogId, "", null })
+        {
+            var linked = await DataAsync(await owner.PutAsJsonAsync(route, new { questionId = id }));
+            Assert.Equal(catalogId, linked.GetProperty("questionId").GetString());
+        }
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PutAsJsonAsync(route, new { questionId = "another-id" })).StatusCode);
         var deniedDelete = await DataAsync(await foreign.DeleteAsync(route));
         Assert.False(deniedDelete.GetProperty("success").GetBoolean());
 
@@ -67,7 +76,11 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
             .GetProperty("content").GetProperty("statement").GetString());
 
         await using var db = database.CreateContext();
-        Assert.Equal(Student, (await db.MistakeItems.SingleAsync()).StudentId);
+        var stored = await db.MistakeItems.SingleAsync();
+        Assert.Equal(Student, stored.StudentId);
+        Assert.Equal(catalogId, stored.QuestionId);
+        Assert.Equal(JsonSerializer.Deserialize<JsonElement>(item.SourceDetail!).GetProperty("questionId").GetGuid(),
+            JsonSerializer.Deserialize<JsonElement>(stored.SourceDetail!).GetProperty("questionId").GetGuid());
         Assert.Single(await db.ProcessLogs.ToListAsync());
     }
 
@@ -93,7 +106,7 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var item = await SeedAsync(database, archived, "caller:http-tests");
-        foreach (var field in new[] { "student", "upload", "question", "path", "bounds" })
+        foreach (var field in new[] { "student", "upload", "path", "bounds" })
         {
             await using var db = database.CreateContext();
             db.CallerScope = "http-tests";
@@ -103,13 +116,29 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
             {
                 case "student": proposed.StudentId = "retargeted-student"; break;
                 case "upload": proposed.SourceUploadId = "legacy-upload"; break;
-                case "question": proposed.QuestionId = Guid.NewGuid().ToString("D"); break;
                 case "path": proposed.SourceRegions[0].SourceImagePath = "foreign/crop.png"; break;
                 case "bounds": proposed.SourceRegions[0].BoundingBox!.X2++; break;
             }
             var error = await Assert.ThrowsAsync<MistakeConflictException>(() => repository.UpdateAsync(proposed));
             Assert.Equal("source_managed", error.Code);
         }
+    }
+
+    [Fact]
+    public async Task ConcurrentCatalogWritebackCannotReplaceTheWinningLink()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var item = await SeedAsync(database, false, "caller:http-tests");
+        await using var first = database.CreateContext();
+        await using var stale = database.CreateContext();
+        var firstService = new MistakeDomainService(new MistakeItemRepository(first), new ProcessLogRepository(first), new UnitOfWork(first));
+        var staleService = new MistakeDomainService(new MistakeItemRepository(stale), new ProcessLogRepository(stale), new UnitOfWork(stale));
+        await staleService.GetMistakeItemAsync(item.Id);
+        await firstService.UpdateMistakeItemPartialAsync(item.Id, questionId: "first");
+        var conflict = await Assert.ThrowsAsync<MistakeConflictException>(() =>
+            staleService.UpdateMistakeItemPartialAsync(item.Id, questionId: "second"));
+        Assert.Equal("item_changed", conflict.Code);
+        Assert.Equal("first", (await stale.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == item.Id)).QuestionId);
     }
 
     [Fact]
@@ -143,7 +172,7 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         var item = new MistakeItemEntity
         {
             StudentId = Student, Subject = 2, Grade = 3, SourceUploadId = $"extract:{jobId:N}",
-            QuestionId = questionId.ToString("D"), ReviewStatus = (int)ReviewStatus.Confirmed,
+            SourceDetail = JsonSerializer.Serialize(new { questionId }), ReviewStatus = (int)ReviewStatus.Confirmed,
             SourceRegions = [new() { SourceImagePath = $"mistakes/extractions/{jobId:N}/versions/crop.png",
                 BoundingBox = new() { X1 = 0, Y1 = 0, X2 = 100, Y2 = 100 } }]
         };

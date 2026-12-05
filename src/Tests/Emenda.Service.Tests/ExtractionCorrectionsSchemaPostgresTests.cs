@@ -45,7 +45,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
         await db.SaveChangesAsync();
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(19, upgraded.FromVersion);
-        Assert.Equal(32, upgraded.ToVersion);
+        Assert.Equal(33, upgraded.ToVersion);
         db.ChangeTracker.Clear();
         Assert.Equal(source, JsonSerializer.Deserialize<List<ExtractionSource>>((await db.ExtractionJobs.SingleAsync()).SourcesJson, json)!.Single());
         Assert.Null((await db.ExtractionJobs.SingleAsync()).CandidateJson);
@@ -85,9 +85,10 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
         foreach (var item in new[] { recoverable, orphan, incomplete, inactive })
         {
             var source = item == orphan ? orphanSource : jobSource;
+            var storedQuestionId = item == inactive ? "existing-catalog-id" : item.QuestionId.ToString();
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO mistake_item(id, student_id, subject, grade, source_upload_id, question_id, source_regions, review_status, root_cause, created_at)
-                VALUES ({item.Id}, 's', 2, 4, {source}, {item.QuestionId.ToString()}, '[]'::jsonb, 2, 'Kept reviewer note', now())
+                VALUES ({item.Id}, 's', 2, 4, {source}, {storedQuestionId}, '[]'::jsonb, 2, 'Kept reviewer note', now())
                 """);
             if (item != orphan) db.ExtractionQuestions.Add(new() { Id = item.QuestionId, JobId = jobId, ItemId = item.Id, Active = item != inactive });
         }
@@ -117,11 +118,15 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(21, upgraded.FromVersion);
-        Assert.Equal(32, upgraded.ToVersion);
+        Assert.Equal(33, upgraded.ToVersion);
         var items = await db.MistakeItems.AsNoTracking().ToDictionaryAsync(item => item.Id);
         var recovered = items[recoverable.Id];
         Assert.Equal(jobSource, recovered.SourceUploadId);
-        Assert.Equal(recoverable.QuestionId.ToString(), recovered.QuestionId);
+        Assert.Null(recovered.QuestionId);
+        Assert.Equal(recoverable.QuestionId, JsonSerializer.Deserialize<JsonElement>(recovered.SourceDetail!).GetProperty("questionId").GetGuid());
+        Assert.Null(items[orphan.Id].QuestionId);
+        Assert.Equal("existing-catalog-id", items[inactive.Id].QuestionId);
+        Assert.Equal(inactive.QuestionId, JsonSerializer.Deserialize<JsonElement>(items[inactive.Id].SourceDetail!).GetProperty("questionId").GetGuid());
         Assert.Equal("Kept reviewer note", recovered.RootCause);
         Assert.Equal(2, recovered.ReviewStatus);
         // v26 kept the analysis exactly; it now lives in content and source_detail.

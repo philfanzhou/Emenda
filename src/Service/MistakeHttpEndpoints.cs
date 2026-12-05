@@ -130,7 +130,8 @@ public static partial class MistakeHttpEndpoints
                 studentId: string.IsNullOrWhiteSpace(request.StudentId) ? null : request.StudentId,
                 subject: request.Subject > 0 ? request.Subject : null,
                 grade: request.Grade > 0 ? request.Grade : null,
-                sourceRegions: sourceRegions);
+                sourceRegions: sourceRegions,
+                questionId: request.QuestionId);
 
             if (updatedItem == null)
                 return MistakeHttpResponse.NotFound("错题条目不存在");

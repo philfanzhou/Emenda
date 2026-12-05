@@ -1,5 +1,9 @@
 # 迁移历史
 
+## 20261205000000_SeparateCatalogQuestionId
+
+v33 将提取错题的提取题目 ID 保存在 `source_detail.questionId`。迁移用现存任务的题目绑定或错题保留的提取明细核对旧值，相符时清空 `mistake_item.question_id`，供题库回写。其他来源的题库关联保留。
+
 ## 20261204000000_ManagedLegacyImages
 
 Schema v32 新增 `managed_legacy_image` 和错题引用触发器。已有题目及其共享桶路径保持原样。迁移前会检查既有区域是否已经使用新保留的 `emenda-image:` 标识前缀，发现冲突会回滚升级。v32 沿用 v31 的单向升级约定。EF 按迁移分别提交事务，降级请求会在 v32 拒绝，保留登记表、历史和引用触发器。需要回退时，使用配套的升级前备份。部署和验收步骤见[旧题图片托管与回收](../operations/legacy-image-ownership.md)。

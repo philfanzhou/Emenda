@@ -156,7 +156,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         MistakeHttpContract.ValidateResponse("GET", detailRoute, (int)pendingResponse.StatusCode, pendingEnvelope.RootElement);
         Assert.Equal((int)ReviewStatus.PendingReview, pending.GetProperty("reviewStatus").GetInt32());
         Assert.Equal($"extract:{job.Id:N}", pending.GetProperty("sourceUploadId").GetString());
-        Assert.Equal(target.Question.Id.ToString("D"), pending.GetProperty("questionId").GetString());
+        Assert.Equal(string.Empty, pending.GetProperty("questionId").GetString());
         AssertAnalysis(pending.GetProperty("content"), "1 + 1 = ?", "3", "2",
             "Add one and one", "Actual attempt is 3 rather than 2");
         await AssertAnalysisVersionAsync(database, target.ItemId!.Value, 1);
@@ -171,11 +171,15 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             await db.SaveChangesAsync();
         }
         var route = $"/api/intake/extractions/{job.Id}/questions/{target.Question.Id}";
+        var catalogId = Guid.NewGuid().ToString("D");
+        var linked = await DataAsync<JsonElement>(await caller.PutAsJsonAsync(detailRoute, new { questionId = catalogId }));
+        Assert.Equal(catalogId, linked.GetProperty("questionId").GetString());
         var originalReview = new ExtractionReviewRequest(job.Version, target.ItemId!.Value,
             (int)ReviewStatus.Confirmed, "teacher", null);
         using var reviewed = await caller.PostAsJsonAsync(route + "/review", originalReview);
         Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
         var confirmed = await DataAsync<JsonElement>(await caller.GetAsync(detailRoute));
+        Assert.Equal(catalogId, confirmed.GetProperty("questionId").GetString());
         Assert.Equal((int)ReviewStatus.Confirmed, confirmed.GetProperty("reviewStatus").GetInt32());
         Assert.Equal("", confirmed.GetProperty("rootCause").GetString());
         Assert.Equal(pending.GetProperty("content").GetRawText(), confirmed.GetProperty("content").GetRawText());

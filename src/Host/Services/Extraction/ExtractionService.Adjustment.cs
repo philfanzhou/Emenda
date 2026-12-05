@@ -93,7 +93,8 @@ public sealed partial class ExtractionService
         var item = (await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item WHERE id = {itemId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).SingleOrDefault();
         if (item is null || item.StudentId != job.StudentId || item.SourceUploadId != $"extract:{job.Id:N}"
-            || item.QuestionId != questionId.ToString("D") || item.Subject != target.Question.Subject)
+            || item.Subject != target.Question.Subject
+            || !await db.ExtractionQuestions.AnyAsync(q => q.JobId == job.Id && q.Id == questionId && q.ItemId == itemId && q.Active, ct))
             throw new ExtractionException("item_binding_conflict", 409);
         if (item.ReviewStatus != (int)ReviewStatus.PendingReview) throw new ExtractionException("review_conflict", 409);
     }
