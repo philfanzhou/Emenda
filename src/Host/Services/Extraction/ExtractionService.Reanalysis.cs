@@ -23,12 +23,8 @@ public sealed partial class ExtractionService
     public async Task<ExtractionReanalysisView> ReanalyzeAsync(ExtractionAccess access, Guid id,
         ExtractionReanalysisRequest request, CancellationToken ct = default)
     {
-        var instruction = request?.Instruction?.Trim();
-        if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 1
-            || string.IsNullOrEmpty(instruction) || instruction.Length > 2000
-            || request.AllowedSubjects is not { Count: > 0 } || request.AllowedSubjects.Any(s => s is < 1 or > 9))
-            throw new ExtractionException("invalid_request");
-        request = request with { Instruction = instruction, AllowedSubjects = request.AllowedSubjects.Distinct().Order().ToList() };
+        request = NormalizeReanalysis(request);
+        var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "reanalyze", request });
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
@@ -81,6 +77,16 @@ public sealed partial class ExtractionService
         }
         await CollectJobAsync(id, ct);
         return new(id, job.StudentId, key, result.Version);
+    }
+
+    private static ExtractionReanalysisRequest NormalizeReanalysis(ExtractionReanalysisRequest request)
+    {
+        var instruction = request?.Instruction?.Trim();
+        if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 1
+            || string.IsNullOrEmpty(instruction) || instruction.Length > 2000
+            || request.AllowedSubjects is not { Count: > 0 } || request.AllowedSubjects.Any(s => s is < 1 or > 9))
+            throw new ExtractionException("invalid_request");
+        return request with { Instruction = instruction, AllowedSubjects = request.AllowedSubjects.Distinct().Order().ToList() };
     }
 
     private static async Task<ExtractionReanalysisView?> ReanalysisReplayAsync(MistakeDbContext db, ExtractionJobEntity job,

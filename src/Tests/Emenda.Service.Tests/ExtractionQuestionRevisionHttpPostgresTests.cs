@@ -431,6 +431,28 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal(QuestionState(job.Questions), QuestionState(read.Questions));
     }
 
+    [Fact]
+    public async Task ReanalysisAdmissionRouteReturns202AndListTracksTheOriginalUpload()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var caller = Caller(factory);
+        var job = await SeedAsync(factory, database);
+        var route = $"/api/intake/extractions/{job.Id}/reanalysis-requests";
+        var request = new ExtractionReanalysisRequest(Guid.NewGuid(), job.Version, ExtractionHostFixture.ControlledAnalysis.NothingToChange, [2]);
+        using var invalid = await caller.PostAsJsonAsync(route, request with { Instruction = "   " });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var accepted = await caller.PostAsJsonAsync(route, request);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var receipt = await DataAsync<ExtractionReanalysisAdmission>(accepted);
+        Assert.Equal(new(job.Id, job.StudentId, request.RequestKey, "Queued"), receipt);
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedReanalysisAsync(default);
+        var list = await DataAsync<List<ExtractionJobView>>(await caller.GetAsync($"/api/intake/extractions?studentId={job.StudentId}"));
+        var row = Assert.Single(list);
+        Assert.Equal((job.Id, job.Version, "Succeeded"), (row.Id, row.Version, row.ReanalysisStatus));
+    }
+
     private static HttpClient Caller(ExtractionHostFixture factory)
     {
         var client = factory.CreateClient(new() { AllowAutoRedirect = false });
