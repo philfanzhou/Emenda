@@ -134,7 +134,7 @@ public sealed partial class ExtractionService
 
                 inputs.Add(AnalysisSource(source, regions));
             }
-            analyzed = await analysis.AnalyzeAsync(new(job.Grade, inputs), ct);
+            analyzed = await analysis.AnalyzeAsync(new(job.Grade, inputs) { ExtractionJobId = job.Id }, ct);
             if (string.IsNullOrWhiteSpace(analyzed.Model) || analyzed.Model.Length > 128)
                 throw new ExtractionException("invalid_analysis_response", 502);
             analyzed = analyzed with { Questions = analyzed.Questions.Select((q, index) =>

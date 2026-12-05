@@ -152,7 +152,7 @@ public sealed partial class ExtractionService
         var inputs = new List<QuestionAnalysisImage>();
         foreach (var source in sources)
             inputs.Add(AnalysisSource(source, regions.Where(r => r.SourceId == source.Id).ToList()));
-        return await analysis.AnalyzeAsync(new(job.Grade, inputs) { Revision = new(instruction, scope, context) }, ct);
+        return await analysis.AnalyzeAsync(new(job.Grade, inputs) { ExtractionJobId = job.Id, Revision = new(instruction, scope, context) }, ct);
     }
 
     public async Task<List<ExtractionProposalView>> ListProposalsAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)

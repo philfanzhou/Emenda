@@ -149,6 +149,7 @@ public sealed record QuestionAnalysisRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Grade,
     List<QuestionAnalysisImage> Images)
 {
+    [JsonIgnore] public Guid? ExtractionJobId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public QuestionAnalysisRevision? Revision { get; init; }
 }

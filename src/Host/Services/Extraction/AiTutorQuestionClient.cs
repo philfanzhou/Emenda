@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace Emenda.Host.Services.Extraction;
 
-public sealed class AiTutorQuestionClient(HttpClient client, IOptions<ExtractionOptions> options) : IQuestionAnalysisClient
+public sealed class AiTutorQuestionClient(HttpClient client, IOptions<ExtractionOptions> options, ILogger<AiTutorQuestionClient> logger) : IQuestionAnalysisClient
 {
     private const int ResponseLimit = 2 * 1024 * 1024;
     // Serialized bytes are sent only as HTTP JSON, never embedded in HTML.
@@ -32,21 +32,34 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.OperationTimeoutSeconds));
         using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(settings.TutorBaseUrl), "/api/v1/problems/analyze-images"));
+        var requestId = Guid.NewGuid();
+        message.Headers.Add("X-Request-Id", requestId.ToString());
+        if (request.ExtractionJobId is Guid jobId)
+            message.Headers.Add("X-Emenda-Job-Id", jobId.ToString());
+        logger.LogInformation("Starting ai-tutor analysis for job {JobId}, request {RequestId}, pages {PageCount}",
+            request.ExtractionJobId, requestId, request.Images.Count);
         message.Headers.Add("X-Emenda-Analysis-Key", settings.TutorApiKey);
         message.Content = new WorksheetOriginalContent(request, Json);
         message.Content.Headers.ContentType = new("application/x-ndjson");
         try
         {
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge)
-                throw new ExtractionException("analysis_request_too_large", 413);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new ExtractionException(response.StatusCode switch
+            {
+                var upstreamCode = response.Headers.TryGetValues("X-Analysis-Error-Code", out var values) ? values.FirstOrDefault() : null;
+                if (upstreamCode is not { Length: > 0 and <= 64 } || !upstreamCode.All(c => c is >= 'A' and <= 'Z' or '_'))
+                    upstreamCode = null;
+                logger.LogWarning("ai-tutor failed for job {JobId}, request {RequestId}, HTTP {StatusCode}, upstream code {UpstreamCode}",
+                    request.ExtractionJobId, requestId, (int)response.StatusCode, upstreamCode);
+                throw response.StatusCode switch
                 {
-                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "analysis_credentials_rejected",
-                    HttpStatusCode.TooManyRequests => "analysis_rate_limited",
-                    _ => "analysis_provider_unavailable"
-                }, 503);
+                    HttpStatusCode.RequestEntityTooLarge => new ExtractionException("analysis_request_too_large", 413),
+                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new ExtractionException("analysis_credentials_rejected", 503),
+                    HttpStatusCode.TooManyRequests => new ExtractionException("analysis_rate_limited", 503),
+                    HttpStatusCode.BadGateway when upstreamCode == "INVALID_ANALYSIS_RESPONSE" => new ExtractionException("invalid_analysis_response", 502),
+                    _ => new ExtractionException("analysis_provider_unavailable", 503)
+                };
+            }
             if (response.RequestMessage?.RequestUri != message.RequestUri)
                 throw new ExtractionException("analysis_redirect_rejected", 503);
             var contentType = response.Content.Headers.ContentType;
