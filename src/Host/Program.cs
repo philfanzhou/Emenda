@@ -244,6 +244,17 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+if (args.FirstOrDefault() == "orient-extraction")
+{
+    if (args.Length != 3 || !Guid.TryParse(args[1], out var jobId) || !int.TryParse(args[2], out var version) || version < 0)
+        throw new ArgumentException("Usage: orient-extraction <job-id> <expected-version>");
+    using var scope = app.Services.CreateScope();
+    var service = scope.ServiceProvider.GetRequiredService<Emenda.Host.Services.Extraction.ExtractionService>();
+    var count = await service.CorrectStoredOrientationAsync(jobId, version, CancellationToken.None);
+    Console.WriteLine($"Job {jobId:D}: {count} stored page(s) replaced and retired.");
+    return;
+}
+
 // Product callers present a per-caller credential; health, contract and
 // root endpoints stay anonymous.
 app.UseMiddleware<ProductCallerAuthenticationMiddleware>();

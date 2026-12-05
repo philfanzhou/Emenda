@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Emenda.Database;
+using Emenda.Common.Oss;
 using Emenda.Domain.Models;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Layout;
@@ -541,6 +542,73 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.Empty(analyzer.Requests);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task QueuedRevisionRechecksStoredPagesAndStopsOnConflictingLayout(bool singleQuestion, bool conflict)
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var analyzer = new Analyzer();
+        var layout = new LayoutClient();
+        var service = Service(db, analyzer, layout);
+        var job = await Completed(service);
+        var first = job.Sources[0];
+        var target = job.Questions[0];
+        var key = Guid.NewGuid();
+        await using (var edit = db.CreateContext())
+        {
+            var row = await edit.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
+            // The stored page already has a prior correction and no unfinished turn.
+            row.SourcesJson = Payload.Serialize(job.Sources.Select(s => s.Id != first.Id ? s : s with {
+                OrientationChecked = true, UploadRotation = new(first.Sha256, first.ContentType, 90) }));
+            await edit.SaveChangesAsync();
+        }
+        var checkedPages = new List<string>();
+        service = Service(db, analyzer, layout, (bytes, _) =>
+        {
+            var digest = Payload.HashBytes(bytes);
+            checkedPages.Add(digest);
+            return Task.FromResult(digest == first.Sha256 ? 270 : 0);
+        });
+        layout.Calls = 0;
+        layout.ReportConflict = conflict;
+        analyzer.Revise = questions => [questions[0] with { Explanation = "Rechecked upright page" }];
+        async Task<string> Submit() => singleQuestion
+            ? (await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id,
+                new(key, job.Version, target.ItemId!.Value, "Check this answer."))).Status
+            : (await service.QueueReanalysisAsync(Caller, job.Id, new(key, job.Version, "Check this answer.", Math))).Status;
+
+        Assert.Equal("Queued", await Submit());
+        Assert.Empty(checkedPages);
+        Assert.Equal(0, layout.Calls);
+        await service.RunQueuedReanalysisAsync(default);
+        var result = await service.GetAsync(Caller, job.Id);
+        Assert.Equal(conflict ? "Failed" : "Succeeded", result.ReanalysisStatus);
+        Assert.Equal(job.Sources.Select(s => s.Sha256), checkedPages);
+        Assert.Equal(conflict ? 1 : job.Sources.Count, layout.Calls);
+        Assert.Equal((first.Height, first.Width), (result.Sources[0].Width, result.Sources[0].Height));
+        Assert.Equal(job.Sources[1].Sha256, result.Sources[1].Sha256);
+        Assert.False(await db.Files.ObjectExistsAsync(first.Path));
+        Assert.Equal(target.ItemId, result.Questions[0].ItemId);
+        Assert.Equal(conflict ? target.Question.Explanation : "Rechecked upright page", result.Questions[0].Question.Explanation);
+        if (conflict)
+        {
+            Assert.Empty(analyzer.Requests);
+            await using var read = db.CreateContext();
+            Assert.Equal("layout_geometry_conflict", (await read.ExtractionProposals.SingleAsync(p => p.RequestKey == key)).ErrorCode);
+        }
+        else
+        {
+            var ai = Assert.Single(analyzer.Requests);
+            Assert.Equal((first.Height, first.Width), (ai.Images[0].Width, ai.Images[0].Height));
+            Assert.All(ai.Images, image => Assert.Single(image.Regions));
+        }
+        Assert.Equal(result.ReanalysisStatus, await Submit());
+        Assert.Equal(result.Version, (await service.GetAsync(Caller, job.Id)).Version);
+    }
+
     private static async Task Confirm(PostgresTestDatabase db, Guid itemId)
     {
         await using var context = db.CreateContext();
@@ -551,9 +619,11 @@ public sealed class ExtractionReanalysisPostgresTests
         await context.SaveChangesAsync();
     }
 
-    private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer) => new(
+    private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer, LayoutClient? layout = null,
+        Func<byte[], CancellationToken, Task<int>>? detector = null) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
-        new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        layout ?? new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance)
+        { DetectWorksheetTurnAsync = detector ?? WorksheetOrientation.DetectAsync };
 
     private static async Task<ExtractionJobView> Completed(ExtractionService service, int expected = 3)
     {
@@ -592,8 +662,15 @@ public sealed class ExtractionReanalysisPostgresTests
 
     private sealed class LayoutClient : ILayoutDetectionClient
     {
-        public Task<LayoutDetectionResult> DetectLayoutAsync(LayoutDetectionImage image, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new LayoutDetectionResult { RequestId = "controlled", Width = 20, Height = 10,
-                Regions = [new(0, "question", new(0, 0, 1, 1))] });
+        public int Calls { get; set; }
+        public bool ReportConflict { get; set; }
+
+        public Task<LayoutDetectionResult> DetectLayoutAsync(LayoutDetectionImage image, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            var info = QuestionImage.Inspect(image.Bytes, image.DeclaredMediaType!);
+            return Task.FromResult(new LayoutDetectionResult { RequestId = "controlled", Width = ReportConflict ? info.Width + 1 : info.Width, Height = info.Height,
+                Orientation = info.Orientation, Regions = [new(0, "question", new(0, 0, 1, 1))] });
+        }
     }
 }

@@ -310,7 +310,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(HttpStatusCode.OK, source.StatusCode);
         Assert.Equal("image/jpeg", source.Content.Headers.ContentType!.MediaType);
         Assert.True(source.Headers.CacheControl!.Private);
-        Assert.Equal(TimeSpan.FromDays(1), source.Headers.CacheControl.MaxAge);
+        Assert.True(source.Headers.CacheControl.NoStore);
         using (var decoded = new ImageMagick.MagickImage(await source.Content.ReadAsByteArrayAsync())) Assert.Equal(200u, decoded.Width);
         using var bogus = await caller.GetAsync($"/api/intake/extractions/{job.Id}/sources/{job.Sources[0].Id}?size=huge");
         Assert.Equal(HttpStatusCode.BadRequest, bogus.StatusCode);

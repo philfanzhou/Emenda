@@ -113,6 +113,14 @@ public sealed partial class ExtractionService
         await using (var db = Open()) job = await db.ExtractionJobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == lease.Id, ct)
             ?? throw new ExtractionException("lease_lost", 409);
         var sources = Sources(job);
+        if (sources.Any(s => s.PendingTurn.HasValue || s.UploadRotation?.PreviousPath != null
+            || options.Value.AutoOrientPages && !s.OrientationChecked && s.UploadRotation == null))
+        {
+            await CorrectStoredOrientationAsync(job.Id, 0, lease, ct);
+            await using var db = Open();
+            job = await db.ExtractionJobs.AsNoTracking().SingleAsync(j => j.Id == lease.Id, ct);
+            sources = Sources(job);
+        }
         QuestionAnalysisResult analyzed;
         if (job.CandidateJson is not null) analyzed = Payload.Read<QuestionAnalysisResult>(job.CandidateJson);
         else
@@ -122,15 +130,18 @@ public sealed partial class ExtractionService
             foreach (var source in sources)
             {
                 var retained = accepted.SingleOrDefault(a => a.SourceId == source.Id);
+                var fresh = retained is null;
                 if (retained is null)
                 {
                     var bytes = await VerifiedSourceAsync(source, ct);
                     retained = await DetectLayoutAsync(lease.Id, source, bytes, ct);
+                }
+                var regions = DisplayRegions(source, retained.Result);
+                if (fresh)
+                {
                     accepted.Add(retained);
                     await CheckpointAsync(lease, j => j.LayoutJson = Payload.Serialize(accepted), ct);
                 }
-                var regions = retained.Result.Regions.Where(r => r.Box.X0 < r.Box.X1 && r.Box.Y0 < r.Box.Y1)
-                    .Select(r => ToDisplayRegion(source, r)).ToList();
 
                 inputs.Add(AnalysisSource(source, regions));
             }
@@ -176,11 +187,17 @@ public sealed partial class ExtractionService
             await Task.Delay(TimeSpan.FromSeconds(2), ct);
             result = await layout.DetectLayoutAsync(image, ct);
         }
+        return new(source.Id, result);
+    }
+
+    private static List<ExtractionRegion> DisplayRegions(ExtractionSource source, LayoutDetectionResult result)
+    {
         var swaps = source.Orientation is >= 5 and <= 8;
         if (result.Width != (swaps ? source.Height : source.Width) || result.Height != (swaps ? source.Width : source.Height) ||
             result.Orientation.HasValue && result.Orientation != (source.Orientation ?? 1))
             throw new ExtractionException("layout_geometry_conflict", 502);
-        return new(source.Id, result);
+        return result.Regions.Where(r => r.Box.X0 < r.Box.X1 && r.Box.Y0 < r.Box.Y1)
+            .Select(r => ToDisplayRegion(source, r)).ToList();
     }
 
     private static ExtractionRegion ToDisplayRegion(ExtractionSource source, LayoutRegion region)
@@ -224,6 +241,7 @@ public sealed class ExtractionHostedService(IServiceProvider services, ILogger<E
                 using var scope = services.CreateScope();
                 var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
                 await service.RunQueuedAsync(stoppingToken);
+                await service.RunQueuedSupplementOrientationAsync(stoppingToken);
                 await service.RunQueuedReanalysisAsync(stoppingToken);
                 await service.RunCleanupAsync(stoppingToken);
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);

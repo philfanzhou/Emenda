@@ -31,6 +31,8 @@ public sealed partial class ExtractionService
         request = NormalizeAdjustment(questionId, request);
         var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "adjust", questionId, request });
+        request = request with { ExpectedVersion = await PrepareRevisionPagesAsync(id, request.ExpectedVersion,
+            new(access, request.RequestKey, hash, executing, questionId, request.ItemId), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
         await using (var jobLock = await SerializeJobAsync(id, ct))
@@ -48,6 +50,7 @@ public sealed partial class ExtractionService
             await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
+            await RequireOrientedSupplementsAsync(db, id, ct);
             if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
             snapshot = await CurrentSnapshotAsync(db, job, ct);
             await RequirePendingAsync(db, job, snapshot, questionId, request.ItemId, ct);
@@ -56,7 +59,7 @@ public sealed partial class ExtractionService
         var target = snapshot.Questions.Single(q => q.Question.Id == questionId);
         var sources = Sources(job);
         var analyzed = await AnalyzeRevisionAsync(job, AdjustmentPages(sources, target.Question), [target.Question],
-            instruction, "questions", [], ct);
+            instruction, "questions", [], ct, refreshLayout: true);
         var adjusted = Rules.Adjustment(snapshot.Questions.Select(q => q.Question).ToList(), target.Question,
             analyzed.Questions, sources);
         ExtractionJobView result;

@@ -52,6 +52,7 @@ public sealed partial class ExtractionService
             }
             else await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
+            await RequireOrientedSupplementsAsync(db, id, ct);
             if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
             var snapshot = await CurrentSnapshotAsync(db, job, ct);
             if (request.QuestionIds.Any(q => !snapshot.Questions.Any(v => v.Question.Id == q))) throw new ExtractionException("not_found", 404);
@@ -146,12 +147,20 @@ public sealed partial class ExtractionService
     }
 
     private async Task<QuestionAnalysisResult> AnalyzeRevisionAsync(ExtractionJobEntity job, List<ExtractionSource> sources,
-        List<ExtractionQuestionDraft> context, string instruction, string scope, List<ExtractionRegion> regions, CancellationToken ct)
+        List<ExtractionQuestionDraft> context, string instruction, string scope, List<ExtractionRegion> regions, CancellationToken ct, bool refreshLayout = false)
     {
         if (sources.Count is < 1 or > Rules.MaxSources) throw new ExtractionException("analysis_request_too_large", 413);
         var inputs = new List<QuestionAnalysisImage>();
         foreach (var source in sources)
-            inputs.Add(AnalysisSource(source, regions.Where(r => r.SourceId == source.Id).ToList()));
+        {
+            var hints = regions.Where(r => r.SourceId == source.Id).ToList();
+            if (refreshLayout)
+            {
+                var detected = await DetectLayoutAsync(job.Id, source, await VerifiedSourceAsync(source, ct), ct);
+                hints = DisplayRegions(source, detected.Result);
+            }
+            inputs.Add(AnalysisSource(source, hints));
+        }
         return await analysis.AnalyzeAsync(new(job.Grade, inputs) { ExtractionJobId = job.Id, Revision = new(instruction, scope, context) }, ct);
     }
 

@@ -5,9 +5,19 @@ namespace Emenda.Service.Intake;
 
 /// <summary>Normalized regions always use the upright displayed image, not stored EXIF pixels.</summary>
 public sealed record ExtractionRegion(Guid SourceId, double X0, double Y0, double X1, double Y1);
+public sealed record UploadRotation(string InputSha256, string InputContentType, int Degrees, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreviousPath = null);
 public sealed record ExtractionSource(Guid Id, string Path, string ContentType, long Length, string Sha256,
     int Width, int Height, int? Orientation)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OrientationChecked { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PendingTurn { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UploadRotation? UploadRotation { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImageDisplayLinks? Links { get; init; }
 }
@@ -96,7 +106,7 @@ public sealed record ExtractionReviewRequest(int ExpectedVersion, Guid ItemId, i
 public sealed record ExtractionAccess(string Caller, string Actor, bool Administrator = false);
 public sealed record ExtractionUpload(string StudentId, int Grade, string SourceKey, List<ExtractionImage> Images);
 
-/// <summary>One original image supplied by the caller; <see cref="Content"/> is stored as-is.</summary>
+/// <summary>One original image supplied by the caller; the extraction worker checks its orientation before layout.</summary>
 public sealed class ExtractionImage
 {
     public string ContentType { get; set; } = string.Empty;

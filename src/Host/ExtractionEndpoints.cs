@@ -105,7 +105,7 @@ public static partial class ExtractionEndpoints
         group.MapPost("/{id:guid}/retry", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
             Ok(images.Job(await service.RetryAsync(Access(http, administrator), id, await BodyAsync<ExtractionRetryRequest>(http, ct), ct))));
         group.MapGet("/{id:guid}/sources/{sourceId:guid}", async (HttpContext http, Guid id, Guid sourceId, string? size, IExtractionService service, CancellationToken ct) =>
-            Image(http, await service.ReadSourceAsync(Access(http, administrator), id, sourceId, size, ct)));
+            Image(http, await service.ReadSourceAsync(Access(http, administrator), id, sourceId, size, ct), mutable: true));
         group.MapGet("/{id:guid}/questions/{questionId:guid}/images/{version:int}/{index:int}",
             async (HttpContext http, Guid id, Guid questionId, int version, int index, string? size, IExtractionService service, CancellationToken ct) =>
                 Image(http, await service.ReadCropAsync(Access(http, administrator), id, questionId, version, index, size, ct)));
@@ -204,10 +204,10 @@ public static partial class ExtractionEndpoints
 
     private static IResult Ok(object data) => Results.Json(new { success = true, data });
 
-    // Source ids, versioned crop addresses and retained crops never change their bytes; deleted or retired ones answer 404/410.
-    internal static IResult Image(HttpContext http, (byte[] Bytes, string ContentType) image)
+    // Source IDs survive orientation repairs. Versioned crop addresses remain immutable.
+    internal static IResult Image(HttpContext http, (byte[] Bytes, string ContentType) image, bool mutable = false)
     {
-        http.Response.Headers.CacheControl = "private, max-age=86400";
+        http.Response.Headers.CacheControl = mutable ? "private, no-store" : "private, max-age=86400";
         return Results.File(image.Bytes, image.ContentType);
     }
     private static IResult Error(string code, int status) => Results.Json(new { success = false, errorCode = code }, statusCode: status);
