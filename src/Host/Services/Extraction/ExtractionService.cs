@@ -234,6 +234,7 @@ public sealed partial class ExtractionService(
         return new(job.Id, job.StudentId, job.Grade ?? 0, job.Status, selected, job.Attempt, job.ErrorCode,
             job.CreatedAt, job.UpdatedAt, Sources(job), snapshot.Questions.Where(q => !q.Question.Dismissed).ToList(), versions)
         {
+            ReanalysisStatus = job.Version > 0 ? await LatestReanalysisStatusAsync(db, job.Id, ct) : null,
             Superseded = superseded,
             DismissedQuestions = snapshot.Questions.Where(q => q.Question.Dismissed).ToList()
         };

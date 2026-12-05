@@ -232,6 +232,7 @@ public sealed class ExtractionHostedService(IServiceProvider services, ILogger<E
                     retryCleanupAt = DateTimeOffset.UtcNow.AddMinutes(1);
                 }
                 await service.RunQueuedAsync(stoppingToken);
+                await service.RunQueuedReanalysisAsync(stoppingToken);
                 await service.RunCleanupAsync(stoppingToken);
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
             }

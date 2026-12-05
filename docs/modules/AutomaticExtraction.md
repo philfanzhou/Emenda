@@ -64,6 +64,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |
 | GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
 | POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
+| POST | `/{id}/reanalysis-requests` | Queue a completed upload with a required instruction. HTTP 202 acknowledges durable admission. The same upload exposes the latest reanalysis status. |
 | POST | `/{id}/reanalyze` | 提交提示，重新分析整卷 |
 
 管理员在 `/admin` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。

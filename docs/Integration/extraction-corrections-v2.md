@@ -1,6 +1,6 @@
 # 试卷分析、建议与补图
 
-现行机器契约为 [emenda-extraction-v10](emenda-extraction-v10.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
+现行机器契约为 [emenda-extraction-v11](emenda-extraction-v11.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
 
 ## 版本与裁图
 
@@ -62,6 +62,8 @@ Each group's `summary.total` counts distinct recognized questions. `summary.mist
 The success receipt is `{jobId,studentId,questionId,itemId,version,cleanupComplete:true}`. A confirmation committed first causes withdrawal to return `409 review_conflict`; withdrawal first causes stale confirmation to return `409 version_conflict`. Retries with the original version and item replay the original withdrawal and do not touch a later collection. Retry an identical request after `503 cleanup_pending`.
 
 ## 补充分析提示（整份重新分析）
+
+The portal submits `POST .../{id}/reanalysis-requests` with the same validated instruction, expected version, authorized subjects and request key as the synchronous operation below. HTTP 202 returns `{success:true,data:{jobId,studentId,requestKey,status}}` once the command is persisted. Only one reanalysis can be active per upload. The original upload remains readable and its `reanalysisStatus` tracks Queued, Running, Succeeded or Failed. A failed attempt preserves the previous revision. Retrying an initial failed extraction still uses `POST .../{id}/retry` with just a request key.
 
 `POST .../{id}/reanalyze`：`{requestKey,expectedVersion,instruction,allowedSubjects}`。对应门户「补充分析提示」：用户用一句话补充说明，例如「第二页是第一页的续答」「第 15 题也是错题」「刚才误点了，第 15 题实际是错题」「第 6 题做对了，我也想收录」。AI 读取该任务全部原图和当前识别结果，结果校验通过后直接发布到同一任务，不经过建议/采纳。`instruction` 去除首尾空白后 1–2000 字。`allowedSubjects` 是 BFF 校验后该操作者可以修改的学科（1–9，至少一个，顺序和重复不影响）。任务可以没有错题。
 

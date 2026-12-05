@@ -19,6 +19,71 @@ public sealed class ExtractionReanalysisPostgresTests
     private static readonly ExtractionAccess Caller = new("reanalysis-tests", "learner");
     private static readonly List<int> Math = [2];
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AdmissionSurvivesRestartAndPublishesOneOutcome(bool succeed)
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var analyzer = new Analyzer();
+        var intake = Service(db, analyzer);
+        var job = await Completed(intake);
+        var request = new ExtractionReanalysisRequest(Guid.NewGuid(), job.Version, "Check the first answer.", Math);
+        var admitted = await intake.QueueReanalysisAsync(Caller, job.Id, request);
+        Assert.Equal("Queued", admitted.Status);
+        Assert.Equal(admitted, await intake.QueueReanalysisAsync(Caller, job.Id, request));
+        Assert.Empty(analyzer.Requests);
+        Assert.Equal("Queued", (await intake.ListAsync(Caller, job.StudentId)).Single().ReanalysisStatus);
+        Assert.Equal(409, (await Assert.ThrowsAsync<ExtractionException>(() => intake.QueueReanalysisAsync(Caller, job.Id,
+            request with { RequestKey = Guid.NewGuid() }))).Status);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        analyzer.BeforeRevision = () => { started.TrySetResult(); return finish.Task; };
+        analyzer.Revise = questions => succeed ? [questions[0] with { StudentAnswer = "Updated answer" }]
+            : throw new ExtractionException("clarification_required", 422);
+        var worker = Service(db, analyzer);
+        var running = worker.RunQueuedReanalysisAsync(default);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("Running", (await intake.GetAsync(Caller, job.Id)).ReanalysisStatus);
+            await intake.RunQueuedReanalysisAsync(default);
+        }
+        finally { finish.TrySetResult(); }
+        await running;
+        var result = await intake.GetAsync(Caller, job.Id);
+        Assert.Equal(succeed ? "Succeeded" : "Failed", result.ReanalysisStatus);
+        Assert.Equal(result.ReanalysisStatus, (await intake.QueueReanalysisAsync(Caller, job.Id, request)).Status);
+        Assert.Equal("Succeeded", result.Status);
+        Assert.Equal(succeed ? job.Version + 1 : job.Version, result.Version);
+        Assert.Equal(succeed ? "Updated answer" : job.Questions[0].Question.StudentAnswer, result.Questions[0].Question.StudentAnswer);
+        Assert.Single(analyzer.Requests);
+    }
+
+    [Fact]
+    public async Task InterruptedWorkerReplaysPublicationBeforeCompletingTheAdmission()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var analyzer = new Analyzer { Revise = questions => [questions[0] with { StudentAnswer = "Already published" }] };
+        var service = Service(db, analyzer);
+        var job = await Completed(service);
+        var request = new ExtractionReanalysisRequest(Guid.NewGuid(), job.Version, "Read the first answer again.", Math);
+        await service.QueueReanalysisAsync(Caller, job.Id, request);
+        await using (var state = db.CreateContext())
+        {
+            var row = await state.ExtractionProposals.SingleAsync(p => p.RequestKey == request.RequestKey);
+            row.Status = "ReanalysisRunning";
+            await state.SaveChangesAsync();
+            // Simulate loss of the worker after the revision commit and before its final status update.
+            await service.ReanalyzeAsync(Caller, job.Id, request with { RequestKey = row.Id });
+        }
+        await Service(db, analyzer).RunQueuedReanalysisAsync(default);
+        var result = await service.GetAsync(Caller, job.Id);
+        Assert.Equal(("Succeeded", job.Version + 1), (result.ReanalysisStatus, result.Version));
+        Assert.Single(analyzer.Requests);
+    }
+
     [Fact]
     public async Task Continuation_UpdatesOnlyTheAffectedQuestion_InPlace_AndReplaysWithoutAnotherModelCall()
     {
