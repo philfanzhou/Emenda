@@ -53,6 +53,7 @@ public sealed record ExtractionJobView(Guid Id, string StudentId, int Grade, str
     int Attempt, string? ErrorCode, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     List<ExtractionSource> Sources, List<ExtractionQuestionView> Questions, List<ExtractionVersionView> Versions)
 {
+    public string? ReanalysisScope { get; init; }
     public string? ReanalysisStatus { get; init; }
     public bool Superseded { get; init; }
     [JsonIgnore]
@@ -73,6 +74,7 @@ public sealed record ExtractionMistakeRemovalView(Guid JobId, string StudentId, 
 /// questions in other subjects are context only and never change.
 /// </summary>
 public sealed record ExtractionReanalysisRequest(Guid RequestKey, int ExpectedVersion, string Instruction, List<int> AllowedSubjects);
+public sealed record ExtractionAdjustmentAdmission(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, Guid RequestKey, string Status);
 public sealed record ExtractionReanalysisAdmission(Guid JobId, string StudentId, Guid RequestKey, string Status);
 public sealed record ExtractionReanalysisView(Guid JobId, string StudentId, Guid RequestKey, int Version);
 public sealed record ExtractionSupplementRequest(Guid RequestKey, int ExpectedVersion, Guid ItemId, string Note);
@@ -130,6 +132,7 @@ public interface IExtractionService
     Task<ExtractionProposalView> DiscardProposalAsync(ExtractionAccess access, Guid id, Guid proposalId, CancellationToken ct = default);
     Task<ExtractionProposalAdoptionView> AdoptProposalAsync(ExtractionAccess access, Guid id, Guid proposalId,
         ExtractionProposalAdoptionRequest request, CancellationToken ct = default);
+    Task<ExtractionAdjustmentAdmission> QueueAdjustmentAsync(ExtractionAccess access, Guid id, Guid questionId, ExtractionAdjustmentRequest request, CancellationToken ct = default);
     Task<ExtractionReanalysisAdmission> QueueReanalysisAsync(ExtractionAccess access, Guid id, ExtractionReanalysisRequest request, CancellationToken ct = default);
     Task<ExtractionJobView> RetryAsync(ExtractionAccess access, Guid id, ExtractionRetryRequest request, CancellationToken ct = default);
     Task<(byte[] Bytes, string ContentType)> ReadSourceAsync(ExtractionAccess access, Guid id, Guid sourceId, CancellationToken ct = default);

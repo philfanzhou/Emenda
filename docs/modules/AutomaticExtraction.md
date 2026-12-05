@@ -64,6 +64,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |
 | GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
 | POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
+| POST | `/{id}/questions/{questionId}/adjustment-requests` | Queue an instruction for one pending question, keeping all questions in that upload locked for review and corrections until the worker finishes. |
 | POST | `/{id}/reanalysis-requests` | Queue a completed upload with a required instruction. HTTP 202 acknowledges durable admission. The same upload exposes the latest reanalysis status. |
 | POST | `/{id}/reanalyze` | 提交提示，重新分析整卷 |
 

@@ -231,10 +231,11 @@ public sealed partial class ExtractionService(
             : await CurrentSnapshotAsync(db, job, ct, includeSupplements: true);
         var versions = await db.ExtractionRevisions.AsNoTracking().Where(r => r.JobId == job.Id).OrderByDescending(r => r.Version)
             .Select(r => new ExtractionVersionView(r.Version, r.RequestKey, r.Actor, r.Reason, r.Model, r.CreatedAt)).ToListAsync(ct);
+        var activity = job.Version > 0 ? await LatestReanalysisStatusAsync(db, job.Id, ct) : default;
         return new(job.Id, job.StudentId, job.Grade ?? 0, job.Status, selected, job.Attempt, job.ErrorCode,
             job.CreatedAt, job.UpdatedAt, Sources(job), snapshot.Questions.Where(q => !q.Question.Dismissed).ToList(), versions)
         {
-            ReanalysisStatus = job.Version > 0 ? await LatestReanalysisStatusAsync(db, job.Id, ct) : null,
+            ReanalysisStatus = activity.Status, ReanalysisScope = activity.Scope,
             Superseded = superseded,
             DismissedQuestions = snapshot.Questions.Where(q => q.Question.Dismissed).ToList()
         };

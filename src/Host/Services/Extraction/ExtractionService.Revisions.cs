@@ -14,7 +14,7 @@ public sealed partial class ExtractionService
 
     private async Task<ExtractionJobView> ReviseCoreAsync(ExtractionAccess access, Guid id,
         AnalysisRevision request, Guid? questionId, CancellationToken ct, Guid? proposalId = null,
-        List<(Guid QuestionId, Guid ItemId)>? pending = null)
+        List<(Guid QuestionId, Guid ItemId)>? pending = null, Guid? executing = null)
     {
         var hash = request.Hash;
         await using var jobLock = await SerializeJobAsync(id, ct);
@@ -71,6 +71,7 @@ public sealed partial class ExtractionService
             if (accepted.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
             return await ViewAsync(publish, current, accepted.Version, ct);
         }
+        await RequireIdleAsync(publish, id, ct, executing);
         if (current.Version != request.ExpectedVersion || current.Status is not ("Succeeded" or "Failed"))
             throw new ExtractionException("version_conflict", 409);
         // Confirmation does not advance the version; recheck the live item under the shared job lock.

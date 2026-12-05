@@ -65,6 +65,7 @@ public sealed partial class ExtractionService
             if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
             return SupplementView(replay);
         }
+        await RequireIdleAsync(db, id, ct);
         await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
         if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
@@ -96,6 +97,7 @@ public sealed partial class ExtractionService
             var existing = await db.ExtractionSupplements.SingleOrDefaultAsync(r => r.JobId == id && r.RequestKey == request.RequestKey, ct);
             if (existing is not null && existing.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
             if (existing?.Status == "Completed") return SupplementView(existing);
+            await RequireIdleAsync(db, id, ct);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
             Target(await CurrentSnapshotAsync(db, job, ct), questionId, request.ItemId);
             var parent = await db.ExtractionSupplements.SingleOrDefaultAsync(r => r.Id == supplementId && r.JobId == id
@@ -153,6 +155,7 @@ public sealed partial class ExtractionService
         await using var tx = await publish.Database.BeginTransactionAsync(ct);
         await LockAsync(publish, id.ToString(), ct);
         var current = await FindAsync(publish, access, id, ct);
+        await RequireIdleAsync(publish, id, ct);
         if (current.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         var pending = await publish.ExtractionSupplements.SingleAsync(r => r.Id == supplementId, ct);
         if (pending.Status != "Requested") throw new ExtractionException("supplement_not_pending", 409);

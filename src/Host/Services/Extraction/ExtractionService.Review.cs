@@ -17,6 +17,9 @@ public sealed partial class ExtractionService
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var job = await FindAsync(db, access, id, ct);
         await LockForDeletionAsync(db, job, ct);
+        await db.Entry(job).ReloadAsync(ct);
+        if (db.Entry(job).State == EntityState.Detached) throw new ExtractionException("not_found", 404);
+        await RequireIdleAsync(db, id, ct);
         if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
         var question = snapshot.Questions.SingleOrDefault(view => view.Question.Id == questionId);

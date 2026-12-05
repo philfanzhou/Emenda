@@ -42,6 +42,7 @@ public sealed partial class ExtractionService
             }
             else
             {
+                await RequireIdleAsync(db, id, ct);
                 await EnsureKeyAvailableAsync(db, id, key, ct);
                 if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
                 if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);

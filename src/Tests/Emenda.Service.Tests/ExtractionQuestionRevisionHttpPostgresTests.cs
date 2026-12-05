@@ -453,6 +453,49 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal((job.Id, job.Version, "Succeeded"), (row.Id, row.Version, row.ReanalysisStatus));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueuedAdjustmentLocksSiblingActionsUntilWorkerFinishes(bool succeed)
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var caller = Caller(factory);
+        var job = await SeedAsync(factory, database);
+        var target = job.Questions[0];
+        var other = job.Questions[1];
+        var root = $"/api/intake/extractions/{job.Id}";
+        var route = $"{root}/questions/{target.Question.Id}/adjustment-requests";
+        var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), job.Version, target.ItemId!.Value, succeed ? ExtractionHostFixture.ControlledAnalysis.AdjustAnswer : "Invalid model output");
+        using var accepted = await caller.PostAsJsonAsync(route, request);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var admission = await DataAsync<ExtractionAdjustmentAdmission>(accepted);
+        Assert.Equal(new(job.Id, job.StudentId, target.Question.Id, target.ItemId.Value, request.RequestKey, "Queued"), admission);
+        Assert.Equal(admission, await DataAsync<ExtractionAdjustmentAdmission>(await caller.PostAsJsonAsync(route, request)));
+
+        var sibling = $"{root}/questions/{other.Question.Id}";
+        var review = new ExtractionReviewRequest(job.Version, other.ItemId!.Value, (int)ReviewStatus.Confirmed, "teacher", null);
+        foreach (var denied in new[]
+        {
+            await caller.PostAsJsonAsync(sibling + "/review", review),
+            await caller.PostAsJsonAsync(sibling + "/remove-mistake", new ExtractionMistakeRemovalRequest(job.Version, other.ItemId.Value, 1)),
+            await caller.PostAsJsonAsync(sibling + "/adjustment-requests", request with { RequestKey = Guid.NewGuid(), ItemId = other.ItemId.Value }),
+            await caller.PostAsJsonAsync(root + "/reanalysis-requests", new ExtractionReanalysisRequest(Guid.NewGuid(), job.Version, "Review both pages.", [2, 3]))
+        })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+            Assert.Contains("processing_in_progress", await denied.Content.ReadAsStringAsync());
+        }
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedReanalysisAsync(default);
+        var latest = await DataAsync<ExtractionJobView>(await caller.GetAsync(root));
+        Assert.Equal("question", latest.ReanalysisScope);
+        Assert.Equal(succeed ? "Succeeded" : "Failed", latest.ReanalysisStatus);
+        Assert.Equal(succeed ? job.Version + 1 : job.Version, latest.Version);
+        Assert.Equal(other.Question.Statement, latest.Questions[1].Question.Statement);
+        Assert.Equal(HttpStatusCode.OK, (await caller.PostAsJsonAsync(sibling + "/review", review with { ExpectedVersion = latest.Version })).StatusCode);
+    }
+
     private static HttpClient Caller(ExtractionHostFixture factory)
     {
         var client = factory.CreateClient(new() { AllowAutoRedirect = false });
