@@ -140,117 +140,39 @@ public sealed class ExtractionDeletionPostgresTests
     }
 
     [Fact]
-    public async Task StartupCleanupPurgesOnlyFinishedReviewsAndKeepsConfirmedCrops()
+    public async Task WorkerStartupKeepsReviewedAndZeroMistakeUploadsWhileProcessingQueuedUpload()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
-        async Task<ExtractionJobView> Analyze(int photo, int mistakes)
+        var service = Service(database, new(1));
+        var reviewed = await service.SubmitImagesAsync(Caller, "student", [Image(1)]);
+        await service.RunQueuedAsync(default);
+        await using (var db = database.CreateContext())
         {
-            var worker = Service(database, new(mistakes));
-            var upload = await worker.SubmitImagesAsync(Caller, "student", [Image(photo)]);
-            await worker.RunQueuedAsync(default);
-            return await worker.GetAsync(Caller, upload.Id);
+            var item = await db.MistakeItems.SingleAsync();
+            item.ReviewStatus = (int)ReviewStatus.Confirmed;
+            await db.SaveChangesAsync();
         }
 
-        var mixed = await Analyze(1, 2);
-        var empty = await Analyze(2, 0);
-        var removed = await Analyze(3, 1);
-        var partial = await Analyze(4, 2);
-        var legacy = await Analyze(5, 1);
-        var failed = await Analyze(6, -1);
-        var service = Service(database, new(1));
-        var queued = await service.SubmitImagesAsync(Caller, "student", [Image(7)]);
-        var withdrawn = Assert.Single(removed.Questions);
-        await service.RemoveMistakeAsync(Caller, removed.Id, withdrawn.Question.Id,
-            new(removed.Version, withdrawn.ItemId!.Value, (int)ReviewStatus.PendingReview));
-        await using var db = database.CreateContext();
-        var confirmed = mixed.Questions[0];
-        var rejected = mixed.Questions[1];
-        foreach (var question in new[] { confirmed, partial.Questions[0] })
-            (await db.MistakeItems.SingleAsync(i => i.Id == question.ItemId)).ReviewStatus = (int)ReviewStatus.Confirmed;
-        var returned = await db.MistakeItems.SingleAsync(i => i.Id == rejected.ItemId);
-        returned.ReviewStatus = (int)ReviewStatus.Rejected;
-        returned.ReviewedAt = DateTimeOffset.UtcNow;
-        (await db.MistakeItems.SingleAsync(i => i.Id == legacy.Questions[0].ItemId)).ReviewStatus = (int)ReviewStatus.Rejected;
-        await db.SaveChangesAsync();
+        var workerService = Service(database, new(0));
+        var empty = await workerService.SubmitImagesAsync(Caller, "student", [Image(2)]);
+        await workerService.RunQueuedAsync(default);
+        var queued = await workerService.SubmitImagesAsync(Caller, "student", [Image(3)]);
 
-        var batch = await service.FindStartupCleanupJobsAsync(default);
-        var sweeps = await Task.WhenAll(service.CleanStartupJobsAsync(batch, default),
-            service.CleanStartupJobsAsync(batch, default));
-        Assert.All(sweeps, retries => Assert.Empty(retries));
-        Assert.Equal(new[] { mixed.Id, empty.Id, removed.Id }.Order(),
-            (await db.ExtractionDeletions.Select(d => d.JobId).ToListAsync()).Order());
-        Assert.Equal(new[] { partial.Id, legacy.Id, failed.Id, queued.Id }.Order(),
-            (await db.ExtractionJobs.Select(j => j.Id).ToListAsync()).Order());
-        await service.RunCleanupAsync();
-        Assert.False(await database.Files.ObjectExistsAsync(Assert.Single(mixed.Sources).Path));
-        Assert.False(await database.Files.ObjectExistsAsync(Assert.Single(rejected.Images).Path));
-        Assert.True(await database.Files.ObjectExistsAsync(Assert.Single(confirmed.Images).Path));
-        Assert.True(await db.MistakeItems.AnyAsync(i => i.Id == confirmed.ItemId));
-    }
-
-    [Fact]
-    public async Task StartupCleanupRetriesOnlyFailedJobsAndRechecksLatestReviewState()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        var service = Service(database, new(1));
-        var upload = await service.SubmitImagesAsync(Caller, "student", [Image(1)]);
-        await service.RunQueuedAsync(default);
-        var reviewed = await service.GetAsync(Caller, upload.Id);
-        await using var db = database.CreateContext();
-        var item = await db.MistakeItems.SingleAsync();
-        item.ReviewStatus = (int)ReviewStatus.Confirmed;
-        await db.SaveChangesAsync();
-
-        var worker = Service(database, new(0));
-        var old = await worker.SubmitImagesAsync(Caller, "student", [Image(2)]);
-        await worker.RunQueuedAsync(default);
-        var batch = await service.FindStartupCleanupJobsAsync(default);
-        Assert.Equal(2, batch.Count);
-        var recent = await worker.SubmitImagesAsync(Caller, "student", [Image(3)]);
-        await worker.RunQueuedAsync(default);
-        item.ReviewStatus = (int)ReviewStatus.PendingReview;
-        await db.SaveChangesAsync();
-        database.Oss.Setup(o => o.ListExtractionObjectsAsync(old.Id)).ThrowsAsync(new IOException("temporary outage"));
-        var retries = await service.CleanStartupJobsAsync(batch, default);
-        Assert.Equal(old.Id, Assert.Single(retries).Id);
-        Assert.Empty(await db.ExtractionDeletions.ToListAsync());
-
-        database.Oss.Setup(o => o.ListExtractionObjectsAsync(old.Id)).Returns(() => database.Files.ListExtractionObjectsAsync(old.Id));
-        Assert.Empty(await service.CleanStartupJobsAsync(retries, default));
-        Assert.Equal(old.Id, (await db.ExtractionDeletions.SingleAsync()).JobId);
-        Assert.Equal(new[] { reviewed.Id, recent.Id }.Order(),
-            (await db.ExtractionJobs.Select(j => j.Id).ToListAsync()).Order());
-    }
-
-    [Fact]
-    public async Task WorkerCleansExistingUploadsBeforeAnalyzingItsFirstQueuedUpload()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        var service = Service(database, new(0));
-        var finished = await service.SubmitImagesAsync(Caller, "student", [Image(1)]);
-        await service.RunQueuedAsync(default);
-        var queued = await service.SubmitImagesAsync(Caller, "student", [Image(2)]);
-
-        var firstAnalysis = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workerService = Service(database, new(0, async () =>
-        {
-            await using var db = database.CreateContext();
-            firstAnalysis.TrySetResult(await db.ExtractionDeletions.AnyAsync(d => d.JobId == finished.Id));
-        }));
         using var services = new ServiceCollection().AddSingleton(workerService).BuildServiceProvider();
         using var worker = new ExtractionHostedService(services, NullLogger<ExtractionHostedService>.Instance);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await worker.StartAsync(deadline.Token);
         try
         {
-            Assert.True(await firstAnalysis.Task.WaitAsync(deadline.Token));
-            // A second worker cycle must leave the newly analyzed zero-result upload available.
-            var next = await service.SubmitImagesAsync(Caller, "student", [Image(3)]);
-            while ((await service.GetAsync(Caller, next.Id, deadline.Token)).Status != "Succeeded")
+            while ((await service.GetAsync(Caller, queued.Id, deadline.Token)).Status != "Succeeded")
                 await Task.Delay(50, deadline.Token);
-            Assert.Equal("Succeeded", (await service.GetAsync(Caller, queued.Id, deadline.Token)).Status);
         }
         finally { await worker.StopAsync(CancellationToken.None); }
+
+        var uploads = await service.ListAsync(Admin, "student");
+        Assert.Equal(new[] { reviewed.Id, empty.Id, queued.Id }.Order(), uploads.Select(job => job.Id).Order());
+        await using var context = database.CreateContext();
+        Assert.False(await context.ExtractionDeletions.AnyAsync());
     }
 
     [Fact]

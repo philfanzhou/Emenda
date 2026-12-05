@@ -40,8 +40,7 @@ public sealed partial class ExtractionService
         await LockAsync(db, job.Id.ToString(), ct);
     }
 
-    private async Task DeleteJobRowsAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct,
-        bool requireCompletedReviews = false)
+    private async Task DeleteJobRowsAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct)
     {
         var id = job.Id;
         var sourceId = $"extract:{id:N}";
@@ -54,15 +53,6 @@ public sealed partial class ExtractionService
         var retained = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).ToList();
         var deleted = items.Where(i => i.ReviewStatus != (int)ReviewStatus.Confirmed).Select(i => i.Id).ToArray();
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
-        if (requireCompletedReviews)
-        {
-            // Old versions could automatically reject an unknown answer before it had a human review.
-            var resolved = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed ||
-                (i.ReviewStatus == (int)ReviewStatus.Rejected && i.ReviewedAt.HasValue)).Select(i => i.Id).ToHashSet();
-            if (snapshot.Questions.Any(q => !q.ItemDeleted && Rules.Collected(q.Question) &&
-                (q.ItemId is not { } itemId || !resolved.Contains(itemId)))) return;
-            await InventoryObjectsAsync(db, id, ct);
-        }
         foreach (var item in retained.Where(i => MistakeSource.Analysis(i) is null))
         {
             var view = snapshot.Questions.SingleOrDefault(q => q.ItemId == item.Id);
