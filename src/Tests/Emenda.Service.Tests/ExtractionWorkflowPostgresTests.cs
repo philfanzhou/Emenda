@@ -22,8 +22,8 @@ public sealed class ExtractionWorkflowPostgresTests
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer(request => new("test-model", [
-            Question("incorrect", [new(request.Images[0].SourceId, 0, 0, .5, 1), new(request.Images[1].SourceId, 0, 0, 1, 1)]) with { QuestionNumber = "三、2（1）" },
-            Question("correct", [new(request.Images[0].SourceId, .5, 0, 1, 1)]) with { QuestionNumber = "三、2（1）", Statement = "2+2", StudentAnswer = "4", ReferenceAnswer = "4" },
+            Question("incorrect", [new(request.Images[0].SourceId, 0, 0, .5, 1), new(request.Images[1].SourceId, 0, 0, 1, 1)]),
+            Question("correct", [new(request.Images[0].SourceId, .5, 0, 1, 1)]) with { Statement = "2+2", StudentAnswer = "4", ReferenceAnswer = "4" },
             Question("unknown", [new(request.Images[1].SourceId, 0, 0, .5, .5)]) with { Statement = "Unreadable attempt", StudentAnswer = null, Evidence = "" }
         ]));
         var service = Service(database, analyzer);
@@ -35,9 +35,7 @@ public sealed class ExtractionWorkflowPostgresTests
         result.Status.Should().Be("Succeeded");
         result.Questions.Select(q => q.Question.Outcome).Should().Equal("incorrect", "correct", "unknown");
         result.Questions[0].Images.Should().HaveCount(2);
-        result.Questions.Select(q => q.Question.QuestionNumber).Should().Equal("三、2（1）", "三、2（1）", null);
         result.Questions[0].Images.Select(i => i.SourceId).Should().Equal(result.Sources.Select(s => s.Id));
-        (await service.GetVersionAsync(Caller, result.Id, 1)).Questions[0].Question.QuestionNumber.Should().Be("三、2（1）");
         // A correct question gets nothing; an unknown one is an ordinary pending mistake with its crop.
         result.Questions.Select(q => q.ItemId.HasValue).Should().Equal(true, false, true);
         result.Questions[2].Images.Should().ContainSingle();
@@ -70,7 +68,7 @@ public sealed class ExtractionWorkflowPostgresTests
             List<ExtractionRegion> regions = [new(source, 0, 0, 1, 1)];
             if (n == 20) regions.Add(new(request.Images[1].SourceId, 0, 0, .5, 1));
             var outcome = n is 20 or 40 ? "incorrect" : n == 33 ? "unknown" : "correct";
-            return Question(outcome, regions) with { QuestionNumber = n.ToString(), Statement = $"Question {n}" };
+            return Question(outcome, regions) with { Statement = $"Question {n}" };
         }).ToList()));
         var service = Service(database, analyzer);
         var job = await service.SubmitAsync(Caller, Upload(images: 2));
@@ -78,12 +76,12 @@ public sealed class ExtractionWorkflowPostgresTests
 
         var result = await service.GetAsync(Caller, job.Id);
         result.Status.Should().Be("Succeeded", result.ErrorCode);
-        var labels = Enumerable.Range(1, 40).Select(n => n.ToString());
-        result.Questions.Select(q => q.Question.QuestionNumber).Should().Equal(labels);
-        (await service.GetVersionAsync(Caller, job.Id, 1)).Questions.Select(q => q.Question.QuestionNumber).Should().Equal(labels);
+        var statements = Enumerable.Range(1, 40).Select(n => $"Question {n}");
+        result.Questions.Select(q => q.Question.Statement).Should().Equal(statements);
+        (await service.GetVersionAsync(Caller, job.Id, 1)).Questions.Select(q => q.Question.Statement).Should().Equal(statements);
         result.Questions[19].Question.Regions.Select(r => r.SourceId).Should().Equal(result.Sources.Select(s => s.Id));
         result.Questions[32].Question.Outcome.Should().Be("unknown");
-        result.Questions.Where(q => q.ItemId.HasValue).Select(q => q.Question.QuestionNumber).Should().Equal("20", "33", "40");
+        result.Questions.Where(q => q.ItemId.HasValue).Select(q => q.Question.Statement).Should().Equal("Question 20", "Question 33", "Question 40");
         await using var db = database.CreateContext();
         (await db.MistakeItems.Select(i => i.ReviewStatus).ToListAsync()).Should().Equal(1, 1, 1);
     }
@@ -94,7 +92,7 @@ public sealed class ExtractionWorkflowPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         var service = Service(database, new Analyzer(request => new("test-model", Enumerable.Range(1, 32).Select(n =>
             Question(n == 1 ? "incorrect" : "correct", [new(request.Images[0].SourceId, 0, 0, 1, 1)]) with
-            { QuestionNumber = n.ToString(), Statement = $"Question {n}" }).ToList())));
+            { Statement = $"Question {n}" }).ToList())));
         var job = await Completed(service);
         var existing = job.Questions[0].ItemId!.Value;
         await using (var db = database.CreateContext())
@@ -105,7 +103,7 @@ public sealed class ExtractionWorkflowPostgresTests
             await db.SaveChangesAsync();
         }
         var missed = Question("incorrect", [new(job.Sources[0].Id, .5, 0, 1, 1)]) with
-        { Id = Guid.NewGuid(), QuestionNumber = "33", Statement = "Question 33" };
+        { Id = Guid.NewGuid(), Statement = "Question 33" };
         var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Mark missed question 33", [.. job.Questions.Select(q => q.Question), missed]);
         var updated = await database.AdoptWorksheetAsync(service, Caller, job.Id, request);
         var replay = await database.AdoptWorksheetAsync(service, Caller, job.Id, request);
@@ -294,7 +292,7 @@ public sealed class ExtractionWorkflowPostgresTests
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer(request => new("test-model", request.Images.Select((image, index) =>
-            Question("correct", [new(image.SourceId, 0, 0, 1, 1)]) with { QuestionNumber = (index + 1).ToString() }).ToList()));
+            Question("correct", [new(image.SourceId, 0, 0, 1, 1)])).ToList()));
         var layout = new LayoutClient { FailCall = call => call >= 4 && call < 4 + timeoutCount
             ? new LayoutDetectionException(LayoutDetectionFailure.UpstreamTimeout, "upstream timed out")
                 { HttpStatusCode = 504, ProblemCode = "layout-timeout" }
@@ -361,12 +359,11 @@ public sealed class ExtractionWorkflowPostgresTests
     }
 
     [Fact]
-    public async Task CrossPageNumberAndReadingOrder_AreVersionedWithoutChangingQuestionIdentity()
+    public async Task CrossPageCropsAndReadingOrder_AreVersionedWithoutChangingQuestionIdentity()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer(request => new("test-model", [Question("incorrect",
-            [new(request.Images[1].SourceId, .5, 0, 1, 1), new(request.Images[0].SourceId, .5, 0, 1, 1)])
-            with { QuestionNumber = "12" }]));
+            [new(request.Images[1].SourceId, .5, 0, 1, 1), new(request.Images[0].SourceId, .5, 0, 1, 1)])]));
         var service = Service(database, analyzer);
         var queued = await service.SubmitAsync(Caller, Upload(images: 2));
         await service.RunQueuedAsync(default);
@@ -386,22 +383,21 @@ public sealed class ExtractionWorkflowPostgresTests
             item.ReviewStatus = 2; item.RootCause = "confirmed cause"; item.ReviewerId = "teacher";
             await db.SaveChangesAsync();
         }
-        var renumber = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Correct printed number",
-            [question.Question with { QuestionNumber = "三、2（1）" }]);
-        var numbered = await database.AdoptWorksheetAsync(service, Admin, job.Id, renumber);
-        numbered.Questions.Single().Question.Id.Should().Be(question.Question.Id);
-        numbered.Questions.Single().ItemId.Should().Be(question.ItemId);
-        numbered.Questions.Single().Images.Select(i => i.Path).Should().Equal(question.Images.Select(i => i.Path));
+        var unchanged = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Confirm existing content",
+            [question.Question]);
+        var republished = await database.AdoptWorksheetAsync(service, Admin, job.Id, unchanged);
+        republished.Questions.Single().Question.Id.Should().Be(question.Question.Id);
+        republished.Questions.Single().ItemId.Should().Be(question.ItemId);
+        republished.Questions.Single().Images.Select(i => i.Path).Should().Equal(question.Images.Select(i => i.Path));
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus.Should().Be(2, "a printed label correction does not change the solved question");
+            item.ReviewStatus.Should().Be(2, "the question content is unchanged");
             item.RootCause.Should().Be("confirmed cause");
         }
         var reordered = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Reverse reading order",
-            [numbered.Questions.Single().Question with { Regions = question.Question.Regions.AsEnumerable().Reverse().ToList() }]));
+            [republished.Questions.Single().Question with { Regions = question.Question.Regions.AsEnumerable().Reverse().ToList() }]));
         reordered.Version.Should().Be(3);
-        reordered.Questions.Single().Question.QuestionNumber.Should().Be("三、2（1）");
         reordered.Questions.Single().Question.Id.Should().Be(question.Question.Id);
         reordered.Questions.Single().ItemId.Should().Be(question.ItemId);
         (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 0)).Bytes.Should().Equal(originalParts[1]);
@@ -409,7 +405,7 @@ public sealed class ExtractionWorkflowPostgresTests
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 0))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 2))).Status.Should().Be(410);
-        (await service.AdoptProposalAsync(Admin, job.Id, renumber.RequestKey, new(renumber.RequestKey, renumber.ExpectedVersion))).Version.Should().Be(2);
+        (await service.AdoptProposalAsync(Admin, job.Id, unchanged.RequestKey, new(unchanged.RequestKey, unchanged.ExpectedVersion))).Version.Should().Be(2);
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
@@ -419,57 +415,34 @@ public sealed class ExtractionWorkflowPostgresTests
     }
 
     [Fact]
-    public async Task ProposalMergeAndSplit_KeepPrintedLabelsSeparateFromStableIdentity()
+    public async Task ProposalMergeAndSplit_PreserveStableQuestionIdentity()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer(request => new("test-model", request.Images.Select((image, index) =>
             Question("unknown", [new(image.SourceId, .5, 0, 1, 1)]) with
-            { QuestionNumber = "12", Statement = "Uncertain page " + index, StudentAnswer = null }).ToList()));
+            { Statement = "Uncertain page " + index, StudentAnswer = null }).ToList()));
         var service = Service(database, analyzer);
         var queued = await service.SubmitAsync(Caller, Upload(images: 2));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(Caller, queued.Id);
         job.Status.Should().Be("Succeeded", job.ErrorCode);
-        job.Questions.Should().HaveCount(2, "matching printed labels alone cannot merge unrelated content");
+        job.Questions.Should().HaveCount(2);
         job.Questions.Should().OnlyContain(q => q.ItemId != null && q.Images.Count == 1);
         var target = job.Questions[0].Question;
         var joined = target with { Statement = "Complete cross-page question",
             Regions = job.Questions.SelectMany(q => q.Question.Regions).ToList() };
         var merged = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Confirmed continuation", [joined]));
         merged.Questions.Single().Question.Id.Should().Be(target.Id);
-        merged.Questions.Single().Question.QuestionNumber.Should().Be("12");
         merged.Questions.Single().Question.Regions.Select(i => i.SourceId).Should().Equal(job.Sources.Select(s => s.Id));
         merged.Questions.Single().Images.Select(i => i.SourceId).Should().Equal(job.Sources.Select(s => s.Id),
             "an unknown cross-page question is a mistake with every part cropped in reading order");
         merged.Questions.Single().ItemId.Should().Be(job.Questions[0].ItemId);
         var splitId = Guid.NewGuid();
         var split = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Separate unrelated second page",
-            [joined with { Regions = [joined.Regions[0]] }, joined with { Id = splitId, QuestionNumber = null,
+            [joined with { Regions = [joined.Regions[0]] }, joined with { Id = splitId,
                 Statement = "Separate unknown question", Regions = [joined.Regions[1]] }]));
         split.Questions.Select(q => q.Question.Id).Should().Equal(target.Id, splitId);
-        split.Questions.Select(q => q.Question.QuestionNumber).Should().Equal("12", null);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 2))).Status.Should().Be(410);
-        (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
-    }
-
-    [Fact]
-    public async Task InvalidProposedNumbers_DoNotPublishOrMutateHistory_AndUnknownRemainsNull()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        var service = Service(database, DefaultAnalyzer());
-        var job = await Completed(service);
-        var draft = job.Questions.Single().Question;
-        draft.QuestionNumber.Should().BeNull();
-        foreach (var value in new[] { "", " ", " 12", "12 ", "12\n（1）", "12\u007f1", new string('题', 65) })
-        {
-            var error = await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptWorksheetAsync(service, Admin, job.Id,
-                new(Guid.NewGuid(), 1, "Invalid label", [draft with { QuestionNumber = value }])));
-            error.Code.Should().Be("invalid_questions");
-        }
-        (await service.GetAsync(Caller, job.Id)).Version.Should().Be(1);
-        var accepted = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Known label",
-            [draft with { QuestionNumber = new string('题', 64) }]));
-        accepted.Questions.Single().Question.QuestionNumber.Should().Be(new string('题', 64));
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
     }
 

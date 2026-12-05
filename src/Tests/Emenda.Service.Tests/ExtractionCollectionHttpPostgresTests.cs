@@ -28,22 +28,22 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             [new() { ContentType = "image/png", Content = ExtractionTestImages.Png() }]));
         await service.RunQueuedAsync(default);
         var root = $"/api/intake/extractions/{queued.Id}";
-        async Task<ExtractionJobView> Check(int total, params string[] questionNumbers)
+        async Task<ExtractionJobView> Check(int total, params string[] expectedQuestions)
         {
             var summary = await DataAsync<JsonElement>(await student.GetAsync(root + "/summary"));
             var group = Assert.Single(summary.GetProperty("groups").EnumerateArray());
             var counts = group.GetProperty("summary");
             Assert.Equal(total, counts.GetProperty("total").GetInt32());
-            Assert.Equal(questionNumbers.Length, counts.GetProperty("mistakeCount").GetInt32());
-            Assert.Equal(questionNumbers, group.GetProperty("mistakes").EnumerateArray()
-                .Select(q => q.GetProperty("questionNumber").GetString()).ToArray());
+            Assert.Equal(expectedQuestions.Length, counts.GetProperty("mistakeCount").GetInt32());
+            Assert.Equal(expectedQuestions.Select(n => $"Question {n}"), group.GetProperty("mistakes").EnumerateArray()
+                .Select(q => q.GetProperty("statement").GetString()).ToArray());
             return await DataAsync<ExtractionJobView>(await student.GetAsync(root));
         }
         async Task Hint(int version, string text) =>
             await DataAsync<ExtractionReanalysisView>(await student.PostAsJsonAsync(root + "/reanalyze",
                 new ExtractionReanalysisRequest(Guid.NewGuid(), version, text, [2])));
         static ExtractionQuestionView Q(ExtractionJobView j, string number) =>
-            j.Questions.Single(q => q.Question.QuestionNumber == number);
+            j.Questions.Single(q => q.Question.Statement == $"Question {number}");
         Task<HttpResponseMessage> Withdraw(ExtractionQuestionView q, int version) => student.PostAsJsonAsync(
             $"{root}/questions/{q.Question.Id}/remove-mistake", new ExtractionMistakeRemovalRequest(version, q.ItemId!.Value, 1));
         Task<HttpResponseMessage> Confirm(ExtractionQuestionView q, int version) => teacher.PostAsJsonAsync(
@@ -142,7 +142,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         {
             ExtractionQuestionDraft Question(int n) => new()
             {
-                QuestionNumber = n.ToString(), Subject = 2, Grade = 4, Statement = $"Question {n}",
+                Subject = 2, Grade = 4, Statement = $"Question {n}",
                 Outcome = n == 5 ? "unknown" : n is 2 or 7 ? "incorrect" : "correct",
                 StudentAnswer = n == 5 ? null : n is 2 or 7 ? "3" : "2", ReferenceAnswer = "2", Evidence = "Written on the page",
                 Regions = [new(request.Images[0].SourceId, 0, (n-1)/7d, 1, n/7d)]
@@ -151,9 +151,9 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             List<ExtractionQuestionDraft> questions = revision switch
             {
                 null => Enumerable.Range(1, 6).Select(Question).ToList(),
-                _ when revision.Instruction.EndsWith("第5题也是错题") => [revision.Questions.Single(q => q.QuestionNumber == "5")],
+                _ when revision.Instruction.EndsWith("第5题也是错题") => [revision.Questions.Single(q => q.Statement == "Question 5")],
                 _ when revision.Instruction.EndsWith("第6题做对了，我也想收录") =>
-                    [revision.Questions.Single(q => q.QuestionNumber == "6") with { IncludedByRequest = true }],
+                    [revision.Questions.Single(q => q.Statement == "Question 6") with { IncludedByRequest = true }],
                 _ when revision.Instruction.EndsWith("还漏了第7题") => [Question(7)],
                 _ => throw new InvalidOperationException(revision.Instruction)
             };

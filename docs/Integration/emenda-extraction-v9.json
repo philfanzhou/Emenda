@@ -1,0 +1,3081 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Emenda automatic extraction",
+    "version": "9.0.0",
+    "description": "Current-only question corrections. Originals including accepted supplements are retained; only current collected questions (incorrect, unknown, or correct and collected on request) have formal crops and a mistake item. Retired versions retain receipts only and return 410 for geometry. Trusted BFFs authorize student and subject, filter results and bind identifiers. AI suggestions never imply adoption or review confirmation."
+  },
+  "security": [
+    {
+      "CallerKey": []
+    }
+  ],
+  "paths": {
+    "/api/intake/extractions/retained/{itemId}/images/{index}": {
+      "parameters": [
+        { "in": "path", "name": "itemId", "required": true, "schema": { "type": "string", "format": "uuid" } },
+        { "in": "path", "name": "index", "required": true, "schema": { "type": "integer", "minimum": 0 } },
+        { "$ref": "#/components/parameters/Size" }
+      ],
+      "get": {
+        "operationId": "readRetainedExtractionCrop",
+        "description": "After task deletion, only the original caller may read a confirmed retained item's exact referenced crop. New deletions retain full SHA-256 and length independently of historical key format. Older receipts without manifests use the digest encoded in the crop name.",
+        "responses": {
+          "200": { "description": "Retained PNG crop; with a variant size, an upright JPEG derived from it", "content": { "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/jpeg": { "schema": { "type": "string", "format": "binary" } } } },
+          "401": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/intake/extractions/images": {
+      "post": {
+        "operationId": "submitExtractionImagesOnly",
+        "description": "Requires X-Emenda-Api-Key and a valid short-lived X-Emenda-Student-Assertion for the authenticated caller. Pass only ordered JPEG/PNG files, no studentId, grade or sourceKey. For the same caller, student and ordered image bytes, an existing task is replayed. After deletion, submitting the originals creates a new task. Concurrent identical submissions resolve to the same live task.",
+        "parameters": [{ "in": "header", "name": "X-Emenda-Student-Assertion", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["images"], "additionalProperties": false, "properties": { "images": { "type": "array", "minItems": 1, "maxItems": 30, "items": { "type": "string", "format": "binary" } } } } } } },
+        "responses": { "202": { "$ref": "#/components/responses/GroupedExtraction" }, "400": { "$ref": "#/components/responses/Error" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" }, "410": { "description": "The admitted job was concurrently deleted before upload completed. Resubmit the originals to create a new job." } }
+      }
+    },
+    "/api/intake/extractions/{id}/summary": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": { "operationId": "getExtractionGroupedResult", "responses": { "200": { "$ref": "#/components/responses/GroupedExtraction" }, "401": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" } } }
+    },
+    "/api/ops/extractions": {
+      "get": {
+        "operationId": "listExtractionOperations",
+        "description": "Requires a machine credential explicitly granted canOperateExtractions. Reads all callers; up to 20 tasks per page ordered createdAt descending then id ascending. Includes failed and zero-question tasks.",
+        "parameters": [{ "in": "query", "name": "page", "schema": { "type": "integer", "minimum": 1, "maximum": 100000, "default": 1 } }, { "in": "query", "name": "studentId", "schema": { "type": "string", "maxLength": 36 } }],
+        "responses": { "200": { "description": "Envelope data is {items:[{id,caller,studentId,createdAt,status,mistakeCount,confirmedCount}],nextPage}; nextPage is null on the last page." }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/ops/extractions/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "delete": { "operationId": "deleteExtractionOperation", "description": "Requires the operations grant. Deletes the task and non-confirmed mistakes, preserving confirmed items. Request may be safely repeated to resume cleanup.", "responses": { "200": { "$ref": "#/components/responses/ExtractionDeletionReceipt" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" } } }
+    },
+    "/api/ops/extractions/{id}/deletion": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": { "operationId": "getExtractionDeletionReceipt", "description": "Requires the operations grant. Reads cleanup progress after the task disappears from the list.", "responses": { "200": { "$ref": "#/components/responses/ExtractionDeletionReceipt" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" } } }
+    },
+    "/api/intake/extractions": {
+      "post": {
+        "operationId": "submitExtraction",
+        "summary": "Bind original images and queue extraction",
+        "description": "Required caller-scoped sourceKey binds studentId, grade and ordered original bytes/media types. Identical requests return the same job without reprocessing. Changed content under the same key returns 409 source_conflict. After deletion, submit with a fresh sourceKey to analyze the same originals again. Replaying the deleted submission with its old key returns 410 job_deleted. Repeating a Staging upload resumes original storage. Images must be single-frame JPEG/PNG, <=8192 pixels per dimension and <=16 megapixels. Duplicate image bytes are represented once. 202 confirms admission, not successful judgment or mistake creation.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "studentId",
+                  "grade",
+                  "sourceKey",
+                  "images"
+                ],
+                "properties": {
+                  "studentId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 36
+                  },
+                  "grade": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12
+                  },
+                  "sourceKey": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                  },
+                  "images": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "description": "Repeated images or images[] parts, JPEG/PNG, 1 byte to 15 MiB each",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/Job"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listExtractions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "studentId",
+            "schema": {
+              "type": "string",
+              "maxLength": 36
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "At most 20 caller-owned jobs, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getExtraction",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Job"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/retry": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "retryExtraction",
+        "description": "Only Failed jobs without a completed version; self-service retries are available only below five total worker claims, including the initial attempt. Persisted requestKey replay does not requeue work, including after success. Accepted layout and model checkpoints are reused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestKey"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Job"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/versions/{version}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "$ref": "#/components/parameters/Version"
+        }
+      ],
+      "get": {
+        "operationId": "getExtractionVersion",
+        "responses": {
+          "200": {
+            "description": "Retained grouping snapshot. Item deletion is projected from current receipt state without changing history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Snapshot"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "Only the current version is available. Older versions return 410 version_retired; originals and version receipts remain available."
+      }
+    },
+    "/api/intake/extractions/{id}/sources/{sourceId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "in": "path",
+          "name": "sourceId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "$ref": "#/components/parameters/Size"
+        }
+      ],
+      "get": {
+        "operationId": "readExtractionOriginal",
+        "responses": {
+          "200": {
+            "description": "Exact immutable original bytes, verified against retained length and SHA-256; with a variant size, an upright JPEG derived from them",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/images/{version}/{index}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "$ref": "#/components/parameters/Version"
+        },
+        {
+          "in": "path",
+          "name": "questionId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "in": "path",
+          "name": "index",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        {
+          "$ref": "#/components/parameters/Size"
+        }
+      ],
+      "get": {
+        "operationId": "readExtractionCrop",
+        "responses": {
+          "200": {
+            "description": "Exact retained PNG crop, verified against length/SHA-256; with a variant size, an upright JPEG derived from it",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "Only the current version is available. Older versions return 410 version_retired; originals and version receipts remain available."
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/review": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "in": "path",
+          "name": "questionId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "reviewExtractionQuestion",
+        "description": "Trusted caller review of the exact inspected extraction version and bound mistake. Review preserves the stored root cause. Legacy rootCause input is ignored. The job lock serializes the version check and domain mutation with grouping revisions. Only PendingReview can become Confirmed or Rejected; stale versions and completed reviews return 409. A correct question collected on request (includedByRequest) is reviewed like a mistake; its outcome stays correct. Originals/crops must use authenticated extraction read endpoints, not the legacy image signer.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expectedVersion",
+                  "itemId",
+                  "reviewStatus",
+                  "reviewerId"
+                ],
+                "properties": {
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "reviewStatus": {
+                    "type": "integer",
+                    "enum": [
+                      2,
+                      3
+                    ]
+                  },
+                  "reviewerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 36
+                  },
+                  "returnReason": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 2000,
+                    "description": "Required and nonblank when reviewStatus is 3; retained in the review process log"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed review receipt using the existing lifecycle review response DTO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "success",
+                        "errorMessage",
+                        "studentId",
+                        "sourceUploadId",
+                        "removedImagePaths"
+                      ],
+                      "properties": {
+                        "success": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "errorMessage": {
+                          "type": "string"
+                        },
+                        "studentId": {
+                          "type": "string"
+                        },
+                        "sourceUploadId": {
+                          "type": "string"
+                        },
+                        "removedImagePaths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/proposals": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "description": "Generate a persistent candidate from originals plus current grouping. questions is local to questionIds, regions adds missed questions on sourceIds, all is explicit whole-set regrouping. previousProposalId refines a still-pending candidate of the same scope. New IDs are assigned by Emenda; unchanged groups retain UUIDs. No formal crops/items/review changes until adoption. Request/result geometry is cleared on terminal retirement.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Proposal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "description": "List persisted Generating/Pending suggestions for this caller-owned job.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Proposal"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/proposals/{proposalId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "proposalId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "description": "Read candidate or metadata-only terminal receipt.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Proposal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/proposals/{proposalId}/discard": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "proposalId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Idempotently discard a candidate and clear its geometry. Accepted candidates cannot be discarded.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Proposal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/proposals/{proposalId}/adopt": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "proposalId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Publish the stored AI candidate for the expected worksheet version.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "jobId",
+                        "requestKey",
+                        "version",
+                        "superseded"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "jobId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "requestKey": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "superseded": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "requestKey",
+                  "expectedVersion"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/reanalyze": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "reanalyzeExtraction",
+        "description": "\"补充分析提示\": apply one natural-language hint to the whole upload from its ordered originals and current questions, published directly without proposal/adoption. The model sees every original page and all current questions. Only what the hint supports changes: a returned question with a known ID updates it in place (question and item IDs kept); one without an ID is new, gets a server-assigned ID, is placed in reading order by where it starts, and creates one PendingReview item when incorrect, unknown or collected on request. Questions the model omits stay as they are and are never withdrawn. Reviewed (confirmed or rejected) questions, questions whose item was deleted and questions outside allowedSubjects are context only; changes the model makes to them are ignored. A withdrawn question remains in the recognition context. Restore it by its existing question ID and recrop it from the retained original without increasing total. 200 keeps the version when nothing changed and advances it by one otherwise. The model runs outside the job lock; publication rechecks the version and, under the review lock in the same transaction, that every pending item it changes is still PendingReview and bound: a confirmation meanwhile returns 409 review_conflict, a removal or other change 409 version_conflict, and crops stored for it are reclaimed. 422 reanalysis_out_of_scope when a pending item would stop being collected (use remove-mistake), or a changed or new question is outside allowedSubjects; 422 clarification_required when a new question covers more than 20% of an existing question's region, an updated question newly covers more than 20% of another question's region, or two questions have the same content. 413 analysis_request_too_large past 30 originals. Any rejection publishes nothing. Same requestKey and exact payload replays its receipt without inference, including a no-change receipt. \"做对了也收录\": the model sets includedByRequest on a correct question the hint asks to collect; it keeps outcome correct and its evidence, gets crops and a PendingReview item (reusing an item rejected when the question was earlier marked correct, never one a reviewer rejected), and stays collected while it is correct even when a later result omits the flag. A request on an incorrect or unknown question is dropped: those are collected anyway.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Reanalysis"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReanalysisReceipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/adjust": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "adjustExtractionQuestion",
+        "description": "Apply one natural-language instruction to a single PendingReview question, directly and without proposal/adoption. The model sees every original page of the job. Only the selected question may change: same question and item IDs, same subject and outcome, item stays PendingReview; version advances by one and superseded unreferenced crops are reclaimed. Pending status and item binding are checked before inference and again at publication under the review lock; confirmation, removal or rebinding meanwhile returns 409 without publishing, and crops stored for it are reclaimed. 422 adjustment_out_of_scope when the result touches another question, splits, merges, creates or removes a record, or changes subject/outcome; 422 clarification_required when the union of the adjusted regions newly covers more than 20% of another question's region (coverage that already existed does not count). The grade is kept. Jobs grown past 30 pages send the target's pages first, then the rest in order up to 30. Same requestKey and exact payload replays its receipt without inference.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/QuestionAdjustment"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/QuestionRevision"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/remove-mistake": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "removeExtractionMistake",
+        "description": "Withdraw one bound pending mistake (“不是错题”) or cancel an explicitly collected correct answer (“取消收录”). Check job version, question, item, student and live PendingReview status under the confirmation lock. Preserve the recognized question ID, subject, grade, original judgment and upload originals. Release the item and its exclusive crops and supplements. Restoration uses the existing question ID and a fresh item. The recognized total stays the same. A confirmation committed first returns 409 review_conflict. A stale confirmation after withdrawal returns 409 version_conflict. The inspected version and item identify retries: an identical retry replays the original receipt even after recollection. Return 200 only after cleanup or 503 cleanup_pending while cleanup can be retried.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/MistakeRemoval"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MistakeRemovalReceipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/supplements": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Request missing original pages on the existing collected item. Publish a new grouping version, reset that item to PendingReview and expose a readable supplement note; preserve job/question/item IDs. No rejection or new item.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Supplement"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestKey",
+                  "expectedVersion",
+                  "itemId",
+                  "note"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/supplements/{supplementId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "supplementId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "description": "Read pending/accepted supplement and upload receipt for this exact job/question.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Supplement"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/intake/extractions/{id}/questions/{questionId}/supplements/{supplementId}/images": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "supplementId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Append JPEG/PNG originals to the same item, with requestKey, expectedVersion, itemId and ordered-byte hash binding. Retry partial storage with the same payload/key. Original sources are deduplicated and accepted sources retained permanently. The same question/item remains PendingReview; use an AI suggestion or a single-question adjustment to update the visible grouping.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Supplement"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestKey",
+                  "expectedVersion",
+                  "itemId",
+                  "images"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "images": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 1,
+                    "maxItems": 30
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/api/extractions/{id}/retry": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "adminRetryExtraction",
+        "description": "An authenticated administrator can explicitly queue one further attempt on a failed, unpublished job even after five worker claims. Replaying an accepted request key returns the current job without requeueing. An expired lease at or beyond the self-service limit requires another explicit retry.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestKey"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Job"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/proposals": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "description": "Generate a persistent candidate from originals plus current grouping. questions is local to questionIds, regions adds missed questions on sourceIds, all is explicit whole-set regrouping. previousProposalId refines a still-pending candidate of the same scope. New IDs are assigned by Emenda; unchanged groups retain UUIDs. No formal crops/items/review changes until adoption. Request/result geometry is cleared on terminal retirement.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Proposal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      },
+      "get": {
+        "description": "List persisted Generating/Pending suggestions for this caller-owned job.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Proposal"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/proposals/{proposalId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "proposalId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "description": "Read candidate or metadata-only terminal receipt.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Proposal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/proposals/{proposalId}/discard": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "proposalId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Idempotently discard a candidate and clear its geometry. Accepted candidates cannot be discarded.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Proposal"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/proposals/{proposalId}/adopt": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "proposalId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Publish the stored AI candidate for the expected worksheet version.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "jobId",
+                        "requestKey",
+                        "version",
+                        "superseded"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "jobId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "requestKey": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "superseded": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "requestKey",
+                  "expectedVersion"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/reanalyze": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "reanalyzeAdminExtraction",
+        "description": "\"补充分析提示\": apply one natural-language hint to the whole upload from its ordered originals and current questions, published directly without proposal/adoption. The model sees every original page and all current questions. Only what the hint supports changes: a returned question with a known ID updates it in place (question and item IDs kept); one without an ID is new, gets a server-assigned ID, is placed in reading order by where it starts, and creates one PendingReview item when incorrect, unknown or collected on request. Questions the model omits stay as they are and are never withdrawn. Reviewed (confirmed or rejected) questions, questions whose item was deleted and questions outside allowedSubjects are context only; changes the model makes to them are ignored. A withdrawn question remains in the recognition context. Restore it by its existing question ID and recrop it from the retained original without increasing total. 200 keeps the version when nothing changed and advances it by one otherwise. The model runs outside the job lock; publication rechecks the version and, under the review lock in the same transaction, that every pending item it changes is still PendingReview and bound: a confirmation meanwhile returns 409 review_conflict, a removal or other change 409 version_conflict, and crops stored for it are reclaimed. 422 reanalysis_out_of_scope when a pending item would stop being collected (use remove-mistake), or a changed or new question is outside allowedSubjects; 422 clarification_required when a new question covers more than 20% of an existing question's region, an updated question newly covers more than 20% of another question's region, or two questions have the same content. 413 analysis_request_too_large past 30 originals. Any rejection publishes nothing. Same requestKey and exact payload replays its receipt without inference, including a no-change receipt. \"做对了也收录\": the model sets includedByRequest on a correct question the hint asks to collect; it keeps outcome correct and its evidence, gets crops and a PendingReview item (reusing an item rejected when the question was earlier marked correct, never one a reviewer rejected), and stays collected while it is correct even when a later result omits the flag. A request on an incorrect or unknown question is dropped: those are collected anyway.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Reanalysis"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReanalysisReceipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/api/extractions/{id}/questions/{questionId}/adjust": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "adjustAdminExtractionQuestion",
+        "description": "Apply one natural-language instruction to a single PendingReview question, directly and without proposal/adoption. The model sees every original page of the job. Only the selected question may change: same question and item IDs, same subject and outcome, item stays PendingReview; version advances by one and superseded unreferenced crops are reclaimed. Pending status and item binding are checked before inference and again at publication under the review lock; confirmation, removal or rebinding meanwhile returns 409 without publishing, and crops stored for it are reclaimed. 422 adjustment_out_of_scope when the result touches another question, splits, merges, creates or removes a record, or changes subject/outcome; 422 clarification_required when the union of the adjusted regions newly covers more than 20% of another question's region (coverage that already existed does not count). The grade is kept. Jobs grown past 30 pages send the target's pages first, then the rest in order up to 30. Same requestKey and exact payload replays its receipt without inference.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/QuestionAdjustment"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/QuestionRevision"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/api/extractions/{id}/questions/{questionId}/remove-mistake": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "removeAdminExtractionMistake",
+        "description": "Withdraw one bound pending mistake (“不是错题”) or cancel an explicitly collected correct answer (“取消收录”). Check job version, question, item, student and live PendingReview status under the confirmation lock. Preserve the recognized question ID, subject, grade, original judgment and upload originals. Release the item and its exclusive crops and supplements. Restoration uses the existing question ID and a fresh item. The recognized total stays the same. A confirmation committed first returns 409 review_conflict. A stale confirmation after withdrawal returns 409 version_conflict. The inspected version and item identify retries: an identical retry replays the original receipt even after recollection. Return 200 only after cleanup or 503 cleanup_pending while cleanup can be retried.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/MistakeRemoval"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MistakeRemovalReceipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/api/extractions/{id}/questions/{questionId}/supplements": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Request missing original pages on the existing collected item. Publish a new grouping version, reset that item to PendingReview and expose a readable supplement note; preserve job/question/item IDs. No rejection or new item.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Supplement"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestKey",
+                  "expectedVersion",
+                  "itemId",
+                  "note"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/questions/{questionId}/supplements/{supplementId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "supplementId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "description": "Read pending/accepted supplement and upload receipt for this exact job/question.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Supplement"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    },
+    "/admin/api/extractions/{id}/questions/{questionId}/supplements/{supplementId}/images": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "questionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "supplementId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "description": "Append JPEG/PNG originals to the same item, with requestKey, expectedVersion, itemId and ordered-byte hash binding. Retry partial storage with the same payload/key. Original sources are deduplicated and accepted sources retained permanently. The same question/item remains PendingReview; use an AI suggestion or a single-question adjustment to update the visible grouping.",
+        "responses": {
+          "200": {
+            "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Supplement"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestKey",
+                  "expectedVersion",
+                  "itemId",
+                  "images"
+                ],
+                "properties": {
+                  "requestKey": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "images": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 1,
+                    "maxItems": 30
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminSession": [],
+            "Csrf": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "requestBodies": {
+      "QuestionAdjustment": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "requestKey",
+                "expectedVersion",
+                "itemId",
+                "instruction"
+              ],
+              "properties": {
+                "requestKey": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "expectedVersion": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "itemId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The pending mistake item currently bound to the question."
+                },
+                "instruction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000,
+                  "description": "Trimmed before validation and hashing."
+                }
+              }
+            }
+          }
+        }
+      },
+      "Reanalysis": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "requestKey",
+                "expectedVersion",
+                "instruction",
+                "allowedSubjects"
+              ],
+              "properties": {
+                "requestKey": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "expectedVersion": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "instruction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000,
+                  "description": "Trimmed before validation and hashing."
+                },
+                "allowedSubjects": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9
+                  },
+                  "description": "Subjects the BFF authorized this caller to edit; questions in other subjects never change. Order and repeats do not matter."
+                }
+              }
+            }
+          }
+        }
+      },
+      "MistakeRemoval": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "expectedVersion",
+                "itemId",
+                "expectedReviewStatus"
+              ],
+              "properties": {
+                "expectedVersion": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The version the caller inspected."
+                },
+                "itemId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The pending mistake item currently bound to the question."
+                },
+                "expectedReviewStatus": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ],
+                  "description": "PendingReview."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "CallerKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Emenda-Api-Key"
+      },
+      "AdminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "emendaAdminSession"
+      },
+      "Csrf": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-TOKEN"
+      }
+    },
+    "parameters": {
+      "Id": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "Version": {
+        "in": "path",
+        "name": "version",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "Size": {
+        "in": "query",
+        "name": "size",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "full",
+            "large",
+            "original",
+            "medium",
+            "small",
+            "thumbnail"
+          ],
+          "default": "full"
+        },
+        "description": "Display size. full (default; large/original are aliases) returns the stored bytes; medium (800px), small (400px) and thumbnail (200px) return an upright JPEG fitted to that long edge, never enlarged. Missing variants are rendered on demand from the verified original. Any other value is 400 invalid_size."
+      }
+    },
+    "responses": {
+      "GroupedExtraction": {
+        "description": "Envelope data is {id,status,version,errorCode,groups}. Each group contains summary {subject,subjectName,grade,total,incorrect,mistakeCount} and mistakes [{questionId,itemId,itemDeleted,statement,studentAnswer,referenceAnswer,explanation,evidence,images,imageLinks,includedByRequest?}]. Null grade is unknown; total includes every recognized question, including withdrawn ones. mistakeCount is the number of active mistake cards, including uncertain questions and requested correct answers. The legacy incorrect field counts active incorrect judgments only; images are ordered 200px thumbnail URLs for current crops. The parallel imageLinks array carries ImageDisplayLinks for each crop (detailUrl 400px, fullscreenUrl 800px and originalUrl for the explicit original-image action). Mistakes is the single list of mistakes to review, each with its item: incorrect questions, questions judged unknown (studentAnswer may be null, evidence may be empty), and correct questions collected on request (includedByRequest true, omitted otherwise); empty when none. No full details for other correct questions."
+      },
+      "ExtractionDeletionReceipt": {
+        "description": "Envelope data is {jobId,deletedAt,status,pendingObjects,deletedMistakes,retainedConfirmed}. Pending and Failed can be queried after removal from the list; Completed means no further cleanup is needed."
+      },
+      "QuestionRevision": {
+        "description": "Accepted target only; never returns unrelated subject questions, originals or version snapshots.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "success",
+                "data"
+              ],
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "data": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "studentId",
+                    "version",
+                    "question"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "studentId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "question": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/QuestionView"
+                        }
+                      ],
+                      "nullable": true,
+                      "description": "Null on a superseded replay; fetch current target."
+                    },
+                    "superseded": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReanalysisReceipt": {
+        "description": "Reanalysis receipt, returned once the updated result is readable; reload the same upload.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "success",
+                "data"
+              ],
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "data": {
+                  "type": "object",
+                  "required": [
+                    "jobId",
+                    "studentId",
+                    "requestKey",
+                    "version"
+                  ],
+                  "properties": {
+                    "jobId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "studentId": {
+                      "type": "string"
+                    },
+                    "requestKey": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "expectedVersion when nothing changed, otherwise expectedVersion plus one."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "MistakeRemovalReceipt": {
+        "description": "Removal receipt, returned once cleanup is complete; reload the same upload.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "success",
+                "data"
+              ],
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "data": {
+                  "type": "object",
+                  "required": [
+                    "jobId",
+                    "studentId",
+                    "questionId",
+                    "itemId",
+                    "version",
+                    "cleanupComplete"
+                  ],
+                  "properties": {
+                    "jobId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "studentId": {
+                      "type": "string"
+                    },
+                    "questionId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "itemId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 2,
+                      "description": "The inspected version plus one."
+                    },
+                    "cleanupComplete": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Job": {
+        "description": "Durable task and result view",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "success",
+                "data"
+              ],
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "description": "Stable safe error code. No raw model output, credentials or internal exceptions.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "success",
+                "errorCode"
+              ],
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                },
+                "errorCode": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Region": {
+        "type": "object",
+        "required": [
+          "sourceId",
+          "x0",
+          "y0",
+          "x1",
+          "y1"
+        ],
+        "description": "Upright displayed-image normalized frame; finite coordinates, x0<x1 and y0<y1. Not the stored EXIF frame.",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "x0": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "y0": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "x1": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "y1": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "Question": {
+        "type": "object",
+        "required": [
+          "id",
+          "subject",
+          "statement",
+          "referenceAnswer",
+          "explanation",
+          "outcome",
+          "evidence",
+          "regions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9
+          },
+          "grade": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 12,
+            "description": "Content grade independent of the student. Absent means unknown when reading and preserves an existing grade for single-question adjustments."
+          },
+          "statement": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "studentAnswer": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 8000
+          },
+          "referenceAnswer": {
+            "type": "string",
+            "maxLength": 16000
+          },
+          "explanation": {
+            "type": "string",
+            "maxLength": 16000
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "incorrect",
+              "unknown"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 16000
+          },
+          "regions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Authoritative reading order, including continuations across front/back photos. Each element produces the crop at the same zero-based images index. Upload order does not override this order.",
+            "items": {
+              "$ref": "#/components/schemas/Region"
+            }
+          },
+          "includedByRequest": {
+            "type": "boolean",
+            "description": "The user asked to collect this correctly answered question: it gets crops and a PendingReview item and is confirmed like a mistake, while outcome stays correct. Only valid with outcome correct; omitted when false."
+          }
+        }
+      },
+      "ImageDisplayLinks": {
+        "type": "object",
+        "description": "Service-relative routes under the current caller or admin API. Display defaults to thumbnail for lists and grouped summaries, small for detail and revision responses.",
+        "required": ["displaySize", "displayUrl", "thumbnailUrl", "detailUrl", "fullscreenUrl", "originalUrl"],
+        "properties": {
+          "displaySize": { "type": "string", "enum": ["thumbnail", "small"] },
+          "displayUrl": { "type": "string" },
+          "thumbnailUrl": { "type": "string", "description": "List cover and thumbnail strip, 200px." },
+          "detailUrl": { "type": "string", "description": "Detail image, 400px." },
+          "fullscreenUrl": { "type": "string", "description": "Enlarged viewer, 800px." },
+          "originalUrl": { "type": "string", "description": "Explicit original-image action or precision editor." }
+        }
+      },
+      "Source": {
+        "type": "object",
+        "required": [
+          "id",
+          "path",
+          "contentType",
+          "length",
+          "sha256",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "length": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "orientation": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 1,
+            "maximum": 8
+          },
+          "links": {
+            "$ref": "#/components/schemas/ImageDisplayLinks"
+          }
+        }
+      },
+      "QuestionView": {
+        "type": "object",
+        "required": [
+          "question",
+          "itemId",
+          "itemDeleted",
+          "images"
+        ],
+        "properties": {
+          "question": {
+            "$ref": "#/components/schemas/Question"
+          },
+          "itemId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "itemDeleted": {
+            "type": "boolean"
+          },
+          "images": {
+            "type": "array",
+            "description": "Formal crops only for current collected (incorrect, unknown or collected on request), non-deleted items, in region reading order. Other correct and deleted have []. Old-version geometry is retired.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "links": {
+                  "$ref": "#/components/schemas/ImageDisplayLinks"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "sourceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "region": {
+                  "$ref": "#/components/schemas/Region"
+                },
+                "length": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "supplement": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Supplement"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "required": [
+          "questions"
+        ],
+        "properties": {
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionView"
+            }
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "required": [
+          "id",
+          "studentId",
+          "grade",
+          "status",
+          "version",
+          "attempt",
+          "sources",
+          "questions",
+          "versions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "studentId": {
+            "type": "string"
+          },
+          "grade": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Staging",
+              "Queued",
+              "Running",
+              "Succeeded",
+              "Failed"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt": {
+            "description": "Cumulative worker claims, including administrator-authorized retries.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionView"
+            }
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer"
+                },
+                "requestKey": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "actor": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "superseded": {
+            "type": "boolean",
+            "description": "Accepted older receipt; questions is empty. Fetch the current job."
+          }
+        }
+      },
+      "Supplement": {
+        "type": "object",
+        "required": [
+          "id",
+          "questionId",
+          "itemId",
+          "status",
+          "note",
+          "version",
+          "sources"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "questionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "itemId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Requested",
+              "Superseded",
+              "Staging",
+              "Completed",
+              "Fulfilled"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          }
+        }
+      },
+      "ProposalRequest": {
+        "type": "object",
+        "required": [
+          "requestKey",
+          "expectedVersion",
+          "instruction",
+          "scope",
+          "questionIds",
+          "sourceIds",
+          "regions"
+        ],
+        "properties": {
+          "requestKey": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "questions",
+              "regions",
+              "all"
+            ]
+          },
+          "questionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "sourceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Region"
+            }
+          },
+          "previousProposalId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "Proposal": {
+        "type": "object",
+        "required": [
+          "id",
+          "jobId",
+          "requestKey",
+          "expectedVersion",
+          "status",
+          "scope",
+          "questionIds",
+          "questions",
+          "errorCode",
+          "request"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestKey": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Generating",
+              "Pending",
+              "Failed",
+              "Superseded",
+              "Discarded",
+              "Expired",
+              "Accepted"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "nullable": true
+          },
+          "questionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            }
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "request": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      }
+    }
+  }
+}

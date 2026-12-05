@@ -321,7 +321,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         public Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default)
         {
             ExtractionQuestionDraft Question(string number, int page) => new()
-            { QuestionNumber = number, Subject = 2, Statement = "Question " + number, StudentAnswer = "3", ReferenceAnswer = "2",
+            { Subject = 2, Statement = "Question " + number, StudentAnswer = "3", ReferenceAnswer = "2",
                 Explanation = "2 is correct", Evidence = "Visible answer 3 differs from 2", Outcome = "incorrect",
                 Regions = [new(request.Images[page].SourceId, 0, 0, 1, .5)] };
             var q13 = Question("13", 1);

@@ -31,7 +31,7 @@ public sealed class ExtractionAdjustmentPostgresTests
             await context.SaveChangesAsync();
         }
         var page2 = job.Sources[1].Id;
-        analyzer.Revise = q => [q with { Statement = "Question 12 with check", QuestionNumber = "13", Grade = 9,
+        analyzer.Revise = q => [q with { Statement = "Question 12 with check", Grade = 9,
             Regions = [q.Regions[0] with { Y1 = .45 }, new(page2, 0, .5, 1, 1)] }];
         var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), job.Version, q12.ItemId!.Value, "  请把第二页最后两行验算也裁进来  ");
 
@@ -41,7 +41,6 @@ public sealed class ExtractionAdjustmentPostgresTests
         var adjusted = Assert.IsType<ExtractionQuestionView>(result.Question);
         Assert.Equal(q12.Question.Id, adjusted.Question.Id);
         Assert.Equal(q12.ItemId, adjusted.ItemId);
-        Assert.Equal("12", adjusted.Question.QuestionNumber);
         Assert.Equal(q12.Question.Grade, adjusted.Question.Grade);
         Assert.Equal(new[] { job.Sources[0].Id, page2 }, adjusted.Images.Select(i => i.SourceId));
         Assert.Equal("请把第二页最后两行验算也裁进来", analyzer.Instructions.Single());
@@ -262,7 +261,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(Caller, queued.Id);
         Assert.Equal("Succeeded", job.Status);
-        Assert.Equal(new[] { "12", "13" }, job.Questions.Select(q => q.Question.QuestionNumber));
+        Assert.Equal(new[] { "Question 12", "Question 13" }, job.Questions.Select(q => q.Question.Statement));
         Assert.All(job.Questions, q => Assert.Single(q.Images));
         return job;
     }
@@ -289,7 +288,7 @@ public sealed class ExtractionAdjustmentPostgresTests
                 return new("controlled", Revise(Assert.Single(revision.Questions)));
             }
             ExtractionQuestionDraft Question(string number, int page) => new()
-            { QuestionNumber = number, Subject = 2, Statement = "Question " + number, StudentAnswer = "3", ReferenceAnswer = "2",
+            { Subject = 2, Statement = "Question " + number, StudentAnswer = "3", ReferenceAnswer = "2",
                 Explanation = "2 is correct", Evidence = "Visible answer 3 differs from 2", Outcome = "incorrect",
                 Regions = [new(request.Images[page].SourceId, 0, 0, 1, .5)] };
             return new("controlled", [Question("12", 0), Question("13", 1)]);

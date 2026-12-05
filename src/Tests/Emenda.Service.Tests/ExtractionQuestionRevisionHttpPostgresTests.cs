@@ -31,12 +31,12 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var access = new ExtractionAccess("http-tests", "http-tests");
         var questions = job.Questions.Select(q => q.Question).Concat(Enumerable.Range(3, 30).Select(n =>
-            job.Questions[0].Question with { Id = Guid.NewGuid(), QuestionNumber = n.ToString(),
+            job.Questions[0].Question with { Id = Guid.NewGuid(),
                 Statement = $"Question {n}", Outcome = "correct", StudentAnswer = "2" })).ToList();
         var route = $"/api/intake/extractions/{job.Id}/questions";
         var baseline = await database.AdoptWorksheetAsync(service, access, job.Id,
             new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), job.Version, "32 question baseline", questions));
-        var missed = questions[0] with { Id = Guid.NewGuid(), QuestionNumber = "33", Statement = "Missed question 33" };
+        var missed = questions[0] with { Id = Guid.NewGuid(), Statement = "Missed question 33" };
         var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), baseline.Version, "Add missed question 33", [.. questions, missed]);
         var added = await database.AdoptWorksheetAsync(service, access, job.Id, request);
         var item = added.Questions.Single(q => q.Question.Id == missed.Id).ItemId!.Value;
@@ -89,6 +89,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal(1, groups[0].GetProperty("summary").GetProperty("incorrect").GetInt32());
         // An unknown judgment is listed as an ordinary mistake with its item and crop; only the correct one is left out.
         var mistakes = groups[0].GetProperty("mistakes").EnumerateArray().ToArray();
+        Assert.All(mistakes, m => Assert.False(m.TryGetProperty("questionNumber", out _)));
         Assert.Equal(new[] { first.Id, unknown.Id }, mistakes.Select(m => m.GetProperty("questionId").GetGuid()));
         Assert.All(mistakes, m => Assert.Equal(JsonValueKind.String, m.GetProperty("itemId").ValueKind));
         Assert.Equal(JsonValueKind.Null, mistakes[1].GetProperty("studentAnswer").ValueKind);

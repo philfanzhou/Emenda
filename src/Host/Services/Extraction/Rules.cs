@@ -22,7 +22,7 @@ internal static class Rules
 
     /// <summary>
     /// Accepts a model adjustment only when it changes the selected question alone: same identity, subject,
-    /// printed number, grade, outcome and requested collection, no split, merge or new record, and no crop reaching
+    /// grade, outcome and requested collection, no split, merge or new record, and no crop reaching
     /// into another question.
     /// </summary>
     internal static ExtractionQuestionDraft Adjustment(List<ExtractionQuestionDraft> current, ExtractionQuestionDraft target,
@@ -31,8 +31,8 @@ internal static class Rules
         if (proposed.Count != 1 || proposed[0] is not { } adjusted || adjusted.Id != target.Id
             || adjusted.Subject != target.Subject || adjusted.Outcome != target.Outcome)
             throw new ExtractionException("adjustment_out_of_scope", 422);
-        // An adjustment changes crops and content; the existing labels and grade are preserved.
-        adjusted = adjusted with { Grade = target.Grade, QuestionNumber = target.QuestionNumber,
+        // An adjustment changes crops and content; the existing grade is preserved.
+        adjusted = adjusted with { Grade = target.Grade,
             IncludedByRequest = target.IncludedByRequest, Dismissed = target.Dismissed };
         try { ValidateQuestions(current.Select(q => q.Id == target.Id ? adjusted : q).ToList(), sources, automatic: false); }
         catch (ExtractionException error) when (error.Code == "duplicate_question")
@@ -77,8 +77,7 @@ internal static class Rules
             }
             if (protectedIds.Contains(question.Id)) continue;
             var view = known[question.Id];
-            var updated = Requested(question with { Dismissed = false }, kept: view.Question.IncludedByRequest) with { Grade = question.Grade ?? view.Question.Grade,
-                QuestionNumber = question.QuestionNumber ?? view.Question.QuestionNumber };
+            var updated = Requested(question with { Dismissed = false }, kept: view.Question.IncludedByRequest) with { Grade = question.Grade ?? view.Question.Grade };
             // Withdrawing a pending item is "不是错题" or the question PUT, a separate, explicit operation.
             if (!allowedSubjects.Contains(question.Subject) || Collected(view.Question) && !Collected(updated))
                 throw new ExtractionException("reanalysis_out_of_scope", 422);
@@ -162,9 +161,6 @@ internal static class Rules
             throw new ExtractionException("invalid_request");
     }
 
-    internal static bool ValidQuestionNumber(string? value) => value is null ||
-        value.Length is >= 1 and <= 64 && value == value.Trim() && !value.Any(char.IsControl);
-
     internal static void ValidateQuestions([NotNull] List<ExtractionQuestionDraft>? questions,
         IReadOnlyCollection<ExtractionSource> sources, bool automatic)
     {
@@ -174,7 +170,7 @@ internal static class Rules
         var sourceIds = sources.Select(s => s.Id).ToHashSet();
         foreach (var q in questions)
         {
-            if (q.Id == Guid.Empty || !ValidQuestionNumber(q.QuestionNumber) || q.Subject is < 1 or > 9 || q.Grade is < 1 or > 12 || string.IsNullOrWhiteSpace(q.Statement) ||
+            if (q.Id == Guid.Empty || q.Subject is < 1 or > 9 || q.Grade is < 1 or > 12 || string.IsNullOrWhiteSpace(q.Statement) ||
                 q.Statement.Length > 8000 || q.StudentAnswer?.Length > 8000 ||
                 q.ReferenceAnswer is null || q.ReferenceAnswer.Length > 16000 ||
                 q.Explanation is null || q.Explanation.Length > 16000 || q.Evidence is null || q.Evidence.Length > 16000 ||

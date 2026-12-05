@@ -1,6 +1,6 @@
 # 试卷分析、建议与补图
 
-现行机器契约为 [emenda-extraction-v8](emenda-extraction-v8.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
+现行机器契约为 [emenda-extraction-v9](emenda-extraction-v9.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
 
 ## 版本与裁图
 
@@ -37,7 +37,7 @@ UUID 和版本必须换成当前读出的真实值，不可用示例写业务数
 
 `POST .../{id}/questions/{questionId}/adjust`：`{requestKey,expectedVersion,itemId,instruction}`。对应门户「调整」：针对一道**待审核**错题，用一句话说明怎么改；AI 读取该任务全部原图，结果校验通过后直接发布，不经过建议/采纳。`instruction` 去除首尾空白后 1–2000 字。BFF 先校验学生及该题学科权限；调整不能改变学科，因此不会越出已授权范围。
 
-成功返回 `200`，`data`  为 `{id,studentId,version,question}`。题目 ID、错题 ID、题号和年级不变，仍为 `PendingReview`；版本号加一。被替换且不再有引用的裁图进入回收队列；其他题、原图和共享图片不动。同键同载荷重放返回原回执，不重新推理、不重复写入，也不会冲掉之后的确认；同键不同载荷 `409 request_payload_conflict`。
+成功返回 `200`，`data`  为 `{id,studentId,version,question}`。题目 ID、错题 ID 和年级不变，仍为 `PendingReview`；版本号加一。被替换且不再有引用的裁图进入回收队列；其他题、原图和共享图片不动。同键同载荷重放返回原回执，不重新推理、不重复写入，也不会冲掉之后的确认；同键不同载荷 `409 request_payload_conflict`。
 
 推理前、发布时（与确认审核同一把任务锁、同一事务）都检查：目标题仍被收录，绑定的错题仍属于该学生、该任务、该题和学科，且仍为 `PendingReview`。确认审核不推进版本号，因此 AI 运行期间被确认、删除或换绑时返回 `409`，不发布调整；为此生成的新裁图立即回收。原图超过 30 张（补图累积）时，先发送该题所在原图，其余按顺序补足 30 张。
 

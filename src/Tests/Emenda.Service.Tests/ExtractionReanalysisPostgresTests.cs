@@ -75,7 +75,7 @@ public sealed class ExtractionReanalysisPostgresTests
         var added = await service.ReanalyzeAsync(Caller, job.Id, new(Guid.NewGuid(), job.Version, "第 15 题也是错题", Math));
 
         var read = await service.GetAsync(Caller, job.Id);
-        Assert.Equal(new[] { "12", "14", "15", "13" }, read.Questions.Select(q => q.Question.QuestionNumber));
+        Assert.Equal(new[] { "Question 12", "Question 14", "Question 15", "Question 13" }, read.Questions.Select(q => q.Question.Statement));
         var q15 = read.Questions[2];
         Assert.DoesNotContain(q15.Question.Id, job.Questions.Select(q => q.Question.Id));
         Assert.NotNull(q15.ItemId);
@@ -110,8 +110,8 @@ public sealed class ExtractionReanalysisPostgresTests
         var receipt = await service.ReanalyzeAsync(Caller, job.Id, new(Guid.NewGuid(), removed.Version, "刚才误点了，第 13 题实际是错题", Math));
 
         Assert.Equal(removed.Version + 1, receipt.Version);
-        Assert.Equal(new[] { "12", "14", "13" }, analyzer.Requests.Single().Revision!.Questions.Select(q => q.QuestionNumber));
-        var again = (await service.GetAsync(Caller, job.Id)).Questions.Single(q => q.Question.QuestionNumber == "13");
+        Assert.Equal(new[] { "Question 12", "Question 14", "Question 13" }, analyzer.Requests.Single().Revision!.Questions.Select(q => q.Statement));
+        var again = (await service.GetAsync(Caller, job.Id)).Questions.Single(q => q.Question.Id == q13.Question.Id);
         Assert.Equal(q13.Question.Id, again.Question.Id);
         Assert.NotEqual(q13.ItemId, again.ItemId);
         Assert.Equal(q13.Question.Regions, again.Question.Regions);
@@ -141,7 +141,7 @@ public sealed class ExtractionReanalysisPostgresTests
         var read = await service.GetAsync(Caller, job.Id);
         Assert.Equal(job.Version + 1, receipt.Version);
         Assert.Equal(JsonSerializer.Serialize(q12), JsonSerializer.Serialize(read.Questions[0]));
-        Assert.Contains(read.Questions, q => q.Question.QuestionNumber == "15");
+        Assert.Contains(read.Questions, q => q.Question.Statement == "Question 15");
         await using (var context = db.CreateContext())
         {
             var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
@@ -316,7 +316,7 @@ public sealed class ExtractionReanalysisPostgresTests
         var again = read.Questions[0];
         Assert.Equal((q12.ItemId, "correct", true), (again.ItemId, again.Question.Outcome, again.Question.IncludedByRequest));
         Assert.Single(again.Images);
-        var q15 = read.Questions.Single(q => q.Question.QuestionNumber == "15");
+        var q15 = read.Questions.Single(q => q.Question.Statement == "Question 15");
         Assert.Equal(("incorrect", false), (q15.Question.Outcome, q15.Question.IncludedByRequest));
         await using var context = db.CreateContext();
         Assert.Equal((int)ReviewStatus.PendingReview, (await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId)).ReviewStatus);
@@ -468,7 +468,7 @@ public sealed class ExtractionReanalysisPostgresTests
 
     private static ExtractionQuestionDraft Question(string number, Guid source, double y0, double y1) => new()
     {
-        QuestionNumber = number, Subject = 2, Grade = 4, Statement = "Question " + number, StudentAnswer = "3", ReferenceAnswer = "2",
+        Subject = 2, Grade = 4, Statement = "Question " + number, StudentAnswer = "3", ReferenceAnswer = "2",
         Explanation = "2 is correct", Evidence = "Visible answer 3 differs from 2", Outcome = "incorrect",
         Regions = [new(source, 0, y0, 1, y1)]
     };
