@@ -69,7 +69,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 管理员在 `/admin` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
 
-Emenda 的提取后台服务在每次启动后、领取新的分析任务前，检查当时已经分析成功的上传任务。当前错题均已确认、由人退回或移除，以及识别出零道错题的任务，使用同一删除流程清理。仍待审核、历史上由系统自动退回且仍需人核对的题目，以及扫描后产生了新版本的任务会保留。多个实例同时启动也只删除一次。单个任务清理出错时，后台继续处理其他任务，并在运行期间重试失败项。
+提取后台服务启动时直接处理队列中的任务。列表中仍保留的已完成审核或识别出零道错题的上传任务，由管理员在 `/admin` 查看并按需手动删除。
 
 任务从列表消失代表数据库清理已提交，不代表文件都已清除。回执区分 `Pending`、`Failed` 与 `Completed`，并返回删除及保留错题数。请求中断后先查询 `GET .../{id}/deletion`；重复 DELETE 不会再次删除错题，可请求继续清理。保留的已确认错题继续按原 ID 读取分析和裁图。门户在任务删除后可按原顺序重新上传同一组图片，生成新的任务 ID 并重新分析。新任务存在时，重复提交返回该任务。显式传入 `sourceKey` 的调用方应换用新键重新建单，重放已删除任务的原键和原图返回 `410 job_deleted`，原键更换内容或年级返回 `409 source_conflict`。升级前仅存图片内容摘要的历史删除回执无法区分仅年级变化，仍返回 `410 job_deleted`。
 
