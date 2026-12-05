@@ -63,6 +63,7 @@ public sealed class ExtractionReviewHttpPostgresTests
                 request.ReviewStatus, request.ReviewerId, rootCause = "Stale client value", request.ReturnReason });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         var receipt = await Data<JsonElement>(confirmed);
+        Assert.Equal(reviewStatus == 2, receipt.GetProperty("jobDeleted").GetBoolean());
         Assert.True(receipt.GetProperty("success").GetBoolean());
         Assert.Equal("", receipt.GetProperty("errorMessage").GetString());
         Assert.Empty(receipt.GetProperty("removedImagePaths").EnumerateArray());
@@ -79,7 +80,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         }
         using var repeated = await caller.PostAsJsonAsync(route,
             request with { ExpectedVersion = current.Version, ReviewStatus = 3, ReturnReason = "Cannot reject a completed review" });
-        Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+        Assert.Equal(reviewStatus == 2 ? HttpStatusCode.NotFound : HttpStatusCode.Conflict, repeated.StatusCode);
     }
 
     [Theory]
@@ -115,11 +116,15 @@ public sealed class ExtractionReviewHttpPostgresTests
                 new ExtractionReviewRequest(result.Version, question.ItemId!.Value, 2, "teacher", null));
             Assert.Equal(HttpStatusCode.OK, review.StatusCode);
             using var retry = Upload("image-count", pages);
-            var replay = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", retry));
-            Assert.Equal(job.Id, replay.Id);
-            Assert.Equal(result.Version, replay.Version);
-            Assert.Equal(question.ItemId, Assert.Single(replay.Questions).ItemId);
-            Assert.Single(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
+            using var replay = await caller.PostAsync("/api/intake/extractions", retry);
+            Assert.Equal(HttpStatusCode.Gone, replay.StatusCode);
+            Assert.Empty(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
+            using var cleanup = factory.Services.CreateScope();
+            await cleanup.ServiceProvider.GetRequiredService<ExtractionService>().RunCleanupAsync();
+            var files = cleanup.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>();
+            foreach (var source in result.Sources) Assert.False(await files.ObjectExistsAsync(source.Path));
+            using var crop = await caller.GetAsync($"/api/mistakes/{question.ItemId}/images/0");
+            Assert.Equal(HttpStatusCode.OK, crop.StatusCode);
         }
         else
             Assert.Empty(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));

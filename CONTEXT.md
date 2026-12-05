@@ -21,7 +21,7 @@ _Avoid_: Homework Review、Storage Resolution
 _Avoid_: Error Type、Process Log
 
 **Extraction Job**:
-调用方提交的一组有序原图经 StructaDoc 版面分析与 AI Tutor 判错后的持久任务。原图及已接受补图长期保留；只有当前 incorrect 且未删除的题目生成正式裁图及待审核 Mistake Item。修订发布后旧版本只保留操作回执，不保留旧框和旧裁图快照；失败的物理回收由持久任务继续处理。
+调用方提交的一组有序原图经 StructaDoc 版面分析与 AI Tutor 判错后的持久任务。原图及已接受补图保留到最后一道当前错题确认；该次确认同时删除任务，后台回收任务图片，已入库的题图随错题保留；只有当前 incorrect 且未删除的题目生成正式裁图及待审核 Mistake Item。修订发布后旧版本只保留操作回执，不保留旧框和旧裁图快照；失败的物理回收由持久任务继续处理。
 
 **Extraction Proposal**:
 基于当前版本、原图和人工说明生成的待采纳建议。可以继续说明、微调或丢弃；生成建议不生成正式裁图、不创建错题、不改变审核。明确采纳且版本校验通过后才发布正式结果。
