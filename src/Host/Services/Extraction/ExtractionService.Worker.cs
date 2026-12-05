@@ -217,12 +217,20 @@ public sealed class ExtractionHostedService(IServiceProvider services, ILogger<E
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        List<ExtractionService.StartupJob>? startupJobs = null;
+        var retryCleanupAt = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 using var scope = services.CreateScope();
                 var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+                startupJobs ??= await service.FindStartupCleanupJobsAsync(stoppingToken);
+                if (startupJobs.Count > 0 && DateTimeOffset.UtcNow >= retryCleanupAt)
+                {
+                    startupJobs = await service.CleanStartupJobsAsync(startupJobs, stoppingToken);
+                    retryCleanupAt = DateTimeOffset.UtcNow.AddMinutes(1);
+                }
                 await service.RunQueuedAsync(stoppingToken);
                 await service.RunCleanupAsync(stoppingToken);
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
