@@ -20,7 +20,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
                 // Every collected question is one mistake to review: unknown ones and correct ones collected on request
                 // are listed, but only incorrect judgments are counted as incorrect.
                 var mistakes = group.Where(q => !q.ItemDeleted && Rules.Collected(q.Question)).Select(q =>
-                    new ResultMistake(q.Question.Id, q.ItemId, q.ItemDeleted, q.Question.QuestionNumber,
+                    new ResultMistake(q.Question.Id, q.ItemId, q.ItemDeleted,
                         q.Question.Statement, q.Question.StudentAnswer, q.Question.ReferenceAnswer,
                         q.Question.Explanation, q.Question.Evidence,
                         q.Images.Select((_, index) =>
@@ -37,7 +37,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
 
 internal sealed record ResultGroup(ResultCounts Summary, IReadOnlyList<ResultMistake> Mistakes);
 internal sealed record ResultCounts(int Subject, string SubjectName, int? Grade, int Total, int Incorrect, int MistakeCount);
-internal sealed record ResultMistake(Guid QuestionId, Guid? ItemId, bool ItemDeleted, string? QuestionNumber,
+internal sealed record ResultMistake(Guid QuestionId, Guid? ItemId, bool ItemDeleted,
     string Statement, string? StudentAnswer, string ReferenceAnswer, string Explanation, string Evidence, IReadOnlyList<ImageDisplayLinks> ImageLinks,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludedByRequest = false)
 {

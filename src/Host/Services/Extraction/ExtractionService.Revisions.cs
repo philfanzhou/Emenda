@@ -107,9 +107,7 @@ public sealed partial class ExtractionService
                 db.ExtractionQuestions.Add(row);
             }
             var old = prior?.Questions.SingleOrDefault(q => q.Question.Id == proposed.Question.Id);
-            var changed = old is null ||
-                Payload.HashJson(old.Question with { QuestionNumber = null }) !=
-                Payload.HashJson(proposed.Question with { QuestionNumber = null }) || !row.Active;
+            var changed = old is null || !row.Active || Payload.HashJson(old.Question) != Payload.HashJson(proposed.Question);
             row.Active = true;
             MistakeItemEntity? item = row.ItemId is { } itemId ? items.GetValueOrDefault(itemId) : null;
             var collected = Rules.Collected(proposed.Question);

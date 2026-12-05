@@ -1,6 +1,6 @@
 # Mistake 版本化 HTTP 合同
 
-当前合同为 [mistake-http-v14](./mistake-http-v14.json)。错题 `questionId` 在关联题库前返回空字符串。题库保存成功后，调用方将题库返回的 ID 作为 `questionId` 传给 `PUT /api/mistakes/{id}`。省略、传 null 或空字符串均保留已有值；重复回写同一 ID 成功，已关联其他 ID 返回 409。提取接口中的 `question.id` 标识任务内的题目，`questionNumber` 记录卷面题号。
+当前合同为 [mistake-http-v14](./mistake-http-v14.json)。错题 `questionId` 在关联题库前返回空字符串。题库保存成功后，调用方将题库返回的 ID 作为 `questionId` 传给 `PUT /api/mistakes/{id}`。省略、传 null 或空字符串均保留已有值；重复回写同一 ID 成功，已关联其他 ID 返回 409。提取接口中的 `question.id` 标识任务内的题目。
 
 v13 为旧题新增按图片位置上传 PNG/JPEG 的接口，返回可在旧题间共享的图片标识。读图使用错题详情中的 URL。部署配置、事务和回收行为见[旧题图片托管](../operations/legacy-image-ownership.md)。
 

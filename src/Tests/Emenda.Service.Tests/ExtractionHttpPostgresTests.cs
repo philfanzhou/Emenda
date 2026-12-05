@@ -49,7 +49,6 @@ public sealed class ExtractionHttpPostgresTests
             await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
         var result = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
         Assert.Equal("Succeeded", result.Status);
-        Assert.Equal("12", result.Questions.Single().Question.QuestionNumber);
         Assert.NotNull(result.Questions.Single().ItemId);
         var question = result.Questions.Single().Question;
         var picture = result.Questions.Single().Images.Single().Links!;
@@ -445,7 +444,7 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
             Task.FromResult(new QuestionAnalysisResult("controlled-test-model", request.Revision?.Instruction.EndsWith(NothingToChange) == true ? [] :
                 request.Revision?.Instruction.EndsWith(AdjustAnswer) == true ? [request.Revision.Questions.Single() with { Evidence = "Rechecked answer" }] : [new ExtractionQuestionDraft
             {
-                QuestionNumber = "12", Subject = 2, Statement = "1 + 1 = ?", StudentAnswer = "3", ReferenceAnswer = "2",
+                Subject = 2, Statement = "1 + 1 = ?", StudentAnswer = "3", ReferenceAnswer = "2",
                 Explanation = "Add one and one", Evidence = "Actual attempt is 3 rather than 2", Outcome = "incorrect",
                 Regions = request.Images.Select(i => new ExtractionRegion(i.SourceId, 0, 0, 1, 1)).ToList()
             }]));

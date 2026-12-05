@@ -223,8 +223,7 @@ summary { padding:7px 0; }
     const index = state.job.sources.findIndex(source => source.id === id);
     return index < 0 ? '未知来源 ' + id : '原图 ' + (index + 1);
   }
-  function printedLabel(question) { return question.questionNumber == null ? '未知' : question.questionNumber; }
-  function groupLabel(question, index) { return '列表第 ' + (index + 1) + ' 组 · 印刷题号：' + printedLabel(question) + ' · UUID ' + question.id; }
+  function groupLabel(question, index) { return '列表第 ' + (index + 1) + ' 组 · UUID ' + question.id; }
   function statusBadge(job) {
     return node('span', statusNames[job.status] || job.status, 'pill ' + job.status);
   }
@@ -269,7 +268,7 @@ summary { padding:7px 0; }
           if (selected) {
             const picker = node('div', null, 'question-nav');
             job.questions.forEach(({question}, index) => {
-              const label = question.questionNumber ? '题号 ' + question.questionNumber : '第 ' + (index + 1) + ' 组';
+              const label = '第 ' + (index + 1) + ' 组';
               const pick = button(label + ' · ' + outcomeNames[question.outcome], () => { state.questionId = question.id; renderJob(); });
               pick.title = groupLabel(question, index);
               pick.setAttribute('aria-pressed', String(question.id === selected.question.id)); picker.append(pick);
@@ -313,9 +312,9 @@ summary { padding:7px 0; }
   function renderQuestion(root, view, index, version) {
     const q = view.question, article = node('article', null, 'question');
     const heading = node('div', null, 'spread'), title = node('div', null, 'row');
-    title.append(node('h2', '印刷题号 ' + printedLabel(q)), node('span', outcomeNames[q.outcome], 'pill ' + q.outcome));
+    title.append(node('h2', '第 ' + (index + 1) + ' 组'), node('span', outcomeNames[q.outcome], 'pill ' + q.outcome));
     heading.append(title);
-    article.append(heading, node('p', '第 ' + (index + 1) + ' 组 · 学科代码 ' + q.subject, 'muted'));
+    article.append(heading, node('p', '学科代码 ' + q.subject, 'muted'));
     const evidence = node('div', null, 'evidence'), crops = node('div', null, 'crops'), text = node('div');
     crops.append(node('h4', '原图证据'));
     if (!view.images.length) crops.append(node('p', '此版本没有题图。', 'muted'));

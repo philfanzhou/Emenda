@@ -14,9 +14,6 @@ public sealed record ExtractionSource(Guid Id, string Path, string ContentType, 
 public sealed record ExtractionQuestionDraft
 {
     public Guid Id { get; init; }
-    // Omit unknown labels so retained pre-numbering request hashes remain valid.
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? QuestionNumber { get; init; }
     public int Subject { get; init; }
     // Legacy snapshots and revision hashes have no content grade.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

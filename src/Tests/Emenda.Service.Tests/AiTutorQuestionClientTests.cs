@@ -19,7 +19,7 @@ public sealed class AiTutorQuestionClientTests
     [Fact]
     public async Task SendsExactContractAndPreservesCrossImageUnknown()
     {
-        var draft = Draft() with { QuestionNumber = "三、2（1）", Regions = [Region with { SourceId = Other }, Region] };
+        var draft = Draft() with { Regions = [Region with { SourceId = Other }, Region] };
         var page = Request().Images[0];
         var middle = Enumerable.Range(0, 28).Select(_ => page with { SourceId = Guid.NewGuid(), Regions = [] });
         var request = new QuestionAnalysisRequest(3, [page, .. middle, page with { SourceId = Other, Regions = [] }]);
@@ -37,8 +37,28 @@ public sealed class AiTutorQuestionClientTests
         var result = await client.AnalyzeAsync(request);
         Assert.Equal("unknown", result.Questions[0].Outcome);
         Assert.Null(result.Questions[0].StudentAnswer);
-        Assert.Equal("三、2（1）", result.Questions[0].QuestionNumber);
         Assert.Equal(new[] { Other, Source }, result.Questions[0].Regions.Select(r => r.SourceId));
+    }
+
+    [Fact]
+    public async Task OlderProviderAndSnapshotFieldsAreOmittedOnReadback()
+    {
+        var draft = JsonSerializer.SerializeToNode(Draft(), Payload.Json)!.AsObject();
+        draft["questionNumber"] = "旧卷第 3 题";
+        var client = Client((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { model = "vision", questions = new[] { draft } })
+        }));
+        var analyzed = Assert.Single((await client.AnalyzeAsync(Request())).Questions);
+        Assert.False(JsonSerializer.SerializeToElement(analyzed, Payload.Json).TryGetProperty("questionNumber", out _));
+
+        var snapshot = Payload.Read<ExtractionSnapshot>(Payload.Serialize(new
+        {
+            questions = new[] { new { question = draft, itemId = Guid.NewGuid(), itemDeleted = false, images = Array.Empty<object>() } }
+        }));
+        var stored = JsonSerializer.SerializeToElement(snapshot, Payload.Json).GetProperty("questions")[0].GetProperty("question");
+        Assert.Equal(analyzed.Statement, stored.GetProperty("statement").GetString());
+        Assert.False(stored.TryGetProperty("questionNumber", out _));
     }
 
     [Fact]
@@ -61,14 +81,14 @@ public sealed class AiTutorQuestionClientTests
     [Fact]
     public async Task ReadsAllFortyQuestionsInProviderOrder()
     {
-        var labels = Enumerable.Range(1, 40).Select(n => n.ToString()).ToArray();
-        var drafts = labels.Select(label => Draft() with { QuestionNumber = label }).ToList();
+        var statements = Enumerable.Range(1, 40).Select(n => $"Question {n}").ToArray();
+        var drafts = statements.Select(statement => Draft() with { Statement = statement }).ToList();
         var client = Client((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new QuestionAnalysisResult("vision", drafts))
         }));
 
-        Assert.Equal(labels, (await client.AnalyzeAsync(Request())).Questions.Select(q => q.QuestionNumber));
+        Assert.Equal(statements, (await client.AnalyzeAsync(Request())).Questions.Select(q => q.Statement));
     }
 
     [Fact]
@@ -230,41 +250,6 @@ public sealed class AiTutorQuestionClientTests
         });
         var request = Request() with { Images = [Request().Images[0] with { ByteLength = 3, ReadOriginalAsync = _ => Task.FromResult(Convert.FromBase64String("++++")) }] };
         Assert.Equal("vision", (await client.AnalyzeAsync(request)).Model);
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData(" 12")]
-    [InlineData("12 ")]
-    [InlineData("12\n（1）")]
-    [InlineData("12\u007f1")]
-    public async Task RejectsInvalidPrintedQuestionNumbers(string number)
-    {
-        var client = Client((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new QuestionAnalysisResult("vision", [Draft() with { QuestionNumber = number }]))
-        }));
-        Assert.Equal("invalid_analysis_response", (await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(Request()))).Code);
-    }
-
-    [Fact]
-    public async Task AcceptsMissingOrNullNumbersAndRepeatedLabelsButRejectsOversizedNumbers()
-    {
-        var number = new string('题', 64);
-        var drafts = new[] { Draft(), Draft() with { QuestionNumber = number }, Draft() with { QuestionNumber = number } };
-        var client = Client((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new QuestionAnalysisResult("vision", drafts.ToList()))
-        }));
-        var result = await client.AnalyzeAsync(Request());
-        Assert.Null(result.Questions[0].QuestionNumber);
-        Assert.Equal(new string?[] { null, number, number }, result.Questions.Select(q => q.QuestionNumber));
-        var oversized = Client((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new QuestionAnalysisResult("vision", [Draft() with { QuestionNumber = number + "题" }]))
-        }));
-        Assert.Equal("invalid_analysis_response", (await Assert.ThrowsAsync<ExtractionException>(() => oversized.AnalyzeAsync(Request()))).Code);
     }
 
     private static AiTutorQuestionClient Client(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) =>
