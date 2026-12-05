@@ -147,6 +147,7 @@ public sealed class AiTutorQuestionClientTests
     [InlineData(HttpStatusCode.Unauthorized, "analysis_credentials_rejected", 503)]
     [InlineData(HttpStatusCode.TooManyRequests, "analysis_rate_limited", 503)]
     [InlineData(HttpStatusCode.TemporaryRedirect, "analysis_provider_unavailable", 503)]
+    [InlineData(HttpStatusCode.BadGateway, "analysis_provider_unavailable", 503)]
     [InlineData(HttpStatusCode.RequestEntityTooLarge, "analysis_request_too_large", 413)]
     public async Task DoesNotRetryFailures(HttpStatusCode status, string code, int expectedStatus)
     {
@@ -156,6 +157,27 @@ public sealed class AiTutorQuestionClientTests
         Assert.Equal(code, error.Code);
         Assert.Equal(expectedStatus, error.Status);
         Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task LinksEachAttemptToTheJobAndPreservesTutorValidationErrors()
+    {
+        var jobId = Guid.NewGuid();
+        var requestIds = new HashSet<Guid>();
+        var client = Client((message, _) =>
+        {
+            Assert.Equal(jobId.ToString(), message.Headers.GetValues("X-Emenda-Job-Id").Single());
+            Assert.True(requestIds.Add(Guid.Parse(message.Headers.GetValues("X-Request-Id").Single())));
+            var response = new HttpResponseMessage(HttpStatusCode.BadGateway);
+            response.Headers.Add("X-Analysis-Error-Code", "INVALID_ANALYSIS_RESPONSE");
+            return Task.FromResult(response);
+        });
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var error = await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(Request() with { ExtractionJobId = jobId }));
+            Assert.Equal("invalid_analysis_response", error.Code);
+            Assert.Equal(502, error.Status);
+        }
     }
 
     [Fact]
@@ -253,7 +275,7 @@ public sealed class AiTutorQuestionClientTests
     }
 
     private static AiTutorQuestionClient Client(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) =>
-        new(new HttpClient(new Handler(send)), Options.Create(Settings()));
+        new(new HttpClient(new Handler(send)), Options.Create(Settings()), Microsoft.Extensions.Logging.Abstractions.NullLogger<AiTutorQuestionClient>.Instance);
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
