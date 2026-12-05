@@ -34,14 +34,14 @@ public sealed partial class ExtractionService
         var items = await db.MistakeItems.FromSqlInterpolated($"""
             SELECT m.* FROM public.mistake_item m JOIN public.extraction_question q ON q.item_id=m.id
             WHERE q.job_id={id} AND m.source_upload_id={sourceId} AND m.student_id={job.StudentId}
-                AND m.question_id=q.id::text ORDER BY m.id FOR UPDATE OF m
+            ORDER BY m.id FOR UPDATE OF m
             """).ToListAsync(ct);
         var retained = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).ToList();
         var deleted = items.Where(i => i.ReviewStatus != (int)ReviewStatus.Confirmed).Select(i => i.Id).ToArray();
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
         foreach (var item in retained.Where(i => MistakeSource.Analysis(i) is null))
         {
-            var view = snapshot.Questions.SingleOrDefault(q => q.ItemId == item.Id && q.Question.Id.ToString("D") == item.QuestionId);
+            var view = snapshot.Questions.SingleOrDefault(q => q.ItemId == item.Id);
             if (view?.Question is not { } question || !Rules.Collected(question) || item.StudentId != job.StudentId ||
                 string.IsNullOrWhiteSpace(question.Statement) || string.IsNullOrWhiteSpace(question.StudentAnswer) ||
                 string.IsNullOrWhiteSpace(question.ReferenceAnswer) || string.IsNullOrWhiteSpace(question.Evidence))

@@ -121,7 +121,8 @@ public sealed partial class ExtractionService
             if (collected && row.ItemId is null && proposed.Images.Count > 0)
             {
                 item = new() { Id = Guid.NewGuid(), StudentId = job.StudentId, Subject = proposed.Question.Subject,
-                    Grade = proposed.Question.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}", QuestionId = row.Id.ToString("D"),
+                    Grade = proposed.Question.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",
+                    SourceDetail = Payload.Serialize(new { questionId = row.Id }),
                     SourceRegions = proposed.Images.Select(i => new SourceRegionEntry { SourceImagePath = i.Path }).ToList(),
                     ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = now };
                 MistakeSource.SetAnalysis(item, SerializeAnalysis(proposed.Question, job.Version + 1));

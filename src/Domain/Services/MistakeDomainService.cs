@@ -106,11 +106,19 @@ public class MistakeDomainService : IMistakeDomainService
         return true;
     }
 
-    public async Task<MistakeItemModel?> UpdateMistakeItemPartialAsync(Guid id, string? studentId = null, int? subject = null, int? grade = null, List<SourceRegionModel>? sourceRegions = null)
+    public async Task<MistakeItemModel?> UpdateMistakeItemPartialAsync(Guid id, string? studentId = null, int? subject = null, int? grade = null, List<SourceRegionModel>? sourceRegions = null, string? questionId = null)
     {
         var item = await _items.GetByIdAsync(id);
         if (item == null) return null;
 
+        if (!string.IsNullOrEmpty(questionId))
+        {
+            if (questionId.Length > 36 || questionId.Trim() != questionId || questionId.Any(char.IsControl))
+                throw new MistakeValidationException("题库题目 ID 最长 36 个字符，不能包含控制字符或首尾空白");
+            if (!string.IsNullOrEmpty(item.QuestionId) && item.QuestionId != questionId)
+                throw new MistakeConflictException("question_already_linked");
+            item.QuestionId = questionId;
+        }
         if (!string.IsNullOrWhiteSpace(studentId))
             item.StudentId = studentId;
         if (subject.HasValue && subject.Value > 0)

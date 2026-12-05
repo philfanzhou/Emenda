@@ -167,7 +167,7 @@ public static partial class MistakeMaterializer
             var detail = new JsonObject
             {
                 ["jobId"] = job?.ToString("D"),
-                ["questionId"] = item.QuestionId,
+                ["questionId"] = stored["questionId"]?.DeepClone(),
                 ["sourceVersion"] = Field(stored, "sourceVersion").Value?.DeepClone(),
                 ["retainedFiles"] = Field(stored, "retainedFiles").Value?.DeepClone()
             };

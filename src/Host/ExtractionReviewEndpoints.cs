@@ -37,7 +37,8 @@ public static partial class ExtractionEndpoints
         var item = await mistakes.GetMistakeItemAsync(request.ItemId);
         if (item is null) throw new ExtractionException("question_not_found", 404);
         if (item.StudentId != job.StudentId || item.SourceUploadId != $"extract:{job.Id:N}" ||
-            item.QuestionId != questionId.ToString("D") || item.Subject != question.Question.Subject)
+            item.Subject != question.Question.Subject ||
+            !await db.ExtractionQuestions.AnyAsync(q => q.JobId == id && q.Id == questionId && q.ItemId == item.Id && q.Active, ct))
             throw new ExtractionException("item_binding_conflict", 409);
         if (item.ReviewStatus != (int)ReviewStatus.PendingReview) throw new ExtractionException("review_conflict", 409);
         try

@@ -55,6 +55,7 @@ public sealed class ExtractionDeletionPostgresTests
         {
             var item = await db.MistakeItems.SingleAsync(i => i.Id == firstId);
             item.ReviewStatus = (int)ReviewStatus.Confirmed;
+            item.QuestionId = "catalog-retained";
             item.ReviewerId = "synthetic-reviewer";
             item.RootCause = "Retained explanation";
             MistakeSource.SetAnalysis(item, null); // simulate pre-backfill analysis still available in the current revision
@@ -92,6 +93,7 @@ public sealed class ExtractionDeletionPostgresTests
             var item = await db.MistakeItems.SingleAsync(i => i.Id == firstId);
             Assert.Equal("synthetic-reviewer", item.ReviewerId);
             Assert.Equal("Retained explanation", item.RootCause);
+            Assert.Equal("catalog-retained", item.QuestionId);
             Assert.Equal(confirmedPath, Assert.Single(item.SourceRegions).SourceImagePath);
             using var analysis = JsonDocument.Parse(MistakeSource.Analysis(item)!);
             Assert.Equal("Synthetic question 1", analysis.RootElement.GetProperty("statement").GetString());
@@ -177,7 +179,7 @@ public sealed class ExtractionDeletionPostgresTests
             """);
         var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(21, upgrade.FromVersion);
-        Assert.Equal(32, upgrade.ToVersion);
+        Assert.Equal(33, upgrade.ToVersion);
         Assert.False(db.Database.HasPendingModelChanges());
         var service = Service(database, new(0));
         Assert.Equal(id, (await service.SubmitAsync(Caller, new("student", 6, "legacy", [image, image]))).Id);
