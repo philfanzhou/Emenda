@@ -92,10 +92,10 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         var last = job.Questions[1];
         var request = new ExtractionMistakeRemovalRequest(remaining.Version, last.ItemId!.Value, (int)ReviewStatus.PendingReview);
         var original = job.Sources[0].Path;
-        db.Oss.Setup(o => o.DeleteIfExistsAsync(original)).ReturnsAsync(false);
+        db.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original)).ReturnsAsync(false);
         var error = await Assert.ThrowsAsync<ExtractionException>(() => service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request));
         Assert.Equal("cleanup_pending", error.Code);
-        db.Oss.Setup(o => o.DeleteIfExistsAsync(original)).Returns((string path) => ((IOssService)db.Files).DeleteIfExistsAsync(path));
+        db.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original)).Returns((string path) => db.Files.DeleteExtractionOriginalAsync(path));
         var receipt = await service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request);
         Assert.True(receipt.JobDeleted && receipt.CleanupComplete);
         Assert.False(await db.Files.ObjectExistsAsync(original));
