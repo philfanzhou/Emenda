@@ -23,7 +23,7 @@ public sealed partial class ExtractionService
             new(access, request.RequestKey, hash, executing), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
-        HashSet<Guid> protectedIds, pendingItems;
+        HashSet<Guid> confirmedItems, pendingItems;
         await using (var jobLock = await SerializeJobAsync(id, ct))
         await using (var db = Open())
         {
@@ -40,16 +40,17 @@ public sealed partial class ExtractionService
             var items = await db.MistakeItems.AsNoTracking().Where(i => itemIds.Contains(i.Id))
                 .Select(i => new { i.Id, i.ReviewStatus }).ToListAsync(ct);
             pendingItems = items.Where(i => i.ReviewStatus == (int)ReviewStatus.PendingReview).Select(i => i.Id).ToHashSet();
-            var confirmed = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).Select(i => i.Id).ToHashSet();
-            protectedIds = snapshot.Questions.Where(q => q.ItemId is { } item && confirmed.Contains(item)
-                || !request.AllowedSubjects.Contains(q.Question.Subject)).Select(q => q.Question.Id).ToHashSet();
+            confirmedItems = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).Select(i => i.Id).ToHashSet();
         }
         // The model runs without the job lock; publication rechecks the version and every pending item it changes.
         var sources = Sources(job);
         var analyzed = await AnalyzeRevisionAsync(job, sources, [],
             instruction, "worksheet", [], ct, refreshLayout: true);
         var key = request.RequestKey;
-        var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, request.AllowedSubjects.ToHashSet(),
+        var allowedSubjects = request.AllowedSubjects.ToHashSet();
+        var protectedIds = snapshot.Questions.Where(q => q.ItemId is { } item && confirmedItems.Contains(item)
+            || !allowedSubjects.Contains(q.Question.Subject)).Select(q => q.Question.Id).ToHashSet();
+        var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, confirmedItems, allowedSubjects,
             analyzed.Questions, sources, i => Payload.Identity($"reanalyze:{id:N}:{key:N}:{i}"));
         if (merged.Select(Payload.HashJson).SequenceEqual(snapshot.Questions.Select(q => Payload.HashJson(q.Question))))
             return await RecordUnchangedAsync(access, job, request, hash, executing, ct);

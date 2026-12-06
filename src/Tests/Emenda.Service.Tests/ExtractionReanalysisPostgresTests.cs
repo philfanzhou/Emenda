@@ -185,6 +185,22 @@ public sealed class ExtractionReanalysisPostgresTests
     }
 
     [Fact]
+    public async Task ConfirmedQuestionRedetectedInAnotherSubjectIsRetainedOnce()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var analyzer = new Analyzer();
+        var service = Service(db, analyzer);
+        var job = await Completed(service);
+        var confirmed = job.Questions[0];
+        await Confirm(db, confirmed.ItemId!.Value);
+        analyzer.Revise = originals => [originals[0] with { Subject = 3 }];
+        await service.ReanalyzeAsync(Caller, job.Id, new(Guid.NewGuid(), job.Version, "", [3]));
+        var result = await service.GetAsync(Caller, job.Id);
+        Assert.Equal(job.Version, result.Version);
+        Assert.Equal(JsonSerializer.Serialize(job.Questions), JsonSerializer.Serialize(result.Questions));
+    }
+
+    [Fact]
     public async Task OmittedConfirmedAndUnauthorizedQuestionsSurviveWhilePendingOnesRetire()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
