@@ -36,7 +36,7 @@ public sealed partial class ExtractionService
                 var receipt = Payload.Read<ExtractionMistakeRemovalView>(archived);
                 if (receipt.QuestionId != questionId || receipt.ItemId != request.ItemId || receipt.Version - 1 != request.ExpectedVersion)
                     throw new ExtractionException("not_found", 404);
-                await RequeueDeletionAsync(db, id, ct);
+                await ExpediteRemovalCleanupAsync(db, id, ct);
                 studentId = receipt.StudentId;
                 version = receipt.Version;
                 deleted = true;
@@ -52,8 +52,7 @@ public sealed partial class ExtractionService
                     if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
                     version = replay.Version;
                     // Expedite only queued deletions; the collector rechecks every reference before deleting.
-                    await db.Database.ExecuteSqlInterpolatedAsync(
-                        $"UPDATE extraction_object SET next_attempt=clock_timestamp() WHERE job_id={id} AND pending AND NOT legacy", ct);
+                    await ExpediteRemovalCleanupAsync(db, id, ct);
                 }
                 else
                 {
@@ -118,6 +117,10 @@ public sealed partial class ExtractionService
         }
         return new(id, studentId, questionId, request.ItemId, version, CleanupComplete: true, JobDeleted: deleted);
     }
+
+    private static Task ExpediteRemovalCleanupAsync(MistakeDbContext db, Guid id, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE extraction_object SET next_attempt=clock_timestamp() WHERE job_id={id} AND pending AND NOT legacy", ct);
 
     /// <summary>
     /// Supplement pages uploaded for this question leave the job unless a remaining question uses them or another

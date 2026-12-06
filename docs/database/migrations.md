@@ -1,5 +1,9 @@
 # 迁移历史
 
+## 20261206000000_FinalRemovalReceipt
+
+v34 在任务删除回执中增加可空的 `final_removal`。最后一题移出时，它记录回执所需的标识与版本，供同一调用方在原图清理失败或响应丢失后重试。其他删除操作与历史回执的该字段为空。
+
 ## 20261205000000_SeparateCatalogQuestionId
 
 v33 将提取错题的提取题目 ID 保存在 `source_detail.questionId`。迁移用现存任务的题目绑定或错题保留的提取明细核对旧值，相符时清空 `mistake_item.question_id`，供题库回写。其他来源的题库关联保留。
@@ -390,7 +394,3 @@ signs them, so the operator removes that prefix from the bucket once the archive
 Down raises `conversation_collection_retirement_irreversible`; v31 is forward-only like v26-v30. The strict classifier
 expects the conversation tables, column, default, indexes and constraints only from v18 to v30
 (`ConversationRemovalSchema.Present`). Regression coverage: `ConversationRemovalPostgresTests`.
-
-## Final withdrawal receipt (v34)
-
-A final withdrawal stores its response identifiers in the immutable deletion receipt. An identical retry by the owning caller can finish cleanup and recover its response after the upload has closed. Existing deletion receipts retain a null value.

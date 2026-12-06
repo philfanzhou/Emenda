@@ -318,6 +318,28 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
     }
 
     [Fact]
+    public async Task ConfirmationClosesUploadWithPreviouslyRejectedItem()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var caller = Caller(factory);
+        var job = await SeedAsync(factory, database);
+        var root = $"/api/intake/extractions/{job.Id}";
+        async Task<bool> ReviewAsync(ExtractionQuestionView view, ReviewStatus status)
+        {
+            using var response = await caller.PostAsJsonAsync($"{root}/questions/{view.Question.Id}/review",
+                new ExtractionReviewRequest(job.Version, view.ItemId!.Value, (int)status, "teacher", status == ReviewStatus.Rejected ? "Already corrected" : null));
+            return (await DataAsync<JsonElement>(response)).GetProperty("jobDeleted").GetBoolean();
+        }
+
+        Assert.False(await ReviewAsync(job.Questions[0], ReviewStatus.Rejected));
+        Assert.True(await ReviewAsync(job.Questions[1], ReviewStatus.Confirmed));
+        Assert.Equal(HttpStatusCode.NotFound, (await caller.GetAsync(root)).StatusCode);
+        await using var check = database.CreateContext();
+        Assert.Equal(job.Questions[1].ItemId, (await check.MistakeItems.SingleAsync()).Id);
+    }
+
+    [Fact]
     public async Task RemoveMistakeRoute_ReturnsTheReceipt_AndALaterConfirmationFindsNoQuestion()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
