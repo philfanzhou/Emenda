@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Emenda.Database;
 using Emenda.Host.Security;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -157,6 +158,40 @@ public sealed class ProductCallerAuthenticationTests
 
         var rejection = ProductCallerAuthenticationMiddleware.RequireExtractionOperations(http);
         rejection.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(expectedStatus);
+    }
+
+    [Fact]
+    public async Task RejectedRequestLogEscapesLineBreaksInPath()
+    {
+        using var services = new ServiceCollection().Configure<ProductCallerAuthenticationOptions>(options =>
+        {
+            options.Callers = [new ProductCallerCredential { Name = CallerName, ApiKey = CallerKey }];
+        }).BuildServiceProvider();
+        var registry = new CallerRegistry(services.GetRequiredService<IOptionsMonitor<ProductCallerAuthenticationOptions>>());
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Method = HttpMethods.Get;
+        http.Request.Path = "/api/probe\r\nForged entry";
+        var logger = new CapturingLogger();
+        var middleware = new ProductCallerAuthenticationMiddleware(_ => Task.CompletedTask, logger);
+
+        await middleware.InvokeAsync(http, registry);
+
+        http.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        logger.Messages.Should().ContainSingle()
+            .Which.Should().Be("Product caller authentication failed for GET /api/probe\\r\\nForged entry")
+            .And.NotContainAny("\r", "\n");
+    }
+
+    private sealed class CapturingLogger : ILogger<ProductCallerAuthenticationMiddleware>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     private sealed class StandaloneWebApplicationFactory : WebApplicationFactory<Program>

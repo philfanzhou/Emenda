@@ -76,8 +76,8 @@ public sealed class ProductCallerAuthenticationMiddleware
         {
             _logger.LogWarning(
                 "Product caller authentication failed for {Method} {Path}",
-                context.Request.Method,
-                context.Request.Path.Value);
+                SanitizeForLog(context.Request.Method),
+                SanitizeForLog(context.Request.Path.Value));
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.ContentType = "application/json; charset=utf-8";
             await context.Response.WriteAsJsonAsync(new
@@ -100,4 +100,11 @@ public sealed class ProductCallerAuthenticationMiddleware
 
         await _next(context).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Escapes line breaks in request-controlled values so an unauthenticated
+    /// caller cannot start a forged entry in plain-text log sinks.
+    /// </summary>
+    private static string? SanitizeForLog(string? value) =>
+        value?.Replace("\r", "\\r").Replace("\n", "\\n");
 }
