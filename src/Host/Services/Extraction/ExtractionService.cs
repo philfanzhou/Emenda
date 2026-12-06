@@ -34,11 +34,13 @@ public sealed partial class ExtractionService(
     }
 
     private static async Task<ExtractionJobEntity> FindAsync(MistakeDbContext db, ExtractionAccess access,
-        Guid id, CancellationToken ct)
+        Guid id, CancellationToken ct, bool readArchived = false)
     {
         var job = await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || !access.Administrator && job.Caller != Owner(access))
             throw new ExtractionException("not_found", 404);
+        if (job.Status == "Archived" && !(readArchived && access.Administrator))
+            throw new ExtractionException(access.Administrator ? "job_archived" : "not_found", access.Administrator ? 409 : 404);
         return job;
     }
 
@@ -94,7 +96,7 @@ public sealed partial class ExtractionService(
                 if (deleted is not null) throw new ExtractionException("source_conflict", 409);
             }
             var existing = suppliedSourceKey is null
-                ? await db.ExtractionJobs.Where(j => j.Caller == owner && j.StudentId == studentId &&
+                ? await db.ExtractionJobs.Where(j => j.Caller == owner && j.StudentId == studentId && j.Status != "Archived" &&
                     (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
                     .OrderBy(j => j.CreatedAt).ThenBy(j => j.Id).FirstOrDefaultAsync(ct)
                 : await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Caller == owner && j.SourceKey == suppliedSourceKey, ct);
@@ -102,6 +104,7 @@ public sealed partial class ExtractionService(
             {
                 if (suppliedSourceKey is not null && existing.PayloadHash != payloadHash)
                     throw new ExtractionException("source_conflict", 409);
+                if (existing.Status == "Archived") throw new ExtractionException("job_archived", 410);
                 jobId = existing.Id;
                 if (existing.Status != "Staging") return await ViewAsync(db, existing, null, ct);
             }
@@ -137,6 +140,7 @@ public sealed partial class ExtractionService(
         await using var staged = Open();
         var job = await staged.ExtractionJobs.SingleOrDefaultAsync(j => j.Id == jobId, ct)
             ?? throw new ExtractionException("job_deleted", 410);
+        if (job.Status == "Archived") throw new ExtractionException("job_archived", 410);
         if (job.Status != "Staging") return await ViewAsync(staged, job, null, ct);
         var sources = Sources(job);
         for (var i = 0; i < sources.Count; i++)
@@ -173,7 +177,7 @@ public sealed partial class ExtractionService(
         await using var db = Open();
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var owner = Owner(access);
-        var query = db.ExtractionJobs.Where(j => access.Administrator || j.Caller == owner);
+        var query = db.ExtractionJobs.Where(j => access.Administrator || (j.Caller == owner && j.Status != "Archived"));
         if (!string.IsNullOrWhiteSpace(studentId)) query = query.Where(j => j.StudentId == studentId);
         var jobs = await query.OrderByDescending(j => j.CreatedAt).ThenBy(j => j.Id).Skip((page - 1) * 20).Take(20).ToListAsync(ct);
         var views = new List<ExtractionJobView>();
@@ -185,14 +189,20 @@ public sealed partial class ExtractionService(
     {
         await using var db = Open();
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        return await ViewAsync(db, await FindAsync(db, access, id, ct), null, ct);
+        var job = await FindAsync(db, access, id, ct, readArchived: true);
+        var view = await ViewAsync(db, job, null, ct);
+        if (!access.Administrator) return view;
+        var withdrawals = await db.ExtractionRevisions.AsNoTracking().Where(r => r.JobId == id && r.WithdrawalJson != null)
+            .OrderBy(r => r.Version).Select(r => new { r.Version, r.RequestKey, r.Actor, r.CreatedAt, r.WithdrawalJson }).ToListAsync(ct);
+        return view with { Withdrawals = withdrawals.Select(r => new ExtractionWithdrawalView(r.Version - 1,
+            r.RequestKey, r.Actor, r.CreatedAt, Payload.Read<ExtractionQuestionView>(r.WithdrawalJson!))).ToList() };
     }
 
     public async Task<ExtractionSnapshot> GetVersionAsync(ExtractionAccess access, Guid id, int version, CancellationToken ct = default)
     {
         await using var db = Open();
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        var job = await FindAsync(db, access, id, ct);
+        var job = await FindAsync(db, access, id, ct, readArchived: true);
         if (version != job.Version) throw new ExtractionException("version_retired", 410);
         var row = await db.ExtractionRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.JobId == id && r.Version == version, ct)
             ?? throw new ExtractionException("version_not_found", 404);
@@ -227,6 +237,7 @@ public sealed partial class ExtractionService(
         return new(job.Id, job.StudentId, job.Grade ?? 0, job.Status, selected, job.Attempt, job.ErrorCode,
             job.CreatedAt, job.UpdatedAt, Sources(job), snapshot.Questions.Where(q => !q.Question.Dismissed).ToList(), versions)
         {
+            ArchivedAt = job.ArchivedAt,
             ReanalysisStatus = activity.Status, ReanalysisScope = activity.Scope,
             Superseded = superseded,
             DismissedQuestions = snapshot.Questions.Where(q => q.Question.Dismissed).ToList()

@@ -37,7 +37,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
             """);
         db.ExtractionQuestions.Add(new() { Id = questionId, JobId = jobId, ItemId = itemId, Active = true });
         for (var version = 1; version <= 2; version++)
-            db.ExtractionRevisions.Add(new() { JobId = jobId, Version = version, RequestKey = Guid.NewGuid(), PayloadHash = "receipt" + version,
+            await ExtractionJobFixture.InsertRevisionAsync(db, new() { JobId = jobId, Version = version, RequestKey = Guid.NewGuid(), PayloadHash = "receipt" + version,
                 SnapshotJson = JsonSerializer.Serialize(new ExtractionSnapshot([new(draft, itemId, false, [version == 1 ? oldCrop : currentCrop]),
                     new(draft with { Id = Guid.NewGuid(), Outcome = "correct" }, null, false, [oldCrop])]), json), Actor = "teacher", Reason = "correction", Model = "model", CreatedAt = DateTimeOffset.UtcNow });
         db.ProcessLogs.Add(new() { Id = Guid.NewGuid(), MistakeItemId = itemId, Action = 2,
@@ -45,7 +45,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
         await db.SaveChangesAsync();
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(19, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
         db.ChangeTracker.Clear();
         Assert.Equal(source, JsonSerializer.Deserialize<List<ExtractionSource>>((await db.ExtractionJobs.SingleAsync()).SourcesJson, json)!.Single());
         Assert.Null((await db.ExtractionJobs.SingleAsync()).CandidateJson);
@@ -99,7 +99,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
               {"itemId":"{{{inactive.Id}}}","question":{"id":"{{{inactive.QuestionId}}}","outcome":"incorrect","statement":"6 × 4","studentAnswer":"20","referenceAnswer":"24","explanation":"","evidence":"20 is 4 short"}}
             ]}
             """;
-        db.ExtractionRevisions.Add(new() { JobId = jobId, Version = 3, RequestKey = Guid.NewGuid(), PayloadHash = "receipt",
+        await ExtractionJobFixture.InsertRevisionAsync(db, new() { JobId = jobId, Version = 3, RequestKey = Guid.NewGuid(), PayloadHash = "receipt",
             SnapshotJson = snapshot, Actor = "teacher", Reason = "supplement", Model = "supplement_upload", CreatedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
 
@@ -118,7 +118,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(21, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
         var items = await db.MistakeItems.AsNoTracking().ToDictionaryAsync(item => item.Id);
         var recovered = items[recoverable.Id];
         Assert.Equal(jobSource, recovered.SourceUploadId);

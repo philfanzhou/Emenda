@@ -92,7 +92,7 @@ public sealed partial class ExtractionService
     private static async Task PublishRevisionAsync(MistakeDbContext db, ExtractionJobEntity job,
         ExtractionSnapshot snapshot, ExtractionSnapshot? prior, Guid requestKey, string payloadHash,
         string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null, bool geometryOnly = false,
-        IReadOnlySet<Guid>? retainedQuestions = null)
+        IReadOnlySet<Guid>? retainedQuestions = null, ExtractionQuestionView? withdrawal = null)
     {
         var now = await NowAsync(db, ct);
         var current = await db.ExtractionQuestions.Where(q => q.JobId == job.Id).ToListAsync(ct);
@@ -199,12 +199,15 @@ public sealed partial class ExtractionService
         }
         db.ExtractionRevisions.Add(new() { JobId = job.Id, Version = job.Version + 1, RequestKey = requestKey,
             PayloadHash = payloadHash, SnapshotJson = Payload.Serialize(new ExtractionSnapshot(published)),
+            WithdrawalJson = withdrawal is null ? null : Payload.Serialize(withdrawal),
             Actor = actor, Reason = reason, Model = model, CreatedAt = now });
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_revision SET snapshot_json='{{\"questions\":[]}}'::jsonb WHERE job_id={job.Id}", ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_proposal SET status='Expired',request_json=NULL,result_json=NULL,owner=NULL,lease_until=NULL WHERE job_id={job.Id} AND status IN ('Generating','Pending')", ct);
         var previousPaths = prior?.Questions.SelectMany(q => q.Images).Select(i => i.Path).ToArray() ?? [];
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_object SET legacy=false WHERE job_id={job.Id} AND path=ANY({previousPaths})", ct);
-        var currentPaths = published.SelectMany(q => q.Images).Select(i => i.Path).Concat(SourceAndAnalysisPaths(job)).ToArray();
+        var withdrawalPaths = await WithdrawalPathsAsync(db, job.Id, ct);
+        if (withdrawal is not null) withdrawalPaths.AddRange(withdrawal.Images.Select(i => i.Path));
+        var currentPaths = published.SelectMany(q => q.Images).Select(i => i.Path).Concat(SourceAndAnalysisPaths(job)).Concat(withdrawalPaths).Distinct().ToArray();
         await ImageVariantSchema.EnqueueAsync(db, published.SelectMany(q => q.Images).Select(i => i.Path).Except(previousPaths), ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_object SET pending=NOT(path=ANY({currentPaths})),next_attempt=clock_timestamp() WHERE job_id={job.Id} AND NOT legacy", ct);
         job.CandidateJson = null;

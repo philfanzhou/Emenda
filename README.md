@@ -66,9 +66,9 @@ and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before
 ### HTTP contracts
 
 The lifecycle contract is [mistake-http-v14](docs/Integration/mistake-http-v14.json) and the
-extraction contract is [emenda-extraction-v13](docs/Integration/emenda-extraction-v13.json);
+extraction contract is [emenda-extraction-v15](docs/Integration/emenda-extraction-v15.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
-documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v5`) stay available as historical versions.
+documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v14`) stay available as historical versions.
 
 ### Conversation collection retired (schema v31, contract v11)
 
@@ -83,9 +83,9 @@ mistake and its process logs unchanged into `legacy_archive`, then removes them 
 more and no route reads or signs them; remove that prefix from the bucket once the archive is no
 longer needed. v31 is forward-only: back up the database before upgrading.
 
-### Worksheet collection (schema v30)
+### Worksheet collection and archival (schema v35)
 
-A learner can withdraw a pending mistake or a voluntarily collected correct answer while retaining the question in the recognized total. The database permits releasing its verified item binding during withdrawal. A subsequent collection binds a fresh item to the same question. See the [correction contract](docs/Integration/extraction-corrections-v2.md).
+A learner can withdraw a pending mistake or a voluntarily collected correct answer while retaining the question in the recognized total. The database permits releasing its verified item binding during withdrawal. A subsequent collection binds a fresh item to the same question. Each withdrawal preserves the inspected question and its ordered crops in the administrator detail. Confirming or withdrawing the last pending item archives the upload and hides it from caller task endpoints. The mistake image endpoint reads directly from the authorized item. See the [correction contract](docs/Integration/extraction-corrections-v2.md).
 
 ### Original answers and review (schema v29)
 

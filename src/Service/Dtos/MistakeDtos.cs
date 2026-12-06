@@ -94,6 +94,7 @@ public class MistakeItemPageResult
 
 public class ReviewMistakeItemResponse
 {
+    public bool JobArchived { get; set; }
     public bool JobDeleted { get; set; }
     public bool Success { get; set; }
     public string ErrorMessage { get; set; } = string.Empty;

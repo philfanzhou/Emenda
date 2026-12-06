@@ -30,12 +30,12 @@ public sealed class MistakeMaterializerParityPostgresTests
         var unsaved = Guid.NewGuid();
         foreach (var context in new[] { db, old })
         {
-            ExtractionJobFixture.AddSucceededJob(context, live, "caller:school");
-            ExtractionJobFixture.AddSucceededJob(context, admin, "admin:");
+            await ExtractionJobFixture.InsertJobAsync(context, live, "caller:school");
+            await ExtractionJobFixture.InsertJobAsync(context, admin, "admin:");
             await context.SaveChangesAsync();
         }
         // The trigger looks the task up at insert time; the materializer resolves one added in the same save.
-        ExtractionJobFixture.AddSucceededJob(old, unsaved, "caller:fresh");
+        await ExtractionJobFixture.InsertJobAsync(old, unsaved, "caller:fresh");
         await old.SaveChangesAsync();
         ExtractionJobFixture.AddSucceededJob(db, unsaved, "caller:fresh");
 

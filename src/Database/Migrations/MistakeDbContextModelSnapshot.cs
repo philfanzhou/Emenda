@@ -276,6 +276,9 @@ namespace Emenda.Database.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("payload_hash");
 
+                    b.Property<DateTimeOffset?>("ArchivedAt").HasColumnType("timestamp with time zone").HasColumnName("archived_at");
+                    b.Property<Guid?>("ArchiveRequestKey").HasColumnType("uuid").HasColumnName("archive_request_key");
+
                     b.Property<string>("RetryKeysJson")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -391,6 +394,8 @@ namespace Emenda.Database.Migrations
                     b.Property<Guid>("RequestKey")
                         .HasColumnType("uuid")
                         .HasColumnName("request_key");
+
+                    b.Property<string>("WithdrawalJson").HasColumnType("jsonb").HasColumnName("withdrawal_json");
 
                     b.Property<string>("SnapshotJson")
                         .IsRequired()

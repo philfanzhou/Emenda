@@ -1,6 +1,6 @@
 # 试卷分析、建议与补图
 
-现行机器契约为 [emenda-extraction-v14](emenda-extraction-v14.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
+现行机器契约为 [emenda-extraction-v15](emenda-extraction-v15.json)。以下为受信 BFF 的服务间接口；服务密钥留在后端。BFF 先验证学生及学科权限，过滤返回内容。管理员对应 `/admin/api/extractions`，写请求须有管理员会话及 CSRF。
 
 ## 版本与裁图
 
@@ -55,11 +55,11 @@ UUID 和版本必须换成当前读出的真实值，不可用示例写业务数
 
 Use `POST .../{id}/questions/{questionId}/remove-mistake` with `{expectedVersion,itemId,expectedReviewStatus:1}` for both **不是错题** and **取消收录**. The BFF authorizes the student and subject. Under the confirmation lock Emenda checks the upload, question, bound item, version and live pending status.
 
-Withdrawal deletes the pending item, its exclusive crops and unreferenced supplements. While other items still need review, the recognized question, its ID, original judgment and source pages stay in the upload. A withdrawn mistake drops out of the detail cards. A cancelled correct answer returns to an ordinary recognized correct answer. A later hint can collect either again with a fresh item and crops.
+Withdrawal removes the pending item from the student view. The administrator task detail retains the pre-withdrawal question, ordered crops, version, actor, time and request key. Cleanup releases unreferenced supplements and preserves every crop referenced by a withdrawal. While other items still need review, the recognized question, its ID, original judgment and source pages stay in the upload. A withdrawn mistake drops out of the detail cards. A cancelled correct answer returns to an ordinary recognized correct answer. A later hint can collect either again with a fresh item and crops.
 
 Each group's `summary.total` counts distinct recognized questions. `summary.mistakeCount` counts the current cards, including unknown judgments and correct answers collected on request. The legacy `incorrect` field counts active incorrect judgments. For six questions with two cards, withdrawal gives 6/1 and restoration gives 6/2. Confirmation preserves both counts.
 
-The success receipt is `{jobId,studentId,questionId,itemId,version,cleanupComplete:true,jobDeleted}`. When the last pending question is confirmed or withdrawn, the upload closes. Confirmed items retain their crops and display variants. A terminal withdrawal returns `jobDeleted:true` and supports an identical retry after closure. On an open upload, a confirmation committed first causes withdrawal to return `409 review_conflict`; withdrawal first causes stale confirmation to return `409 version_conflict`. Retries with the original version and item replay the original withdrawal and do not touch a later collection. Retry an identical request after `503 cleanup_pending`.
+The success receipt is `{jobId,studentId,questionId,itemId,version,cleanupComplete:true,jobDeleted,jobArchived}`. When the last pending question is confirmed or withdrawn, the upload becomes Archived. Caller lists omit it and caller task reads return 404. Pending and confirmed items read images directly by item ID. Explicit administrative deletion also removes withdrawal evidence. A terminal withdrawal returns `jobArchived:true,jobDeleted:false` and supports an identical retry after closure. On an open upload, a confirmation committed first causes withdrawal to return `409 review_conflict`; withdrawal first causes stale confirmation to return `409 version_conflict`. Retries with the original version and item replay the original withdrawal and do not touch a later collection. Retry an identical request after `503 cleanup_pending`.
 
 ## 补充分析提示（整份重新分析）
 

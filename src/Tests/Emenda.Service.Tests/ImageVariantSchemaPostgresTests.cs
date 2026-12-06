@@ -23,9 +23,8 @@ public sealed class ImageVariantSchemaPostgresTests
         var crop = new ExtractionCrop($"mistakes/extractions/{jobId:N}/versions/current/crop.png", 20, 10, source.Id, draft.Regions[0], 4, "sha");
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var itemId = Guid.NewGuid();
-        db.ExtractionJobs.Add(new() { Id = jobId, Caller = "caller:school", StudentId = "s", SourceKey = "worksheet", PayloadHash = "hash",
-            Version = 1, Status = "Succeeded", SourcesJson = JsonSerializer.Serialize(new[] { source }, json), CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
-        db.ExtractionRevisions.Add(new() { JobId = jobId, Version = 1, RequestKey = Guid.NewGuid(), PayloadHash = "receipt",
+        await ExtractionJobFixture.InsertJobAsync(db, jobId, "caller:school", JsonSerializer.Serialize(new[] { source }, json));
+        await ExtractionJobFixture.InsertRevisionAsync(db, new() { JobId = jobId, Version = 1, RequestKey = Guid.NewGuid(), PayloadHash = "receipt",
             SnapshotJson = JsonSerializer.Serialize(new ExtractionSnapshot([new(draft, itemId, false, [crop])]), json),
             Actor = "teacher", Reason = "initial", Model = "model", CreatedAt = DateTimeOffset.UtcNow });
         db.ExtractionObjects.Add(new ExtractionObjectEntity { Path = crop.Path, JobId = jobId, Pending = false, Legacy = false, NextAttempt = DateTimeOffset.UtcNow });
@@ -41,7 +40,7 @@ public sealed class ImageVariantSchemaPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(22, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
         var queued = await db.Database.SqlQuery<string>($"SELECT path AS \"Value\" FROM image_variant_task ORDER BY path COLLATE \"C\"").ToListAsync();
         // v23 queued the conversation image too; v31 drops every task under the retired mistakes/conversation/ prefix.
         Assert.Equal(new[] { legacy, source.Path, crop.Path }.Order(StringComparer.Ordinal), queued);

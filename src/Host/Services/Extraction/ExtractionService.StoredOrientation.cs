@@ -11,7 +11,8 @@ public sealed partial class ExtractionService
     {
         if (!options.Value.Enabled) return;
         await using var db = Open();
-        var jobs = await db.ExtractionSupplements.Where(s => s.Status == "Queued")
+        var jobs = await db.ExtractionSupplements.Where(s => s.Status == "Queued" &&
+                db.ExtractionJobs.Any(j => j.Id == s.JobId && j.Status != "Archived"))
             .GroupBy(s => s.JobId).OrderBy(g => g.Min(s => s.CreatedAt)).Select(g => g.Key).ToListAsync(ct);
         foreach (var id in jobs)
         {

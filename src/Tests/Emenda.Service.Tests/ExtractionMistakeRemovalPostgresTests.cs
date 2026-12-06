@@ -52,18 +52,31 @@ public sealed class ExtractionMistakeRemovalPostgresTests
 
         var receipt = await service.RemoveMistakeAsync(Caller, job.Id, q12.Question.Id, request);
 
-        Assert.Equal(new ExtractionMistakeRemovalView(job.Id, "student", q12.Question.Id, item, before.Version + 1, true, true), receipt);
+        Assert.Equal(new ExtractionMistakeRemovalView(job.Id, "student", q12.Question.Id, item, before.Version + 1, true, JobArchived: true), receipt);
         Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(Caller, job.Id))).Status);
-        foreach (var source in job.Sources) Assert.False(await db.Files.ObjectExistsAsync(source.Path));
+        foreach (var source in job.Sources) Assert.True(await db.Files.ObjectExistsAsync(source.Path));
         foreach (var crop in q13.Images) Assert.True(await db.Files.ObjectExistsAsync(crop.Path));
-        foreach (var path in owned.SelectMany(p => ThumbnailHelper.GetAllThumbnailPaths(p).Prepend(p)))
-            Assert.False(await db.Files.ObjectExistsAsync(path), path);
+        var admin = new ExtractionAccess("admin", "operator", true);
+        var archived = await service.GetAsync(admin, job.Id);
+        Assert.Equal("Archived", archived.Status);
+        Assert.NotNull(archived.ArchivedAt);
+        var withdrawal = Assert.Single(archived.Withdrawals!);
+        Assert.Equal((before.Version, Caller.Actor, item), (withdrawal.Version, withdrawal.Actor, withdrawal.Previous.ItemId!.Value));
+        Assert.Equal(JsonSerializer.Serialize(target.Question), JsonSerializer.Serialize(withdrawal.Previous.Question));
+        Assert.Equal(target.Images, withdrawal.Previous.Images);
+        foreach (var (crop, index) in target.Images.Select((crop, index) => (crop, index)))
+        {
+            Assert.True(await db.Files.ObjectExistsAsync(ThumbnailHelper.GetAllThumbnailPaths(crop.Path).First()));
+            var retained = await service.ReadWithdrawalImageAsync(admin, job.Id, withdrawal.RequestKey, index, null, default);
+            Assert.Equal(crop.Sha256, Convert.ToHexStringLower(SHA256.HashData(retained.Bytes)));
+        }
+        Assert.False(await db.Files.ObjectExistsAsync(extra.Path));
         await using (var check = db.CreateContext())
         {
             Assert.False(await check.MistakeItems.AnyAsync(i => i.Id == item));
             Assert.False(await check.ProcessLogs.AnyAsync(l => l.MistakeItemId == item));
             Assert.False(await check.ExtractionSupplements.AnyAsync(s => s.QuestionId == q12.Question.Id));
-            Assert.False(await check.ExtractionObjects.AnyAsync(o => owned.Contains(o.Path)));
+            Assert.False(await check.ExtractionDeletions.AnyAsync());
             var neighbor = await check.MistakeItems.SingleAsync(i => i.Id == q13.ItemId);
             Assert.Equal(((int)ReviewStatus.Confirmed, "confirmed neighbor"), (neighbor.ReviewStatus, neighbor.RootCause));
             Assert.Equal(q13.Images.Select(i => i.Path), neighbor.SourceRegions.Select(r => r.SourceImagePath));
@@ -80,7 +93,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
     }
 
     [Fact]
-    public async Task RemovingEveryItem_ReplaysFinalReceiptAfterOriginalCleanupFails()
+    public async Task RemovingEveryItem_ReplaysEachReceiptAndRetainsEvidenceUntilExplicitDeletion()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
         var service = Service(db);
@@ -92,17 +105,22 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         var last = job.Questions[1];
         var request = new ExtractionMistakeRemovalRequest(remaining.Version, last.ItemId!.Value, (int)ReviewStatus.PendingReview);
         var original = job.Sources[0].Path;
-        db.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original)).ReturnsAsync(false);
-        var error = await Assert.ThrowsAsync<ExtractionException>(() => service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request));
-        Assert.Equal("cleanup_pending", error.Code);
-        db.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original)).Returns((string path) => db.Files.DeleteExtractionOriginalAsync(path));
         var receipt = await service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request);
-        Assert.True(receipt.JobDeleted && receipt.CleanupComplete);
+        Assert.True(receipt.JobArchived && receipt.CleanupComplete);
+        Assert.False(receipt.JobDeleted);
+        Assert.Equal(receipt, await service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request));
+        Assert.Equal(remaining, await service.RemoveMistakeAsync(Caller, job.Id, first.Question.Id,
+            new(job.Version, first.ItemId.Value, (int)ReviewStatus.PendingReview)));
+        Assert.True(await db.Files.ObjectExistsAsync(original));
+        var admin = new ExtractionAccess("admin", "operator", true);
+        Assert.Equal(2, (await service.GetAsync(admin, job.Id)).Withdrawals!.Count);
+        await service.DeleteAsync(admin, job.Id);
+        await service.RunCleanupAsync();
+        foreach (var crop in job.Questions.SelectMany(q => q.Images))
+            Assert.False(await db.Files.ObjectExistsAsync(crop.Path));
         Assert.False(await db.Files.ObjectExistsAsync(original));
         await using var check = db.CreateContext();
-        Assert.False(await check.MistakeItems.AnyAsync());
-        Assert.False(await check.ExtractionJobs.AnyAsync());
-        Assert.False(await check.ExtractionObjects.AnyAsync());
+        Assert.False(await check.ExtractionRevisions.AnyAsync());
     }
 
     [Fact]
@@ -113,8 +131,13 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         var job = await Completed(service);
         var target = job.Questions[0];
         var crop = target.Images[0].Path;
-        db.Oss.Setup(o => o.DeleteIfExistsAsync(crop)).ReturnsAsync(false);
-        var request = new ExtractionMistakeRemovalRequest(job.Version, target.ItemId!.Value, (int)ReviewStatus.PendingReview);
+        var supplement = await service.RequestSupplementAsync(Caller, job.Id, target.Question.Id,
+            new(Guid.NewGuid(), job.Version, target.ItemId!.Value, "extra page"));
+        var appended = await service.AppendSupplementAsync(Caller, job.Id, target.Question.Id, supplement.Id,
+            new(Guid.NewGuid(), supplement.Version, target.ItemId.Value, [ExtractionTestImages.Page(3)]));
+        var extra = Assert.Single(appended.Sources).Path;
+        db.Oss.Setup(o => o.DeleteIfExistsAsync(extra)).ReturnsAsync(false);
+        var request = new ExtractionMistakeRemovalRequest(appended.Version, target.ItemId.Value, (int)ReviewStatus.PendingReview);
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -123,17 +146,17 @@ public sealed class ExtractionMistakeRemovalPostgresTests
             Assert.Equal((503, "cleanup_pending"), (pending.Status, pending.Code));
         }
         var read = await service.GetAsync(Caller, job.Id);
-        Assert.Equal((job.Version + 1, 1), (read.Version, read.Questions.Count));
-        Assert.True(await db.Files.ObjectExistsAsync(crop), "the failed delete stays queued");
+        Assert.Equal((appended.Version + 1, 1), (read.Version, read.Questions.Count));
+        Assert.True(await db.Files.ObjectExistsAsync(extra), "the failed delete stays queued");
 
-        db.Oss.Setup(o => o.DeleteIfExistsAsync(crop)).Returns((string path) => ((IOssService)db.Files).DeleteIfExistsAsync(path));
+        db.Oss.Setup(o => o.DeleteIfExistsAsync(extra)).Returns((string path) => ((IOssService)db.Files).DeleteIfExistsAsync(path));
         var receipt = await service.RemoveMistakeAsync(Caller, job.Id, target.Question.Id, request);
 
-        Assert.Equal((job.Version + 1, true), (receipt.Version, receipt.CleanupComplete));
-        Assert.False(await db.Files.ObjectExistsAsync(crop));
+        Assert.Equal((appended.Version + 1, true), (receipt.Version, receipt.CleanupComplete));
+        Assert.True(await db.Files.ObjectExistsAsync(crop));
         await using var check = db.CreateContext();
-        Assert.False(await check.ExtractionObjects.AnyAsync(o => o.Path == crop));
-        Assert.Equal(job.Version + 1, (await check.ExtractionJobs.SingleAsync()).Version);
+        Assert.False(await check.ExtractionObjects.AnyAsync(o => o.Path == extra));
+        Assert.Equal(appended.Version + 1, (await check.ExtractionJobs.SingleAsync()).Version);
     }
 
     [Fact]
@@ -191,7 +214,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         var after = await service.GetAsync(Caller, job.Id);
         Assert.Equal(JsonSerializer.Serialize(new[] { q12 }), JsonSerializer.Serialize(after.Questions));
         foreach (var source in job.Sources) Assert.True(await db.Files.ObjectExistsAsync(source.Path), "originals are retained");
-        Assert.False(await db.Files.ObjectExistsAsync(q13.Images[0].Path));
+        Assert.True(await db.Files.ObjectExistsAsync(q13.Images[0].Path));
         await using var check = db.CreateContext();
         Assert.Equal(q12.ItemId, (await check.MistakeItems.SingleAsync()).Id);
     }

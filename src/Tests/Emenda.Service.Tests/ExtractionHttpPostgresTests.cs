@@ -52,7 +52,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.NotNull(result.Questions.Single().ItemId);
         var question = result.Questions.Single().Question;
         var picture = result.Questions.Single().Images.Single().Links!;
-        Assert.Equal($"/api/intake/extractions/{job.Id}/questions/{question.Id}/images/{result.Version}/0", picture.OriginalUrl);
+        Assert.Equal($"/api/mistakes/{result.Questions.Single().ItemId}/images/0", picture.OriginalUrl);
         Assert.Equal(picture.DetailUrl, picture.DisplayUrl);
         using var enlarged = await caller.GetAsync(picture.FullscreenUrl);
         Assert.Equal("image/jpeg", enlarged.Content.Headers.ContentType?.MediaType);

@@ -68,7 +68,7 @@ internal static class SourceIntakeCatalog
         }
         if (schema.Deletion)
         {
-            bodies["guard_extraction_revision"] = ExtractionDeletionSchema.RevisionGuard;
+            bodies["guard_extraction_revision"] = schema.Number >= 35 ? ArchiveReviewedExtractions.RevisionGuard : ExtractionDeletionSchema.RevisionGuard;
             bodies["guard_extraction_retention"] = schema.ReleasableQuestionBinding ? ReleaseQuestionBinding.Guard : ExtractionDeletionSchema.RetentionGuard;
             bodies["guard_extraction_object_reference"] = schema.RetiredPractice ? PracticeRemovalSchema.ItemGuard : ExtractionDeletionSchema.ReferenceGuard;
             bodies.Add("guard_extraction_deletion_receipt", ExtractionDeletionSchema.ReceiptGuard);

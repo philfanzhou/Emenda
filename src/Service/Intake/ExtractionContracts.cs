@@ -63,12 +63,16 @@ public sealed record ExtractionJobView(Guid Id, string StudentId, int Grade, str
     int Attempt, string? ErrorCode, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     List<ExtractionSource> Sources, List<ExtractionQuestionView> Questions, List<ExtractionVersionView> Versions)
 {
+    public DateTimeOffset? ArchivedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ExtractionWithdrawalView>? Withdrawals { get; init; }
     public string? ReanalysisScope { get; init; }
     public string? ReanalysisStatus { get; init; }
     public bool Superseded { get; init; }
     [JsonIgnore]
     public List<ExtractionQuestionView> DismissedQuestions { get; init; } = [];
 }
+public sealed record ExtractionWithdrawalView(int Version, Guid RequestKey, string Actor, DateTimeOffset CreatedAt, ExtractionQuestionView Previous);
 public sealed record ExtractionQuestionRevisionView(Guid Id, string StudentId, int Version,
     ExtractionQuestionView? Question)
 {
@@ -78,7 +82,7 @@ public sealed record ExtractionRetryRequest(Guid RequestKey);
 public sealed record ExtractionAdjustmentRequest(Guid RequestKey, int ExpectedVersion, Guid ItemId, string Instruction);
 public sealed record ExtractionMistakeRemovalRequest(int ExpectedVersion, Guid ItemId, int ExpectedReviewStatus);
 public sealed record ExtractionMistakeRemovalView(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, int Version,
-    bool CleanupComplete, bool JobDeleted = false);
+    bool CleanupComplete, bool JobDeleted = false, bool JobArchived = false);
 /// <summary>
 /// A fresh analysis of the original pages with an optional hint. Publication is limited to the authorized subjects.
 /// </summary>
@@ -120,7 +124,7 @@ public interface IExtractionService
     /// <summary>Applies an instruction to one pending question in place; other questions and confirmed items never change.</summary>
     Task<ExtractionQuestionRevisionView> AdjustQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
         ExtractionAdjustmentRequest request, CancellationToken ct = default);
-    /// <summary>Withdraws a pending mistake or requested collection while retaining the recognized question; returns only once its own files are reclaimed.</summary>
+    /// <summary>Withdraws a pending mistake or requested collection while retaining the recognized question; preserves withdrawal evidence and returns once unreferenced files are reclaimed.</summary>
     Task<ExtractionMistakeRemovalView> RemoveMistakeAsync(ExtractionAccess access, Guid id, Guid questionId,
         ExtractionMistakeRemovalRequest request, CancellationToken ct = default);
     /// <summary>

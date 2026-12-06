@@ -55,6 +55,7 @@ public static partial class DatabaseInitializer
         ManagedLegacyImageSchema.Migration,
         SeparateCatalogQuestionId.MigrationId,
         FinalRemovalReceipt.MigrationId,
+        ArchiveReviewedExtractions.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -454,6 +455,8 @@ public static partial class DatabaseInitializer
             expectedColumns.Remove("extraction_job|grade|integer|N");
             expectedColumns.UnionWith(ExtractionDeletionSchema.Columns);
         }
+        if (version >= 35) expectedColumns.UnionWith(["extraction_job|archived_at|timestamp with time zone|Y",
+            "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
         if (version >= 23) expectedColumns.UnionWith(ImageVariantSchema.Columns);
         if (version >= 32) expectedColumns.UnionWith(["managed_legacy_image|path|text|N", "managed_legacy_image|store|text|N",
