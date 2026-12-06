@@ -394,7 +394,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
     }
 
     [Fact]
-    public async Task ReanalyzeRoute_ReturnsTheReceipt_AndRejectsAPossibleDuplicateWithoutWriting()
+    public async Task ReanalyzeRoute_ReturnsTheReceiptAndRetainsOtherSubjects()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
@@ -414,9 +414,6 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             await Fail(await caller.PostAsJsonAsync(route, request with { AllowedSubjects = [] })));
         Assert.Equal((HttpStatusCode.Conflict, "version_conflict"),
             await Fail(await caller.PostAsJsonAsync(route, request with { ExpectedVersion = job.Version + 1 })));
-        // The controlled model finds the existing whole-page question again as a new one.
-        Assert.Equal((HttpStatusCode.UnprocessableEntity, "clarification_required"),
-            await Fail(await caller.PostAsJsonAsync(route, request with { RequestKey = Guid.NewGuid(), Instruction = "第 12 题也是错题" })));
         using var unchanged = await caller.PostAsJsonAsync(route, request);
         var receipt = JsonDocument.Parse(await unchanged.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal(HttpStatusCode.OK, unchanged.StatusCode);
@@ -440,7 +437,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var job = await SeedAsync(factory, database);
         var route = $"/api/intake/extractions/{job.Id}/reanalysis-requests";
         var request = new ExtractionReanalysisRequest(Guid.NewGuid(), job.Version, ExtractionHostFixture.ControlledAnalysis.NothingToChange, [2]);
-        using var invalid = await caller.PostAsJsonAsync(route, request with { Instruction = "   " });
+        using var invalid = await caller.PostAsJsonAsync(route, request with { Instruction = new string('a', 2001) });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         using var accepted = await caller.PostAsJsonAsync(route, request);
         Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);

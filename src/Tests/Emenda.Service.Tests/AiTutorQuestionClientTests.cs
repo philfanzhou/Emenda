@@ -159,8 +159,10 @@ public sealed class AiTutorQuestionClientTests
         Assert.Equal(1, calls);
     }
 
-    [Fact]
-    public async Task LinksEachAttemptToTheJobAndPreservesTutorValidationErrors()
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "INVALID_ANALYSIS_REQUEST", "invalid_analysis_request")]
+    [InlineData(HttpStatusCode.BadGateway, "INVALID_ANALYSIS_RESPONSE", "invalid_analysis_response")]
+    public async Task LinksEachAttemptToTheJobAndPreservesTutorValidationErrors(HttpStatusCode status, string upstream, string code)
     {
         var jobId = Guid.NewGuid();
         var requestIds = new HashSet<Guid>();
@@ -168,15 +170,15 @@ public sealed class AiTutorQuestionClientTests
         {
             Assert.Equal(jobId.ToString(), message.Headers.GetValues("X-Emenda-Job-Id").Single());
             Assert.True(requestIds.Add(Guid.Parse(message.Headers.GetValues("X-Request-Id").Single())));
-            var response = new HttpResponseMessage(HttpStatusCode.BadGateway);
-            response.Headers.Add("X-Analysis-Error-Code", "INVALID_ANALYSIS_RESPONSE");
+            var response = new HttpResponseMessage(status);
+            response.Headers.Add("X-Analysis-Error-Code", upstream);
             return Task.FromResult(response);
         });
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var error = await Assert.ThrowsAsync<ExtractionException>(() => client.AnalyzeAsync(Request() with { ExtractionJobId = jobId }));
-            Assert.Equal("invalid_analysis_response", error.Code);
-            Assert.Equal(502, error.Status);
+            Assert.Equal(code, error.Code);
+            Assert.Equal((int)status, error.Status);
         }
     }
 

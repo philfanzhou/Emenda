@@ -22,18 +22,18 @@ internal static class Rules
 
     /// <summary>
     /// Accepts a model adjustment only when it changes the selected question alone: same identity, subject,
-    /// grade, outcome and requested collection, no split, merge or new record, and no crop reaching
+    /// grade, no split, merge or new record, and no crop reaching
     /// into another question.
     /// </summary>
     internal static ExtractionQuestionDraft Adjustment(List<ExtractionQuestionDraft> current, ExtractionQuestionDraft target,
         List<ExtractionQuestionDraft> proposed, IReadOnlyCollection<ExtractionSource> sources)
     {
         if (proposed.Count != 1 || proposed[0] is not { } adjusted || adjusted.Id != target.Id
-            || adjusted.Subject != target.Subject || adjusted.Outcome != target.Outcome)
+            || adjusted.Subject != target.Subject)
             throw new ExtractionException("adjustment_out_of_scope", 422);
         // An adjustment changes crops and content; the existing grade is preserved.
         adjusted = adjusted with { Grade = target.Grade,
-            IncludedByRequest = target.IncludedByRequest, Dismissed = target.Dismissed };
+            IncludedByRequest = adjusted.Outcome == "correct" && (adjusted.IncludedByRequest || target.IncludedByRequest), Dismissed = target.Dismissed };
         try { ValidateQuestions(current.Select(q => q.Id == target.Id ? adjusted : q).ToList(), sources, automatic: false); }
         catch (ExtractionException error) when (error.Code == "duplicate_question")
         { throw new ExtractionException("adjustment_out_of_scope", 422); }
@@ -49,75 +49,56 @@ internal static class Rules
         return adjusted;
     }
 
-    /// <summary>
-    /// Merges a whole-upload reanalysis into the current questions. Returned questions with a known ID update it, those
-    /// without one are new and take <paramref name="newId"/>; omitted questions stay. Protected questions (reviewed, with a
-    /// deleted item, or outside the allowed subjects) keep their current form whatever the model returned. A requested
-    /// collection applies to correct questions and, once made, stays while the question is correct. Rejects a change that
-    /// would withdraw a pending item or leave the allowed subjects, and output that
-    /// may duplicate or reach into another question. New questions are placed in reading order by where they start.
-    /// </summary>
+    /// <summary>Only reviewed and out-of-scope records contribute content to a fresh result.</summary>
     internal static List<ExtractionQuestionDraft> Reanalysis(IReadOnlyList<ExtractionQuestionView> current,
         IReadOnlySet<Guid> protectedIds, IReadOnlySet<int> allowedSubjects, List<ExtractionQuestionDraft>? proposed,
         IReadOnlyCollection<ExtractionSource> sources, Func<int, Guid> newId)
     {
-        var known = current.ToDictionary(q => q.Question.Id);
-        if (proposed is null || proposed.Any(q => q is null || q.Id != Guid.Empty && !known.ContainsKey(q.Id))
-            || proposed.Where(q => q.Id != Guid.Empty).GroupBy(q => q.Id).Any(g => g.Count() > 1))
+        if (proposed is null || proposed.Any(q => q is null || q.Id != Guid.Empty || q.Dismissed))
             throw new ExtractionException("invalid_analysis_response", 502);
-        var updates = new Dictionary<Guid, ExtractionQuestionDraft>();
-        var added = new List<ExtractionQuestionDraft>();
-        foreach (var question in proposed)
-        {
-            if (question.Id == Guid.Empty)
-            {
-                if (!allowedSubjects.Contains(question.Subject)) throw new ExtractionException("reanalysis_out_of_scope", 422);
-                added.Add(Requested(question with { Dismissed = false }, kept: false) with { Id = newId(added.Count) });
-                continue;
-            }
-            if (protectedIds.Contains(question.Id)) continue;
-            var view = known[question.Id];
-            var updated = Requested(question with { Dismissed = false }, kept: view.Question.IncludedByRequest) with { Grade = question.Grade ?? view.Question.Grade };
-            // Withdrawing a pending item is "不是错题" or the question PUT, a separate, explicit operation.
-            if (!allowedSubjects.Contains(question.Subject) || Collected(view.Question) && !Collected(updated))
-                throw new ExtractionException("reanalysis_out_of_scope", 422);
-            if (Payload.HashJson(updated) != Payload.HashJson(view.Question)) updates[question.Id] = updated;
-        }
-        var merged = current.Select(view => updates.GetValueOrDefault(view.Question.Id, view.Question)).ToList();
-        try { ValidateQuestions(merged.Concat(added).ToList(), sources, automatic: false); }
-        catch (ExtractionException error) when (error.Code == "duplicate_question")
-        { throw new ExtractionException("clarification_required", 422); }
+        var fresh = proposed.Select((q, i) => q with { Id = newId(i),
+            IncludedByRequest = q.Outcome == "correct" && q.IncludedByRequest }).ToList();
+        try { ValidateQuestions(fresh, sources, automatic: false); }
         catch (ExtractionException) { throw new ExtractionException("invalid_analysis_response", 502); }
-        // The model lists only what changed, so position comes from the pages: before the first question starting later.
-        var page = sources.Select((s, i) => (s.Id, i)).ToDictionary(p => p.Id, p => p.i);
-        (int, double, double) Start(ExtractionQuestionDraft q) => (page[q.Regions[0].SourceId], q.Regions[0].Y0, q.Regions[0].X0);
-        foreach (var question in added)
+
+        var retained = current.Where(v => protectedIds.Contains(v.Question.Id)).Select(v => v.Question).ToList();
+        var result = new List<ExtractionQuestionDraft>();
+        var used = new HashSet<Guid>();
+        foreach (var q in fresh.Where(q => allowedSubjects.Contains(q.Subject)))
         {
-            var at = merged.FindIndex(q => Start(q).CompareTo(Start(question)) > 0);
-            merged.Insert(at < 0 ? merged.Count : at, question);
-        }
-        var created = added.Select(q => q.Id).ToHashSet();
-        foreach (var question in merged.Where(q => updates.ContainsKey(q.Id) || created.Contains(q.Id)))
-        {
-            var before = known.TryGetValue(question.Id, out var view) ? view.Question.Regions : [];
-            foreach (var region in merged.Where(q => q.Id != question.Id).SelectMany(q => q.Regions))
+            // The model has no database IDs. Use the original page geometry to recognize a confirmed
+            // question even if its transcription changed. Ambiguous overlaps must not replace reviewed work.
+            var overlaps = retained.Where(old => (old.Subject == q.Subject || allowedSubjects.Contains(old.Subject)) && (old.Regions.Any(r =>
+                CoveredArea(q.Regions, r) > AdjustmentOverlapLimit * Area(r)) ||
+                q.Regions.Any(r => CoveredArea(old.Regions, r) > AdjustmentOverlapLimit * Area(r)))).ToList();
+            if (overlaps.Count > 0)
             {
-                // A new question covering an existing one is probably that question found again; an updated one must
-                // not newly reach into another question. Coverage that already existed does not count.
-                var gained = CoveredArea(question.Regions, region) - CoveredArea(before, region);
-                if (gained > AdjustmentOverlapLimit * (region.X1 - region.X0) * (region.Y1 - region.Y0))
-                    throw new ExtractionException("clarification_required", 422);
+                if (overlaps.Count == 1 && q.Regions.All(r => CoveredArea(overlaps[0].Regions, r) >= 0.5 * Area(r))
+                    && overlaps[0].Regions.All(r => CoveredArea(q.Regions, r) >= 0.5 * Area(r))
+                    && used.Add(overlaps[0].Id))
+                {
+                    result.Add(overlaps[0]);
+                    continue;
+                }
+                throw new ExtractionException("clarification_required", 422);
             }
+            // An exact location may reuse a live binding. Its prior judgment and collection flags never carry forward.
+            var matches = current.Where(v => !protectedIds.Contains(v.Question.Id) && !v.ItemDeleted &&
+                v.Question.Subject == q.Subject && v.Question.Regions.SequenceEqual(q.Regions)).Take(2).ToList();
+            result.Add(matches.Count == 1 && used.Add(matches[0].Question.Id)
+                ? q with { Id = matches[0].Question.Id } : q);
         }
-        return merged;
+        var pages = sources.Select((s, i) => (s.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        (int, double, double) Start(ExtractionQuestionDraft q) => (pages[q.Regions[0].SourceId], q.Regions[0].Y0, q.Regions[0].X0);
+        foreach (var old in retained.Where(q => !used.Contains(q.Id)))
+        {
+            var at = result.FindIndex(q => Start(q).CompareTo(Start(old)) > 0);
+            result.Insert(at < 0 ? result.Count : at, old);
+        }
+        return result;
     }
 
-    /// <summary>
-    /// Only a correct question is collected on request: incorrect and unknown ones are collected anyway, so the request is
-    /// dropped. <paramref name="kept"/> carries an earlier request the model did not restate.
-    /// </summary>
-    private static ExtractionQuestionDraft Requested(ExtractionQuestionDraft question, bool kept) =>
-        question with { IncludedByRequest = question.Outcome == "correct" && (question.IncludedByRequest || kept) };
+    private static double Area(ExtractionRegion region) => (region.X1 - region.X0) * (region.Y1 - region.Y0);
 
     /// <summary>Area of the union of <paramref name="regions"/> inside <paramref name="within"/>.</summary>
     private static double CoveredArea(IEnumerable<ExtractionRegion> regions, ExtractionRegion within)

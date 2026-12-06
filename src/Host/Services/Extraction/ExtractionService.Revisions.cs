@@ -14,7 +14,7 @@ public sealed partial class ExtractionService
 
     private async Task<ExtractionJobView> ReviseCoreAsync(ExtractionAccess access, Guid id,
         AnalysisRevision request, Guid? questionId, CancellationToken ct, Guid? proposalId = null,
-        List<(Guid QuestionId, Guid ItemId)>? pending = null, Guid? executing = null)
+        List<(Guid QuestionId, Guid ItemId)>? pending = null, Guid? executing = null, IReadOnlySet<Guid>? retainedQuestions = null)
     {
         var hash = request.Hash;
         await using var jobLock = await SerializeJobAsync(id, ct);
@@ -43,12 +43,15 @@ public sealed partial class ExtractionService
                 drafts = questionId.HasValue
                     ? prior.Questions.Select(q => q.Question.Id == questionId ? request.Questions.Single() : q.Question).ToList()
                     : request.Questions;
-                // Preserve inferred grades when the AI omits them.
-                var priorGrades = prior.Questions.ToDictionary(q => q.Question.Id, q => q.Question.Grade);
-                drafts = drafts.Select(q => q is not null && q.Grade is null && priorGrades.GetValueOrDefault(q.Id) is { } grade
-                    ? q with { Grade = grade } : q!).ToList();
+                if (retainedQuestions is null)
+                {
+                    // A partial revision may omit the existing grade.
+                    var priorGrades = prior.Questions.ToDictionary(q => q.Question.Id, q => q.Question.Grade);
+                    drafts = drafts.Select(q => q is not null && q.Grade is null && priorGrades.GetValueOrDefault(q.Id) is { } grade
+                        ? q with { Grade = grade } : q!).ToList();
+                }
             }
-            if (!questionId.HasValue)
+            if (!questionId.HasValue && retainedQuestions is null)
             {
                 // A whole-worksheet result may omit dismissed questions.
                 var supplied = drafts.Where(q => q is not null).Select(q => q.Id).ToHashSet();
@@ -60,7 +63,7 @@ public sealed partial class ExtractionService
             if (drafts.Any(q => q.Dismissed && !dismissed.Contains(q.Id)))
                 throw new ExtractionException("invalid_questions");
         }
-        var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct);
+        var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct, retainedQuestions);
         await using var publish = Open();
         await using var tx = await publish.Database.BeginTransactionAsync(ct);
         await LockAsync(publish, id.ToString(), ct);
@@ -78,7 +81,7 @@ public sealed partial class ExtractionService
         foreach (var (target, item) in pending ?? [])
             await RequirePendingAsync(publish, current, prior, target, item, ct);
         await PublishRevisionAsync(publish, current, snapshot, prior, request.RequestKey, hash,
-            access.Actor, request.Reason, request.Model, ct, adjustedQuestionId: questionId);
+            access.Actor, request.Reason, request.Model, ct, adjustedQuestionId: questionId, retainedQuestions: retainedQuestions);
         if (proposalId.HasValue)
             await publish.ExtractionProposals.Where(p => p.Id == proposalId && p.JobId == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, "Accepted"), ct);
@@ -88,7 +91,8 @@ public sealed partial class ExtractionService
 
     private static async Task PublishRevisionAsync(MistakeDbContext db, ExtractionJobEntity job,
         ExtractionSnapshot snapshot, ExtractionSnapshot? prior, Guid requestKey, string payloadHash,
-        string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null, bool geometryOnly = false)
+        string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null, bool geometryOnly = false,
+        IReadOnlySet<Guid>? retainedQuestions = null)
     {
         var now = await NowAsync(db, ct);
         var current = await db.ExtractionQuestions.Where(q => q.JobId == job.Id).ToListAsync(ct);
@@ -129,6 +133,11 @@ public sealed partial class ExtractionService
                     item.UpdatedAt = now;
                 }
                 published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });
+                continue;
+            }
+            if (retainedQuestions?.Contains(row.Id) == true)
+            {
+                published.Add(proposed);
                 continue;
             }
             var collected = Rules.Collected(proposed.Question);

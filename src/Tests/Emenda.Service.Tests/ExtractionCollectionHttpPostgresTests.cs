@@ -148,15 +148,11 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
                 Regions = [new(request.Images[0].SourceId, 0, (n-1)/7d, 1, n/7d)]
             };
             var revision = request.Revision;
-            List<ExtractionQuestionDraft> questions = revision switch
-            {
-                null => Enumerable.Range(1, 6).Select(Question).ToList(),
-                _ when revision.Instruction.EndsWith("第5题也是错题") => [revision.Questions.Single(q => q.Statement == "Question 5")],
-                _ when revision.Instruction.EndsWith("第6题做对了，我也想收录") =>
-                    [revision.Questions.Single(q => q.Statement == "Question 6") with { IncludedByRequest = true }],
-                _ when revision.Instruction.EndsWith("还漏了第7题") => [Question(7)],
-                _ => throw new InvalidOperationException(revision.Instruction)
-            };
+            var count = revision?.Instruction.EndsWith("还漏了第7题") == true ? 7 : 6;
+            if (revision is not null) Assert.Empty(revision.Questions);
+            var questions = Enumerable.Range(1, count).Select(Question).Select(q =>
+                q.Statement == "Question 6" && revision?.Instruction.EndsWith("第6题做对了，我也想收录") == true
+                    ? q with { IncludedByRequest = true } : q).ToList();
             return Task.FromResult(new QuestionAnalysisResult("controlled", questions));
         }
     }

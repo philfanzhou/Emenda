@@ -9,10 +9,7 @@ Administrators enter at `/admin`. The three navigation entries share an administ
 | `/admin/mistakes` | Search mistakes across callers, inspect answers, reviewer, evidence and images, and delete a mistake with its process logs. |
 | `/admin/callers` | Manage caller credentials and extraction-operation grants. |
 
-In **上传任务 → 详情**, expand **修改这道题** on a pending mistake to submit a hint to
-`POST .../questions/{questionId}/adjust`. For a missed question or a hint about
-multiple pages, expand **重新分析** on the completed upload to use
-`POST .../reanalyze`. Both publish the AI result and reload the task.
+In **上传任务 → 详情**, **重新分析** reads the complete original worksheet with an empty hint and preserves confirmed records. **修改这道题** takes an instruction for a selected pending record. It can correct the answer, judgment and crops, and retains a correctly answered question in the collection when requested. Both actions reload the published result.
 Proposal adoption publishes the stored AI result and accepts only the request key and expected version.
 
 Both registries use exact student IDs, a newest-first order and 20 rows per page.

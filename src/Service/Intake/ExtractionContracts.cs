@@ -80,8 +80,7 @@ public sealed record ExtractionMistakeRemovalRequest(int ExpectedVersion, Guid I
 public sealed record ExtractionMistakeRemovalView(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, int Version,
     bool CleanupComplete);
 /// <summary>
-/// One hint applied to the whole upload. <see cref="AllowedSubjects"/> are the subjects the BFF authorized for this caller;
-/// questions in other subjects are context only and never change.
+/// A fresh analysis of the original pages with an optional hint. Publication is limited to the authorized subjects.
 /// </summary>
 public sealed record ExtractionReanalysisRequest(Guid RequestKey, int ExpectedVersion, string Instruction, List<int> AllowedSubjects);
 public sealed record ExtractionAdjustmentAdmission(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, Guid RequestKey, string Status);
@@ -125,8 +124,7 @@ public interface IExtractionService
     Task<ExtractionMistakeRemovalView> RemoveMistakeAsync(ExtractionAccess access, Guid id, Guid questionId,
         ExtractionMistakeRemovalRequest request, CancellationToken ct = default);
     /// <summary>
-    /// Reanalyzes the upload from its originals and a hint: updates or adds only what the hint supports; questions the
-    /// model omits, confirmed items and questions outside the allowed subjects stay as they are.
+    /// Reanalyzes the original pages independently of previous results, retaining confirmed records at publication.
     /// </summary>
     Task<ExtractionReanalysisView> ReanalyzeAsync(ExtractionAccess access, Guid id, ExtractionReanalysisRequest request,
         CancellationToken ct = default);

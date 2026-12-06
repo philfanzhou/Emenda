@@ -155,7 +155,7 @@ public sealed partial class ExtractionService
     }
 
     private async Task<ExtractionSnapshot> BuildSnapshotAsync(Guid jobId, Guid requestKey,
-        List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct)
+        List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct, IReadOnlySet<Guid>? retainedQuestions = null)
     {
         var result = new List<ExtractionQuestionView>();
         var reusable = (prior?.Questions ?? []).Where(q => !q.ItemDeleted && Rules.Collected(q.Question))
@@ -164,6 +164,11 @@ public sealed partial class ExtractionService
         foreach (var draft in drafts)
         {
             var old = previous.GetValueOrDefault(draft.Id);
+            if (old is not null && retainedQuestions?.Contains(draft.Id) == true)
+            {
+                result.Add(old);
+                continue;
+            }
             if (!Rules.Collected(draft) || old?.ItemDeleted == true)
             {
                 result.Add(new(draft, old?.ItemId, old?.ItemDeleted ?? false, []));

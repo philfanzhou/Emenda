@@ -94,8 +94,8 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(result.Questions.Single().ItemId, revised.Question!.ItemId);
         Assert.Equal("Rechecked answer", revised.Question.Question.Evidence);
         var reanalysis = await Data<ExtractionReanalysisView>(await admin.PostAsJsonAsync($"/admin/api/extractions/{job.Id}/reanalyze",
-            new ExtractionReanalysisRequest(Guid.NewGuid(), revised.Version, ExtractionHostFixture.ControlledAnalysis.NothingToChange, [2])));
-        Assert.Equal(revised.Version, reanalysis.Version);
+            new ExtractionReanalysisRequest(Guid.NewGuid(), revised.Version, "", [2])));
+        Assert.Equal(revised.Version + 1, reanalysis.Version);
         var history = await admin.GetAsync($"/admin/api/extractions/{job.Id}/versions/1");
         Assert.Equal(HttpStatusCode.Gone, history.StatusCode);
         Assert.Contains("version_retired", await history.Content.ReadAsStringAsync());
@@ -441,7 +441,7 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
         public const string NothingToChange = "没有要改的";
 
         public Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default) =>
-            Task.FromResult(new QuestionAnalysisResult("controlled-test-model", request.Revision?.Instruction.EndsWith(NothingToChange) == true ? [] :
+            Task.FromResult(new QuestionAnalysisResult("controlled-test-model",
                 request.Revision?.Instruction.EndsWith(AdjustAnswer) == true ? [request.Revision.Questions.Single() with { Evidence = "Rechecked answer" }] : [new ExtractionQuestionDraft
             {
                 Subject = 2, Statement = "1 + 1 = ?", StudentAnswer = "3", ReferenceAnswer = "2",
