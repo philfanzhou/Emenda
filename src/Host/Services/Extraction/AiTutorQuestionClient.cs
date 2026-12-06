@@ -53,6 +53,7 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
                     request.ExtractionJobId, requestId, (int)response.StatusCode, upstreamCode);
                 throw response.StatusCode switch
                 {
+                    HttpStatusCode.BadRequest when upstreamCode == "INVALID_ANALYSIS_REQUEST" => new ExtractionException("invalid_analysis_request", 400),
                     HttpStatusCode.RequestEntityTooLarge => new ExtractionException("analysis_request_too_large", 413),
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new ExtractionException("analysis_credentials_rejected", 503),
                     HttpStatusCode.TooManyRequests => new ExtractionException("analysis_rate_limited", 503),
@@ -103,7 +104,7 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
             if (request.Revision is not null && result!.Questions.Any(q => q.Id != Guid.Empty && !request.Revision.Questions.Any(c => c.Id == q.Id)))
                 throw new ExtractionException("invalid_analysis_response", 502);
             // Collection on request answers a revision hint; an automatic analysis never sets it.
-            return request.Revision is not null ? result!
+            return request.Revision is { } revision && (revision.Scope != "worksheet" || revision.Instruction.Length > 0) ? result!
                 : result! with { Questions = result.Questions.Select(q => q with { IncludedByRequest = false }).ToList() };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -132,8 +133,9 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
             throw new ExtractionException("analysis_request_too_large", 413);
         if (request.Revision is { } revision)
         {
-            if (string.IsNullOrWhiteSpace(revision.Instruction) || revision.Instruction.Length > 4000
-                || revision.Scope is not ("questions" or "regions" or "all") || revision.Questions is null)
+            if (revision.Instruction is null || revision.Instruction.Length > 4000
+                || (revision.Scope == "worksheet" ? revision.Questions?.Count != 0 : string.IsNullOrWhiteSpace(revision.Instruction))
+                || revision.Scope is not ("questions" or "regions" or "all" or "worksheet") || revision.Questions is null)
                 throw new ExtractionException("invalid_analysis_request");
             var originals = request.Images.Select(i => new ExtractionSource(i.SourceId, "", "image/jpeg", 0, "", i.Width, i.Height, null)).ToList();
             Rules.ValidateQuestions(revision.Questions, originals, automatic: false);

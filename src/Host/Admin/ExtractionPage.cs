@@ -113,7 +113,7 @@ summary { padding:7px 0; }
   }
   function date(value) { return new Date(value).toLocaleString('zh-CN', { hour12:false }); }
   function jobUrl(id) { return ROOT + '/' + encodeURIComponent(id); }
-  function isActive(job) { return ['Staging','Queued','Running'].includes(job.status); }
+  function isActive(job) { return ['Staging','Queued','Running'].includes(job.status) || ['Queued','Running'].includes(job.reanalysisStatus); }
   function showLogin(text) {
     if ($('imagePreview').open) $('imagePreview').close();
     $('who').textContent = '';
@@ -225,6 +225,11 @@ summary { padding:7px 0; }
   }
   function groupLabel(question, index) { return '列表第 ' + (index + 1) + ' 组 · UUID ' + question.id; }
   function statusBadge(job) {
+    if (job.status === 'Succeeded' && job.reanalysisStatus) {
+      const scope = job.reanalysisScope === 'question' ? '单题修改' : '整卷重新分析';
+      const status = {Queued:'已排队', Running:'进行中', Succeeded:'已完成', Failed:'失败，已保留原结果'};
+      return node('span', scope + (status[job.reanalysisStatus] || job.reanalysisStatus), 'pill ' + job.reanalysisStatus);
+    }
     return node('span', statusNames[job.status] || job.status, 'pill ' + job.status);
   }
   function renderJob() {
@@ -246,7 +251,7 @@ summary { padding:7px 0; }
       retry.disabled = job.version !== 0;
       head.append(node('p', '失败原因：' + (job.errorCode || '原因未知') + ' · 已尝试 ' + job.attempt + ' 次', 'notice error'), retry);
     }
-    if (job.status === 'Succeeded')
+    if (job.status === 'Succeeded' && !isActive(job))
       head.append(analysisEnabled ? hintPanel(job) : node('p', '当前部署未启用 AI 分析，可继续查阅已保存的结果。', 'muted'));
     root.append(head);
     const tabs = node('div', null, 'tabs');
@@ -339,7 +344,7 @@ summary { padding:7px 0; }
     text.append(node('h4', '题干'), node('p', q.statement, 'read-text'), answers,
       node('h4', '判断证据'), node('p', q.evidence || '未记录', 'read-text'), node('h4', '解题过程'), node('p', q.explanation || '未记录', 'read-text'));
     evidence.append(crops, text); article.append(evidence, identifiers); root.append(article);
-    if (analysisEnabled && state.job.status === 'Succeeded' && view.itemId && !view.itemDeleted)
+    if (analysisEnabled && state.job.status === 'Succeeded' && !isActive(state.job) && view.itemId && !view.itemDeleted)
       addPendingHint(article, state.job, view);
   }
   const hintRequests = new Map();
@@ -355,20 +360,24 @@ summary { padding:7px 0; }
   function hintPanel(job, view) {
     const panel = node('details', null, 'hint'), form = node('form');
     const title = view ? '修改这道题' : '重新分析';
-    const label = node('label', view ? '希望 AI 怎样调整这道题？' : '希望 AI 结合哪些信息重新分析这次上传？');
-    const input = node('textarea'), submit = node('button', view ? '调整题目' : '开始分析', 'primary');
-    const status = node('p');
+    const input = view ? node('textarea') : null;
+    const submit = node('button', view ? '调整题目' : '开始分析', 'primary'), status = node('p');
     status.setAttribute('role', 'status');
-    input.maxLength = 2000; input.required = true;
-    input.placeholder = view ? '例如：解答延续到第二页，请补上最后一行。' : '例如：第二页下方还有一道应用题，请重新核对。';
-    const url = jobUrl(job.id) + (view ? '/questions/' + view.question.id + '/adjust' : '/reanalyze');
-    const previous = hintRequests.get(url);
-    if (previous?.expectedVersion === job.version) input.value = previous.instruction;
-    label.append(input); form.append(label, submit, status); panel.append(node('summary', title), form);
+    const url = jobUrl(job.id) + (view ? '/questions/' + view.question.id + '/adjustment-requests' : '/reanalysis-requests');
+    if (input) {
+      const label = node('label', '希望 AI 怎样调整这道题？');
+      input.maxLength = 2000; input.required = true;
+      input.placeholder = '例如：学生写的是 7，请核对判定。';
+      const previous = hintRequests.get(url);
+      if (previous?.expectedVersion === job.version) input.value = previous.instruction;
+      label.append(input); form.append(label);
+    } else form.append(node('p', '使用原图重新分析整卷，保留已确认记录。'));
+    form.append(submit, status); panel.append(node('summary', title), form);
     form.onsubmit = async event => {
       event.preventDefault();
-      const instruction = input.value.trim();
-      if (state.busy || !instruction) { if (!instruction) { status.textContent = '请填写提示后再提交。'; input.focus(); } return; }
+      const instruction = input?.value.trim() || '';
+      if (state.busy) return;
+      if (input && !instruction) { status.textContent = '请填写修改说明。'; input.focus(); return; }
       let payload = hintRequests.get(url);
       if (!payload || payload.expectedVersion !== job.version || payload.instruction !== instruction) {
         payload = {requestKey:uuid(), expectedVersion:job.version, instruction,
@@ -376,18 +385,18 @@ summary { padding:7px 0; }
         hintRequests.set(url, payload);
       }
       state.loading++; state.busy = true; $('detail').inert = true;
-      status.textContent = 'AI 正在分析…';
+      status.textContent = '正在提交…';
       let accepted = false;
       try {
-        const result = await write('POST', url, payload, 31 * 60 * 1000);
-        accepted = true;
+        await write('POST', url, payload);
+        accepted = true; hintRequests.delete(url);
         const {data} = await request(jobUrl(job.id));
-        hintRequests.delete(url); acceptJob(data); renderJob();
-        notice('message', '分析完成。' + (result.data.version === job.version ? '题目没有变化。' : '当前版本 v' + data.version + '。'));
+        acceptJob(data); renderJob(); startPolling();
+        notice('message', '分析请求已受理。');
       } catch (error) {
         if (accepted || error.status === 409) {
           submit.disabled = true;
-          status.textContent = accepted ? '分析已完成，读取结果失败。请点“查询最新状态”。' : '任务版本或审核状态已变化，请点“查询最新状态”后核对。';
+          status.textContent = accepted ? '请求已受理，读取状态失败。请点“查询最新状态”。' : '任务版本或审核状态已变化，请点“查询最新状态”后核对。';
         } else if (error.message === 'clarification_required' || error.message === 'adjustment_out_of_scope') {
           status.textContent = '请具体说明是哪一页、哪一道题需要调整，再提交提示。';
         } else {
