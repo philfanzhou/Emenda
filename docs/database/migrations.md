@@ -390,3 +390,7 @@ signs them, so the operator removes that prefix from the bucket once the archive
 Down raises `conversation_collection_retirement_irreversible`; v31 is forward-only like v26-v30. The strict classifier
 expects the conversation tables, column, default, indexes and constraints only from v18 to v30
 (`ConversationRemovalSchema.Present`). Regression coverage: `ConversationRemovalPostgresTests`.
+
+## Final withdrawal receipt (v34)
+
+A final withdrawal stores its response identifiers in the immutable deletion receipt. An identical retry by the owning caller can finish cleanup and recover its response after the upload has closed. Existing deletion receipts retain a null value.

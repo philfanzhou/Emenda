@@ -343,7 +343,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
         Assert.True(receipt.GetProperty("success").GetBoolean());
         var data = receipt.GetProperty("data");
-        Assert.Equal(new[] { "jobId", "studentId", "questionId", "itemId", "version", "cleanupComplete" },
+        Assert.Equal(new[] { "jobId", "studentId", "questionId", "itemId", "version", "cleanupComplete", "jobDeleted" },
             data.EnumerateObject().Select(p => p.Name));
         Assert.Equal((job.Id, job.StudentId, target.Question.Id, target.ItemId.Value, job.Version + 1, true),
             (data.GetProperty("jobId").GetGuid(), data.GetProperty("studentId").GetString(), data.GetProperty("questionId").GetGuid(),

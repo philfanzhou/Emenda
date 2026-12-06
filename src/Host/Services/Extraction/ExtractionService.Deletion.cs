@@ -40,7 +40,21 @@ public sealed partial class ExtractionService
         await LockAsync(db, job.Id.ToString(), ct);
     }
 
-    private async Task DeleteJobRowsAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct)
+    private async Task<bool> FinishIfReviewedAsync(MistakeDbContext db, ExtractionJobEntity job,
+        CancellationToken ct, ExtractionMistakeRemovalView? finalRemoval = null)
+    {
+        var pending = from question in db.ExtractionQuestions
+                      join item in db.MistakeItems on question.ItemId equals item.Id
+                      where question.JobId == job.Id && question.Active && item.ReviewStatus == (int)ReviewStatus.PendingReview
+                      select item.Id;
+        if (await pending.AnyAsync(ct)) return false;
+        await InventoryObjectsAsync(db, job.Id, ct);
+        await DeleteJobRowsAsync(db, job, ct, finalRemoval);
+        return true;
+    }
+
+    private async Task DeleteJobRowsAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct,
+        ExtractionMistakeRemovalView? finalRemoval = null)
     {
         var id = job.Id;
         var sourceId = $"extract:{id:N}";
@@ -83,9 +97,9 @@ public sealed partial class ExtractionService
 
         // Issue the insert outside SaveChanges' savepoint: the row guards compare xmin to the top-level transaction.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO public.extraction_deletion(job_id,admission_hash,source_binding_hash,owner_hash,deleted_at,deleted_mistakes,retained_confirmed)
+            INSERT INTO public.extraction_deletion(job_id,admission_hash,source_binding_hash,owner_hash,deleted_at,deleted_mistakes,retained_confirmed,final_removal)
             VALUES ({id},{job.PayloadHash},{SourceBindingHash(job.Caller, job.SourceKey)},
-                {Payload.HashJson(job.Caller)},{now},{deleted.Length},{retained.Count})
+                {Payload.HashJson(job.Caller)},{now},{deleted.Length},{retained.Count},{(finalRemoval == null ? null : Payload.Serialize(finalRemoval))}::jsonb)
             """, ct);
         await db.ExtractionProposals.Where(r => r.JobId == id).ExecuteDeleteAsync(ct);
         await db.ExtractionSupplements.Where(r => r.JobId == id).ExecuteDeleteAsync(ct);

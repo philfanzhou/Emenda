@@ -20,7 +20,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
     private static readonly ExtractionAccess Caller = new("removal-tests", "learner");
 
     [Fact]
-    public async Task RemovesOnePendingMultipartMistake_ReclaimsItsOwnFiles_AndKeepsEverythingElse()
+    public async Task RemovingLastPendingMultipartMistake_ClosesJobAndPreservesConfirmedCrops()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
         var service = Service(db);
@@ -52,14 +52,10 @@ public sealed class ExtractionMistakeRemovalPostgresTests
 
         var receipt = await service.RemoveMistakeAsync(Caller, job.Id, q12.Question.Id, request);
 
-        Assert.Equal(new ExtractionMistakeRemovalView(job.Id, "student", q12.Question.Id, item, before.Version + 1, true), receipt);
-        var after = await service.GetAsync(Caller, job.Id);
-        Assert.Equal(receipt.Version, after.Version);
-        Assert.Equal(JsonSerializer.Serialize(before.Questions.Where(q => q.Question.Id == q13.Question.Id)),
-            JsonSerializer.Serialize(after.Questions));
-        Assert.Equal(job.Sources.Select(s => s.Id), after.Sources.Select(s => s.Id));
-        foreach (var source in job.Sources) Assert.True(await db.Files.ObjectExistsAsync(source.Path), "originals are retained");
-        foreach (var crop in after.Questions.Single().Images) Assert.True(await db.Files.ObjectExistsAsync(crop.Path));
+        Assert.Equal(new ExtractionMistakeRemovalView(job.Id, "student", q12.Question.Id, item, before.Version + 1, true, true), receipt);
+        Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(Caller, job.Id))).Status);
+        foreach (var source in job.Sources) Assert.False(await db.Files.ObjectExistsAsync(source.Path));
+        foreach (var crop in q13.Images) Assert.True(await db.Files.ObjectExistsAsync(crop.Path));
         foreach (var path in owned.SelectMany(p => ThumbnailHelper.GetAllThumbnailPaths(p).Prepend(p)))
             Assert.False(await db.Files.ObjectExistsAsync(path), path);
         await using (var check = db.CreateContext())
@@ -75,10 +71,38 @@ public sealed class ExtractionMistakeRemovalPostgresTests
 
         // A lost response is retried with the same body; the inspected version still identifies this removal.
         Assert.Equal(receipt, await service.RemoveMistakeAsync(Caller, job.Id, q12.Question.Id, request));
-        Assert.Equal(receipt.Version, (await service.GetAsync(Caller, job.Id)).Version);
+        var foreign = await Assert.ThrowsAsync<ExtractionException>(() =>
+            service.RemoveMistakeAsync(new("foreign", "learner"), job.Id, q12.Question.Id, request));
+        Assert.Equal(404, foreign.Status);
         var again = await Assert.ThrowsAsync<ExtractionException>(() => service.RemoveMistakeAsync(Caller, job.Id,
             q12.Question.Id, request with { ExpectedVersion = receipt.Version }));
-        Assert.Equal((409, "item_binding_conflict"), (again.Status, again.Code));
+        Assert.Equal((404, "not_found"), (again.Status, again.Code));
+    }
+
+    [Fact]
+    public async Task RemovingEveryItem_ReplaysFinalReceiptAfterOriginalCleanupFails()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var service = Service(db);
+        var job = await Completed(service);
+        var first = job.Questions[0];
+        var remaining = await service.RemoveMistakeAsync(Caller, job.Id, first.Question.Id,
+            new(job.Version, first.ItemId!.Value, (int)ReviewStatus.PendingReview));
+        Assert.False(remaining.JobDeleted);
+        var last = job.Questions[1];
+        var request = new ExtractionMistakeRemovalRequest(remaining.Version, last.ItemId!.Value, (int)ReviewStatus.PendingReview);
+        var original = job.Sources[0].Path;
+        db.Oss.Setup(o => o.DeleteIfExistsAsync(original)).ReturnsAsync(false);
+        var error = await Assert.ThrowsAsync<ExtractionException>(() => service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request));
+        Assert.Equal("cleanup_pending", error.Code);
+        db.Oss.Setup(o => o.DeleteIfExistsAsync(original)).Returns((string path) => ((IOssService)db.Files).DeleteIfExistsAsync(path));
+        var receipt = await service.RemoveMistakeAsync(Caller, job.Id, last.Question.Id, request);
+        Assert.True(receipt.JobDeleted && receipt.CleanupComplete);
+        Assert.False(await db.Files.ObjectExistsAsync(original));
+        await using var check = db.CreateContext();
+        Assert.False(await check.MistakeItems.AnyAsync());
+        Assert.False(await check.ExtractionJobs.AnyAsync());
+        Assert.False(await check.ExtractionObjects.AnyAsync());
     }
 
     [Fact]
@@ -176,7 +200,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
     public async Task UnknownJudgmentPublishedWithoutCrops_GetsItsItemOnlyWhenASnapshotIsRebuilt()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
-        var service = Service(db, new Analyzer { Unknown13 = true });
+        var service = Service(db, new Analyzer { Unknown13 = true, IncludeThird = true });
         var job = await Completed(service);
         var (q12, q13) = (job.Questions[0], job.Questions[1]);
         // Before unknown judgments were collected, question 13 was published with neither an item nor crops.
@@ -185,9 +209,9 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         // A removal republishes question 13 as it is, so it cannot create an item without crops.
         var removed = await service.RemoveMistakeAsync(Caller, job.Id, q12.Question.Id,
             new(job.Version, q12.ItemId!.Value, (int)ReviewStatus.PendingReview));
-        var after = Assert.Single((await service.GetAsync(Caller, job.Id)).Questions);
+        var after = (await service.GetAsync(Caller, job.Id)).Questions.Single(q => q.Question.Id == q13.Question.Id);
         Assert.Equal((q13.Question.Id, (Guid?)null), (after.Question.Id, after.ItemId));
-        await using (var context = db.CreateContext()) Assert.False(await context.MistakeItems.AnyAsync());
+        await using (var context = db.CreateContext()) Assert.False(await context.MistakeItems.AnyAsync(i => i.Id == q13.ItemId));
 
         // Rebuilding the snapshot crops it and creates its pending item.
         var revised = await db.AdoptQuestionAsync(service, Caller, job.Id, q13.Question.Id,
@@ -196,7 +220,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         Assert.NotNull(collected.ItemId);
         Assert.True(await db.Files.ObjectExistsAsync(Assert.Single(collected.Images).Path));
         await using var check = db.CreateContext();
-        var item = await check.MistakeItems.SingleAsync();
+        var item = await check.MistakeItems.SingleAsync(i => i.Id == collected.ItemId);
         Assert.Equal((collected.ItemId, (int)ReviewStatus.PendingReview), (item.Id, item.ReviewStatus));
         Assert.Equal(collected.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
     }
@@ -205,7 +229,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
     public async Task UnknownJudgmentWhoseItemWasRejectedForIt_IsReopenedOnlyWhenASnapshotIsRebuilt()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
-        var service = Service(db, new Analyzer { Unknown13 = true });
+        var service = Service(db, new Analyzer { Unknown13 = true, IncludeThird = true });
         var job = await Completed(service);
         var (q12, q13) = (job.Questions[0], job.Questions[1]);
         // Before unknown judgments were collected, changing question 13 to unknown rejected its item and dropped its crops.
@@ -214,16 +238,16 @@ public sealed class ExtractionMistakeRemovalPostgresTests
         var removed = await service.RemoveMistakeAsync(Caller, job.Id, q12.Question.Id,
             new(job.Version, q12.ItemId!.Value, (int)ReviewStatus.PendingReview));
         await using (var context = db.CreateContext())
-            Assert.Equal((int)ReviewStatus.Rejected, (await context.MistakeItems.SingleAsync()).ReviewStatus);
+            Assert.Equal((int)ReviewStatus.Rejected, (await context.MistakeItems.SingleAsync(i => i.Id == q13.ItemId)).ReviewStatus);
 
         // A rebuild that leaves question 13 unchanged still crops it and reopens the same item for review.
-        var unchanged = Assert.Single((await service.GetAsync(Caller, job.Id)).Questions).Question;
+        var unchanged = (await service.GetAsync(Caller, job.Id)).Questions.Single(q => q.Question.Id == q13.Question.Id).Question;
         var rebuilt = await db.AdoptWorksheetAsync(service, Caller, job.Id, new(Guid.NewGuid(), removed.Version, "重建", [unchanged]));
         var view = Assert.Single(rebuilt.Questions);
         Assert.Equal(q13.ItemId, view.ItemId);
         Assert.True(await db.Files.ObjectExistsAsync(Assert.Single(view.Images).Path));
         await using var check = db.CreateContext();
-        var item = await check.MistakeItems.SingleAsync();
+        var item = await check.MistakeItems.SingleAsync(i => i.Id == q13.ItemId);
         Assert.Equal(((int)ReviewStatus.PendingReview, (DateTimeOffset?)null), (item.ReviewStatus, item.ReviewedAt));
         Assert.Equal(view.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
     }
@@ -317,6 +341,7 @@ public sealed class ExtractionMistakeRemovalPostgresTests
     {
         /// <summary>Judges question 13 unknown: the answer could not be read.</summary>
         public bool Unknown13 { get; init; }
+        public bool IncludeThird { get; init; }
 
         public Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default)
         {
@@ -326,7 +351,9 @@ public sealed class ExtractionMistakeRemovalPostgresTests
                 Regions = [new(request.Images[page].SourceId, 0, 0, 1, .5)] };
             var q13 = Question("13", 1);
             if (Unknown13) q13 = q13 with { Outcome = "unknown", StudentAnswer = null, Evidence = "" };
-            return Task.FromResult(new QuestionAnalysisResult("controlled", [Question("12", 0), q13]));
+            var questions = new List<ExtractionQuestionDraft> { Question("12", 0), q13 };
+            if (IncludeThird) questions.Add(Question("14", 0) with { Regions = [new(request.Images[0].SourceId, 0, .5, 1, 1)] });
+            return Task.FromResult(new QuestionAnalysisResult("controlled", questions));
         }
     }
 

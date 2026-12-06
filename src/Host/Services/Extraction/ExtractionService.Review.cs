@@ -48,20 +48,8 @@ public sealed partial class ExtractionService
                 version = job.Version, actor = reviewer, returnReason = request.ReturnReason });
             await db.SaveChangesAsync(ct);
         }
-        var deleted = false;
-        if (request.ReviewStatus == (int)ReviewStatus.Confirmed)
-        {
-            var ids = snapshot.Questions.Where(q => !q.ItemDeleted && Rules.Collected(q.Question))
-                .Select(q => q.ItemId).ToArray();
-            var confirmed = await db.MistakeItems.CountAsync(i => ids.Contains(i.Id)
-                && i.ReviewStatus == (int)ReviewStatus.Confirmed, ct);
-            if (confirmed == ids.Length)
-            {
-                await InventoryObjectsAsync(db, id, ct);
-                await DeleteJobRowsAsync(db, job, ct);
-                deleted = true;
-            }
-        }
+        var deleted = request.ReviewStatus == (int)ReviewStatus.Confirmed &&
+            await FinishIfReviewedAsync(db, job, ct);
         await transaction.CommitAsync(ct);
         return new ReviewMistakeItemResponse { Success = true, JobDeleted = deleted, StudentId = job.StudentId, SourceUploadId = $"extract:{job.Id:N}" };
     }
