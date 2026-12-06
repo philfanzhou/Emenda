@@ -21,7 +21,7 @@ public sealed class ExtractionSchemaPostgresTests
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,created_at) VALUES ({itemId},'existing',1,7,'source','[]'::jsonb,1,now())");
         var result = await DatabaseInitializer.UpgradeToTargetAsync(db);
         result.FromVersion.Should().Be(15);
-        result.ToVersion.Should().Be(34);
+        result.ToVersion.Should().Be(35);
         (await db.MistakeItems.SingleAsync()).Id.Should().Be(itemId);
         (await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded.Should().BeFalse();
         (await db.Database.GetAppliedMigrationsAsync()).Should().Contain("20261116000000_AddExtractions");
@@ -42,11 +42,11 @@ public sealed class ExtractionSchemaPostgresTests
             VALUES ({job.Id},{job.Caller},{job.StudentId},{job.Grade},{job.SourceKey},{job.PayloadHash},{job.Status},
                 {job.SourcesJson}::jsonb,{job.CreatedAt},{job.UpdatedAt})
             """);
-        db.ExtractionRevisions.Add(receipt);
+        await ExtractionJobFixture.InsertRevisionAsync(db, receipt);
         await db.SaveChangesAsync();
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         upgraded.FromVersion.Should().Be(16);
-        upgraded.ToVersion.Should().Be(34);
+        upgraded.ToVersion.Should().Be(35);
         db.ChangeTracker.Clear();
         (await db.ExtractionJobs.SingleAsync()).SourcesJson.Should().Contain("original-digest");
         (await db.ExtractionRevisions.SingleAsync()).RequestKey.Should().Be(receipt.RequestKey);

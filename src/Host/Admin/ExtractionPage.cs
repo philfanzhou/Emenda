@@ -74,7 +74,7 @@ summary { padding:7px 0; }
   const ROOT = '/admin/api/extractions';
   const analysisEnabled = {{(analysisEnabled ? "true" : "false")}};
   const MAX_POLLS = 60;
-  const statusNames = { Staging:'原图校验中', Queued:'排队中', Running:'识别与判错中', Succeeded:'处理完成', Failed:'处理失败' };
+  const statusNames = { Staging:'原图校验中', Queued:'排队中', Running:'识别与判错中', Succeeded:'处理完成', Archived:'已归档', Failed:'处理失败' };
   const outcomeNames = { correct:'正确', incorrect:'错误', unknown:'无法判断' };
   const state = { authenticated:false, job:null, loading:0, pollEpoch:0, pollTimer:null, pollCount:0, polling:false, busy:false, section:'判题结果', questionId:null, retryKeys:new Map() };
   const jobId = '{{jobId:D}}';
@@ -245,6 +245,7 @@ summary { padding:7px 0; }
     actions.append(button(isActive(job) ? '检查状态并继续轮询' : '查询最新状态', () => refreshCurrent(true)));
     if (isActive(job)) actions.append(button('暂停轮询', () => { stopPolling(); renderPollLabel(); }));
     bar.append(title, actions); head.append(bar, node('p', job.grade + ' 年级 · ' + date(job.createdAt) + ' 创建 · 当前版本 v' + job.version, 'muted'));
+    if (job.archivedAt) head.append(node('p', '归档时间：' + date(job.archivedAt), 'muted'));
     if (isActive(job)) { const label = node('p', pollLabel(), 'muted'); label.id = 'pollLabel'; head.append(label); }
     if (job.status === 'Failed') {
       const retry = button('重试', retryJob);
@@ -255,7 +256,7 @@ summary { padding:7px 0; }
       head.append(analysisEnabled ? hintPanel(job) : node('p', '当前部署未启用 AI 分析，可继续查阅已保存的结果。', 'muted'));
     root.append(head);
     const tabs = node('div', null, 'tabs');
-    for (const [name, suffix] of [['判题结果',''],['保留原图',' · ' + job.sources.length],['版本历史',' · ' + job.versions.length],['任务信息','']]) {
+    for (const [name, suffix] of [['判题结果',''],['保留原图',' · ' + job.sources.length],['撤回记录',' · ' + (job.withdrawals || []).length],['版本历史',' · ' + job.versions.length],['任务信息','']]) {
       const control = button(name + suffix, () => { state.section = name; renderJob(); });
       control.setAttribute('aria-pressed', String(name === state.section)); tabs.append(control);
     }
@@ -263,6 +264,13 @@ summary { padding:7px 0; }
     const body = node('div', null, 'section-body');
     switch (state.section) {
       case '保留原图': renderSources(body, job); break;
+      case '撤回记录':
+        if (!job.withdrawals?.length) body.append(node('p', '暂无撤回记录。', 'empty'));
+        (job.withdrawals || []).forEach((entry, index) => {
+          body.append(node('p', date(entry.createdAt) + ' · ' + entry.actor + ' 撤回 · 撤回前版本 v' + entry.version));
+          renderQuestion(body, entry.previous, index, entry.version, true);
+        });
+        break;
       case '版本历史': renderHistory(body); break;
       case '任务信息':
         body.append(node('h3', '任务信息'), node('p', job.id, 'mono'), node('p', '最近更新：' + date(job.updatedAt) + ' · 第 ' + job.attempt + ' 次尝试', 'muted'));
@@ -314,7 +322,7 @@ summary { padding:7px 0; }
     } catch (error) { notice('message', '未能确认重试结果：' + error.message + '。请先查询最新状态。', 'error'); }
     finally { state.busy = false; renderJob(); startPolling(); }
   }
-  function renderQuestion(root, view, index, version) {
+  function renderQuestion(root, view, index, version, withdrawn = false) {
     const q = view.question, article = node('article', null, 'question');
     const heading = node('div', null, 'spread'), title = node('div', null, 'row');
     title.append(node('h2', '第 ' + (index + 1) + ' 组'), node('span', outcomeNames[q.outcome], 'pill ' + q.outcome));
@@ -344,7 +352,7 @@ summary { padding:7px 0; }
     text.append(node('h4', '题干'), node('p', q.statement, 'read-text'), answers,
       node('h4', '判断证据'), node('p', q.evidence || '未记录', 'read-text'), node('h4', '解题过程'), node('p', q.explanation || '未记录', 'read-text'));
     evidence.append(crops, text); article.append(evidence, identifiers); root.append(article);
-    if (analysisEnabled && state.job.status === 'Succeeded' && !isActive(state.job) && view.itemId && !view.itemDeleted)
+    if (!withdrawn && analysisEnabled && state.job.status === 'Succeeded' && !isActive(state.job) && view.itemId && !view.itemDeleted)
       addPendingHint(article, state.job, view);
   }
   const hintRequests = new Map();

@@ -21,13 +21,8 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(ImageVariantSchema.Migration);
         var liveJob = Guid.NewGuid();
         var deletedJob = Guid.NewGuid();
-        ExtractionJobFixture.AddSucceededJob(db, liveJob, "caller:school");
-        db.ExtractionDeletions.Add(new()
-        {
-            JobId = deletedJob, AdmissionHash = new string('a', 64), SourceBindingHash = new string('b', 64),
-            OwnerHash = ExtractionCallerRecoveryPostgresTests.OwnerHash("school"),
-            DeletedAt = DateTimeOffset.UtcNow, RetainedConfirmed = 1
-        });
+        await ExtractionJobFixture.InsertJobAsync(db, liveJob, "caller:school");
+        await ExtractionJobFixture.InsertReceiptAsync(db, deletedJob, ExtractionCallerRecoveryPostgresTests.OwnerHash("school"));
         await db.SaveChangesAsync();
 
         var crop = $"mistakes/extractions/{liveJob:N}/retained/crop.png";
@@ -50,7 +45,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         // removes conversation mistakes.
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(23, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
         Assert.Equal(updatedAt, await UpdatedAtAsync(db, conversation.Id));
 
         using (var row = await ReadAsync(db, extraction.Id))

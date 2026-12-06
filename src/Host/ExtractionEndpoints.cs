@@ -91,7 +91,13 @@ public static partial class ExtractionEndpoints
             group.MapGet("/{id:guid}/summary", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
                 Ok(ResultSummary.From(await service.GetAsync(Access(http, false), id, ct), images)));
         }
-        if (administrator) MapOperations(group, administrator: true);
+        if (administrator)
+        {
+            MapOperations(group, administrator: true);
+            group.MapGet("/{id:guid}/withdrawals/{key:guid}/images/{index:int}", async (HttpContext http, Guid id,
+                Guid key, int index, string? size, ExtractionService service, CancellationToken ct) =>
+                Image(http, await service.ReadWithdrawalImageAsync(Access(http, true), id, key, index, size, ct)));
+        }
         group.MapGet("/retained/{itemId:guid}/images/{index:int}",
             async (HttpContext http, Guid itemId, int index, string? size, ExtractionService service, CancellationToken ct) =>
                 Image(http, await service.ReadRetainedCropAsync(Access(http, administrator), itemId, index, size, ct)));

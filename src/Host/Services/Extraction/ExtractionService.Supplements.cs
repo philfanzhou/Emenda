@@ -175,7 +175,7 @@ public sealed partial class ExtractionService
         Guid supplementId, CancellationToken ct = default)
     {
         await using var db = Open();
-        await FindAsync(db, access, id, ct);
+        await FindAsync(db, access, id, ct, readArchived: true);
         var row = await db.ExtractionSupplements.AsNoTracking().SingleOrDefaultAsync(r => r.Id == supplementId
             && r.JobId == id && r.QuestionId == questionId, ct) ?? throw new ExtractionException("not_found", 404);
         return SupplementView(row);

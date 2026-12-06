@@ -48,9 +48,9 @@ public sealed partial class ExtractionService
                 version = job.Version, actor = reviewer, returnReason = request.ReturnReason });
             await db.SaveChangesAsync(ct);
         }
-        var deleted = request.ReviewStatus == (int)ReviewStatus.Confirmed &&
-            await FinishIfReviewedAsync(db, job, ct);
+        var archived = request.ReviewStatus == (int)ReviewStatus.Confirmed &&
+            await ArchiveIfReviewedAsync(db, job, ct);
         await transaction.CommitAsync(ct);
-        return new ReviewMistakeItemResponse { Success = true, JobDeleted = deleted, StudentId = job.StudentId, SourceUploadId = $"extract:{job.Id:N}" };
+        return new ReviewMistakeItemResponse { Success = true, JobArchived = archived, StudentId = job.StudentId, SourceUploadId = $"extract:{job.Id:N}" };
     }
 }

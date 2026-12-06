@@ -11,7 +11,7 @@ namespace Emenda.Host;
 
 /// <summary>
 /// One authenticated read for every picture a mistake shows, at any display size. Extraction crops are
-/// read through the owning job (digest-verified) and legacy images directly; no storage URL is exposed.
+/// read from the authorized item’s own file references (digest-verified) and legacy images directly; no storage URL is exposed.
 /// </summary>
 public static class MistakeImageEndpoints
 {
@@ -31,10 +31,10 @@ public static class MistakeImageEndpoints
         http.Response.Headers.XContentTypeOptions = "nosniff";
         var caller = http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] as string;
         if (string.IsNullOrWhiteSpace(caller)) return Error("caller_required", 401);
-        return await ReadImageCoreAsync(new ExtractionAccess(caller, caller), id, index, size, db, oss, managed, extraction, loggers, ct);
+        return await ReadImageCoreAsync(id, index, size, db, oss, managed, extraction, loggers, ct);
     }
 
-    internal static async Task<IResult> ReadImageCoreAsync(ExtractionAccess access, Guid id, int index, string? size,
+    internal static async Task<IResult> ReadImageCoreAsync(Guid id, int index, string? size,
         MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
     {
         if (ImageVariants.Normalize(size) is not { } display) return Error("invalid_size", 400);
@@ -47,17 +47,7 @@ public static class MistakeImageEndpoints
             if (item.SourceKind == MistakeSource.Extraction)
             {
                 if (MistakeSource.ExtractionJobId(item) is not { } jobId) return Error("not_found", 404);
-                ExtractionJobView job;
-                try { job = await extraction.GetAsync(access, jobId, ct); }
-                catch (ExtractionException missing) when (missing.Status == 404)
-                {
-                    // A confirmed mistake outlives its deleted task; its crops are read from the retained archive.
-                    return File(await extraction.ReadRetainedCropAsync(access, id, index, display, ct));
-                }
-                var question = job.Questions.SingleOrDefault(q => q.ItemId == id && !q.ItemDeleted);
-                var crop = question?.Images.FindIndex(i => i.Path == path) ?? -1;
-                if (question is null || crop < 0) return Error("not_found", 404);
-                return File(await extraction.ReadCropAsync(access, jobId, question.Question.Id, job.Version, crop, display, ct));
+                return File(await extraction.ReadItemImageAsync(item, jobId, index, display, ct));
             }
             if (path.StartsWith(ManagedLegacyImageSchema.Prefix, StringComparison.Ordinal))
                 return await managed.ReadAsync(db, path, display, ct);

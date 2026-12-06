@@ -26,7 +26,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(ExtractionCallerRecoverySchema.Migration);
         var live = Guid.NewGuid();
         var deleted = Guid.NewGuid();
-        ExtractionJobFixture.AddSucceededJob(db, live, "caller:school");
+        await ExtractionJobFixture.InsertJobAsync(db, live, "caller:school");
         await db.SaveChangesAsync();
         var retainedCrop = $"mistakes/extractions/{deleted:N}/retained/crop.png";
         var retainedAnalysis = Analysis.Replace("\"sourceVersion\":3", $$"""
@@ -50,7 +50,7 @@ public sealed class UnifiedSourceContractionPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(25, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
         Assert.Equal(before, await UnifiedAsync(db, withConversation: true));
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM information_schema.columns WHERE table_schema='public' AND table_name='mistake_item'
@@ -96,7 +96,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         await using var db = database.CreateContext();
         await db.GetService<IMigrator>().MigrateAsync(ExtractionCallerRecoverySchema.Migration);
         var job = Guid.NewGuid();
-        ExtractionJobFixture.AddSucceededJob(db, job, "caller:school");
+        await ExtractionJobFixture.InsertJobAsync(db, job, "caller:school");
         await db.SaveChangesAsync();
         await PreUnifiedRows.InsertAsync(db, new(Item($"extract:{job:N}", 2, $"mistakes/extractions/{job:N}/retained/a.png"), Analysis),
             new(Item("", 1, "mistakes/conversation/o.jpg"), ConversationSource: """{"version":1,"statement":"s"}""", ConversationCaller: "school"));
@@ -124,7 +124,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         Assert.Contains("unified_mistake_contraction_irreversible", exception.ToString());
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(26, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
     }
 
     private static void AssertJson(string expected, string? actual)

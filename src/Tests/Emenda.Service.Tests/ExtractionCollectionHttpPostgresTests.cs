@@ -54,7 +54,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var neighbor = Q(job, "2");
         var source = Assert.Single(job.Sources);
         (await Withdraw(q5, job.Version)).EnsureSuccessStatusCode();
-        Assert.False(await files.ObjectExistsAsync(Assert.Single(q5.Images).Path));
+        Assert.True(await files.ObjectExistsAsync(Assert.Single(q5.Images).Path));
         job = await Check(6, "2");
         await Hint(job.Version, "第5题也是错题");
         job = await Check(6, "2", "5");
@@ -81,7 +81,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.False(correct.Question.IncludedByRequest);
         Assert.Null(correct.ItemId);
         Assert.Empty(correct.Images);
-        Assert.False(await files.ObjectExistsAsync(Assert.Single(q6.Images).Path));
+        Assert.True(await files.ObjectExistsAsync(Assert.Single(q6.Images).Path));
         await Hint(cancelled.Version, collect);
         var recollected = await Check(6, "2", "5", "6");
         var current = Q(recollected, "6");

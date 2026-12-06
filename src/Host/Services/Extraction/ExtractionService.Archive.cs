@@ -9,6 +9,22 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
+    private static async Task<bool> ArchiveIfReviewedAsync(MistakeDbContext db, ExtractionJobEntity job,
+        CancellationToken ct, Guid? requestKey = null)
+    {
+        var pending = from question in db.ExtractionQuestions
+                      join item in db.MistakeItems on question.ItemId equals item.Id
+                      where question.JobId == job.Id && question.Active && item.ReviewStatus == (int)ReviewStatus.PendingReview
+                      select item.Id;
+        if (await pending.AnyAsync(ct)) return false;
+        job.Status = "Archived";
+        job.UpdatedAt = await NowAsync(db, ct);
+        job.ArchivedAt = job.UpdatedAt;
+        job.ArchiveRequestKey = requestKey;
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
     /// <summary>
     /// A retained confirmed crop at a display size. The crop stays referenced after its task is deleted,
     /// so cleanup keeps it and its variants together; a missing variant is rendered from the verified file.
@@ -20,12 +36,36 @@ public sealed partial class ExtractionService
         if (index < 0) throw new ExtractionException("not_found", 404);
         await using var db = Open();
         var (item, jobId) = await RetainedItemAsync(db, access, itemId, ct);
-        if (index >= item.SourceRegions.Count) throw new ExtractionException("not_found", 404);
+        return await ReadItemImageAsync(item, jobId, index, display, ct);
+    }
+
+    // The caller has already authorized this item. Its own ordered regions and immutable object
+    // names (or historical retained-file manifest) identify the image without loading a task.
+    internal async Task<(byte[] Bytes, string ContentType)> ReadItemImageAsync(MistakeItemEntity item, Guid jobId,
+        int index, string display, CancellationToken ct)
+    {
+        if (index < 0 || index >= item.SourceRegions.Count) throw new ExtractionException("not_found", 404);
         var path = item.SourceRegions[index].SourceImagePath;
         if (!IsJobObjectPath(jobId, path)) throw new ExtractionException("not_found", 404);
         if (display == Emenda.Common.Oss.ImageVariants.Full) return await ReadRetainedFileAsync(item, jobId, path, ct);
         return (await VariantAsync(path, display, async token => (await ReadRetainedFileAsync(item, jobId, path, token)).Bytes, ct),
             Emenda.Common.Oss.ImageVariants.ContentType);
+    }
+
+    internal async Task<(byte[] Bytes, string ContentType)> ReadWithdrawalImageAsync(ExtractionAccess access, Guid jobId,
+        Guid requestKey, int index, string? size, CancellationToken ct)
+    {
+        RequireDeletionAccess(access);
+        var display = DisplaySize(size);
+        await using var db = Open();
+        var json = await db.ExtractionRevisions.Where(r => r.JobId == jobId && r.RequestKey == requestKey)
+            .Select(r => r.WithdrawalJson).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("not_found", 404);
+        var images = Payload.Read<ExtractionQuestionView>(json).Images;
+        if (index < 0 || index >= images.Count || !IsJobObjectPath(jobId, images[index].Path))
+            throw new ExtractionException("not_found", 404);
+        var crop = images[index];
+        if (display == Emenda.Common.Oss.ImageVariants.Full) return (await VerifiedCropAsync(crop, ct), "image/png");
+        return (await VariantAsync(crop.Path, display, token => VerifiedCropAsync(crop, token), ct), Emenda.Common.Oss.ImageVariants.ContentType);
     }
 
     private static async Task<(MistakeItemEntity Item, Guid JobId)> RetainedItemAsync(MistakeDbContext db,

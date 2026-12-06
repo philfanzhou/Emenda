@@ -25,8 +25,8 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(UnifiedMistakeSchema.Migration);
         // Callers are known from live tasks. The application escapes "+" in "a+b" as backslash-u002B, which is exactly
         // what plain concatenation yields for another valid caller whose literal name is "a", backslash, "u002Bb".
-        ExtractionJobFixture.AddSucceededJob(db, Guid.NewGuid(), "caller:school");
-        ExtractionJobFixture.AddSucceededJob(db, Guid.NewGuid(), "caller:a" + (char)92 + "u002Bb");
+        await ExtractionJobFixture.InsertJobAsync(db, Guid.NewGuid(), "caller:school");
+        await ExtractionJobFixture.InsertJobAsync(db, Guid.NewGuid(), "caller:a" + (char)92 + "u002Bb");
         await db.SaveChangesAsync();
         var extractionQuestionId = Guid.NewGuid();
         var school = await RetainedAsync(db, "school", extractionQuestionId);
@@ -46,7 +46,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(24, upgraded.FromVersion);
-        Assert.Equal(34, upgraded.ToVersion);
+        Assert.Equal(35, upgraded.ToVersion);
         var retained = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == school);
         Assert.Null(retained.QuestionId);
         Assert.Equal(extractionQuestionId, JsonSerializer.Deserialize<JsonElement>(retained.SourceDetail!).GetProperty("questionId").GetGuid());
@@ -77,11 +77,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
     private static async Task<Guid> RetainedAsync(MistakeDbContext db, string caller, Guid? questionId = null)
     {
         var job = Guid.NewGuid();
-        db.ExtractionDeletions.Add(new()
-        {
-            JobId = job, AdmissionHash = new string('a', 64), SourceBindingHash = new string('b', 64),
-            OwnerHash = OwnerHash(caller), DeletedAt = DateTimeOffset.UtcNow, RetainedConfirmed = 1
-        });
+        await ExtractionJobFixture.InsertReceiptAsync(db, job, OwnerHash(caller));
         var item = new MistakeItemEntity
         {
             Id = Guid.NewGuid(), QuestionId = questionId?.ToString("D"), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = $"extract:{job:N}", ReviewStatus = 2,

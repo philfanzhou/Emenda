@@ -6,7 +6,6 @@ using Emenda.Domain.Models;
 using Emenda.Domain.Services;
 using Emenda.Host.Services.Extraction;
 using Emenda.Service;
-using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host.Admin;
@@ -26,8 +25,7 @@ internal static class AdminMistakeEndpoints
             MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory logs, CancellationToken ct) =>
         {
             http.Response.Headers.XContentTypeOptions = "nosniff";
-            return MistakeImageEndpoints.ReadImageCoreAsync(new ExtractionAccess("admin", http.User.Identity?.Name ?? "admin", true),
-                id, index, size, db, oss, managed, extraction, logs, ct);
+            return MistakeImageEndpoints.ReadImageCoreAsync(id, index, size, db, oss, managed, extraction, logs, ct);
         });
         group.MapDelete("/{id:guid}", async (Guid id, IMistakeDomainService service) =>
         {

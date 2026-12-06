@@ -56,6 +56,13 @@ public sealed partial class ExtractionService
 
     private static string JobStoragePrefix(Guid id) => $"mistakes/extractions/{id:N}/";
 
+    private static Task<List<string>> WithdrawalPathsAsync(MistakeDbContext db, Guid jobId, CancellationToken ct) =>
+        db.Database.SqlQuery<string>($"""
+            SELECT DISTINCT image->>'path' AS "Value" FROM extraction_revision r,
+                jsonb_array_elements(r.withdrawal_json->'images') image
+            WHERE r.job_id={jobId} AND r.withdrawal_json IS NOT NULL
+            """).ToListAsync(ct);
+
     private async Task CollectJobAsync(Guid id, CancellationToken ct, string[]? requestedPaths = null)
     {
         await using var jobLock = await SerializeJobAsync(id, ct);
@@ -68,7 +75,7 @@ public sealed partial class ExtractionService
             (await db.ExtractionRevisions.AsNoTracking().SingleAsync(r => r.JobId == id && r.Version == job.Version, ct)).SnapshotJson);
         var itemIds = snapshot.Questions.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
         var existing = await db.MistakeItems.AsNoTracking().Where(i => itemIds.Contains(i.Id)).Select(i => i.Id).ToListAsync(ct);
-        if (job is not null && snapshot.Questions.Any(q => q.Images.Count > 0 && q.ItemId.HasValue && !existing.Contains(q.ItemId.Value)))
+        if (job is not null && job.Status != "Archived" && snapshot.Questions.Any(q => q.Images.Count > 0 && q.ItemId.HasValue && !existing.Contains(q.ItemId.Value)))
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await LockAsync(db, id.ToString(), ct);
@@ -81,6 +88,7 @@ public sealed partial class ExtractionService
         }
         var referenced = snapshot.Questions.SelectMany(q => q.Images).Select(i => i.Path)
             .Concat(job is null ? [] : SourceAndAnalysisPaths(job)).ToHashSet(StringComparer.Ordinal);
+        if (job is not null) referenced.UnionWith(await WithdrawalPathsAsync(db, id, ct));
         var prefix = JobStoragePrefix(id);
         var now = await NowAsync(db, ct);
         var eligible = db.ExtractionObjects.Where(o => o.JobId == id && (!o.Legacy || options.Value.CleanupLegacyObjects));

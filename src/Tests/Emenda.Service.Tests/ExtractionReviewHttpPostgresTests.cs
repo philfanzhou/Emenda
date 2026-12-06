@@ -63,7 +63,8 @@ public sealed class ExtractionReviewHttpPostgresTests
                 request.ReviewStatus, request.ReviewerId, rootCause = "Stale client value", request.ReturnReason });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         var receipt = await Data<JsonElement>(confirmed);
-        Assert.Equal(reviewStatus == 2, receipt.GetProperty("jobDeleted").GetBoolean());
+        Assert.False(receipt.GetProperty("jobDeleted").GetBoolean());
+        Assert.Equal(reviewStatus == 2, receipt.GetProperty("jobArchived").GetBoolean());
         Assert.True(receipt.GetProperty("success").GetBoolean());
         Assert.Equal("", receipt.GetProperty("errorMessage").GetString());
         Assert.Empty(receipt.GetProperty("removedImagePaths").EnumerateArray());
@@ -73,6 +74,8 @@ public sealed class ExtractionReviewHttpPostgresTests
         Assert.Equal(savedCause, item.GetProperty("rootCause").GetString());
         if (reviewStatus == 3)
         {
+            var visible = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
+            Assert.Equal("Succeeded", visible.Status);
             // The rejection reason is kept in the item's process log.
             await using var logs = database.CreateContext();
             Assert.Contains(await logs.ProcessLogs.IgnoreQueryFilters().Where(log => log.MistakeItemId == question.ItemId)
@@ -122,7 +125,7 @@ public sealed class ExtractionReviewHttpPostgresTests
             using var cleanup = factory.Services.CreateScope();
             await cleanup.ServiceProvider.GetRequiredService<ExtractionService>().RunCleanupAsync();
             var files = cleanup.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>();
-            foreach (var source in result.Sources) Assert.False(await files.ObjectExistsAsync(source.Path));
+            foreach (var source in result.Sources) Assert.True(await files.ObjectExistsAsync(source.Path));
             using var crop = await caller.GetAsync($"/api/mistakes/{question.ItemId}/images/0");
             Assert.Equal(HttpStatusCode.OK, crop.StatusCode);
         }

@@ -20,6 +20,8 @@ public sealed class ExtractionJobEntity
     [Column("candidate_json", TypeName = "jsonb")] public string? CandidateJson { get; set; }
     [Column("error_code")] public string? ErrorCode { get; set; }
     [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
+    [Column("archived_at")] public DateTimeOffset? ArchivedAt { get; set; }
+    [Column("archive_request_key")] public Guid? ArchiveRequestKey { get; set; }
     [Column("updated_at")] public DateTimeOffset UpdatedAt { get; set; }
     [Column("owner_id")] public Guid? OwnerId { get; set; }
     [Column("fence")] public long Fence { get; set; }

@@ -24,7 +24,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
                         q.Question.Statement, q.Question.StudentAnswer, q.Question.ReferenceAnswer,
                         q.Question.Explanation, q.Question.Evidence,
                         q.Images.Select((_, index) =>
-                            images.Crop(job.Id, q.Question.Id, job.Version, index, ImageVariants.Thumbnail)).ToArray(),
+                            images.Crop(job.Id, q, job.Version, index, ImageVariants.Thumbnail)).ToArray(),
                         q.Question.IncludedByRequest))
                     .ToArray();
                 return new ResultGroup(new ResultCounts(group.Key.Subject,

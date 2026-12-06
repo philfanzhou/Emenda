@@ -90,7 +90,7 @@ public sealed partial class ExtractionService
         ExtractionSource source;
         await using (var db = Open())
         {
-            var job = await FindAsync(db, access, id, ct);
+            var job = await FindAsync(db, access, id, ct, readArchived: true);
             source = Sources(job).SingleOrDefault(s => s.Id == sourceId) ?? throw new ExtractionException("not_found", 404);
         }
         if (display == ImageVariants.Full) return (await VerifiedSourceAsync(source, ct), source.ContentType);

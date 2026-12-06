@@ -167,7 +167,7 @@ public sealed partial class ExtractionService
     public async Task<List<ExtractionProposalView>> ListProposalsAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)
     {
         await using var db = Open();
-        await FindAsync(db, access, id, ct);
+        await FindAsync(db, access, id, ct, readArchived: true);
         return (await db.ExtractionProposals.AsNoTracking().Where(p => p.JobId == id && (p.Status == "Pending" || p.Status == "Generating"))
             .OrderByDescending(p => p.CreatedAt).ToListAsync(ct)).Select(ProposalView).ToList();
     }
@@ -175,7 +175,7 @@ public sealed partial class ExtractionService
     public async Task<ExtractionProposalView> GetProposalAsync(ExtractionAccess access, Guid id, Guid proposalId, CancellationToken ct = default)
     {
         await using var db = Open();
-        await FindAsync(db, access, id, ct);
+        await FindAsync(db, access, id, ct, readArchived: true);
         return ProposalView(await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix) && !p.Status.StartsWith(AdjustmentPrefix), ct)
             ?? throw new ExtractionException("not_found", 404));
     }

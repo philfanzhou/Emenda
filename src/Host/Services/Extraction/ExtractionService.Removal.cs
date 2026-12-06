@@ -23,17 +23,18 @@ public sealed partial class ExtractionService
         var hash = Payload.HashJson(new { operation = "remove_mistake", questionId, request });
         string studentId;
         int version;
-        bool deleted;
+        bool deleted = false;
+        bool jobArchived = false;
         await using (var jobLock = await SerializeJobAsync(id, ct))
         await using (var db = Open())
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var ownerHash = Payload.HashJson(Owner(access));
-            var archived = await db.ExtractionDeletions.Where(d => d.JobId == id && (access.Administrator || d.OwnerHash == ownerHash))
+            var historicalRemoval = await db.ExtractionDeletions.Where(d => d.JobId == id && (access.Administrator || d.OwnerHash == ownerHash))
                 .Select(d => d.FinalRemoval).SingleOrDefaultAsync(ct);
-            if (archived != null)
+            if (historicalRemoval != null)
             {
-                var receipt = Payload.Read<ExtractionMistakeRemovalView>(archived);
+                var receipt = Payload.Read<ExtractionMistakeRemovalView>(historicalRemoval);
                 if (receipt.QuestionId != questionId || receipt.ItemId != request.ItemId || receipt.Version - 1 != request.ExpectedVersion)
                     throw new ExtractionException("not_found", 404);
                 await ExpediteRemovalCleanupAsync(db, id, ct);
@@ -43,7 +44,9 @@ public sealed partial class ExtractionService
             }
             else
             {
-                var job = await FindAsync(db, access, id, ct);
+                var owner = Owner(access);
+                var job = await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Id == id && (access.Administrator || j.Caller == owner), ct)
+                    ?? throw new ExtractionException("not_found", 404);
                 await LockForDeletionAsync(db, job, ct);
                 studentId = job.StudentId;
                 var replay = await db.ExtractionRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.JobId == id && r.RequestKey == key, ct);
@@ -51,11 +54,13 @@ public sealed partial class ExtractionService
                 {
                     if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
                     version = replay.Version;
+                    jobArchived = job.ArchiveRequestKey == key;
                     // Expedite only queued deletions; the collector rechecks every reference before deleting.
                     await ExpediteRemovalCleanupAsync(db, id, ct);
                 }
                 else
                 {
+                    if (job.Status == "Archived") throw new ExtractionException("not_found", 404);
                     await RequireIdleAsync(db, id, ct);
                     await EnsureKeyAvailableAsync(db, id, key, ct);
                     if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
@@ -92,11 +97,10 @@ public sealed partial class ExtractionService
                         $"SELECT set_config('emenda.withdraw_item', {request.ItemId.ToString("D")}, true)", ct);
                     await db.ExtractionQuestions.Where(q => q.Id == questionId && q.JobId == id && q.ItemId == request.ItemId)
                         .ExecuteUpdateAsync(s => s.SetProperty(q => q.ItemId, (Guid?)null), ct);
-                    await PublishRevisionAsync(db, job, remaining, snapshot, key, hash, access.Actor, "remove_mistake", "mistake_removal", ct);
+                    await PublishRevisionAsync(db, job, remaining, snapshot, key, hash, access.Actor, "remove_mistake", "mistake_removal", ct, withdrawal: target);
+                    jobArchived = await ArchiveIfReviewedAsync(db, job, ct, key);
                     version = job.Version;
                 }
-                deleted = replay is null && await FinishIfReviewedAsync(db, job, ct,
-                    new(id, studentId, questionId, request.ItemId, version, CleanupComplete: true, JobDeleted: true));
             }
             await tx.CommitAsync(ct);
         }
@@ -115,7 +119,7 @@ public sealed partial class ExtractionService
             if (await db.ExtractionObjects.AnyAsync(o => o.JobId == id && o.Pending && !o.Legacy && !staging.Contains(o.Path), ct))
                 throw new ExtractionException("cleanup_pending", 503);
         }
-        return new(id, studentId, questionId, request.ItemId, version, CleanupComplete: true, JobDeleted: deleted);
+        return new(id, studentId, questionId, request.ItemId, version, CleanupComplete: true, JobDeleted: deleted, JobArchived: jobArchived);
     }
 
     private static Task ExpediteRemovalCleanupAsync(MistakeDbContext db, Guid id, CancellationToken ct) =>
