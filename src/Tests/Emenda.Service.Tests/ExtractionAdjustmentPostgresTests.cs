@@ -121,12 +121,31 @@ public sealed class ExtractionAdjustmentPostgresTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CorrectedAnswerUpdatesCollectionOnTheSameRecord(bool collect)
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var analyzer = new Analyzer { Revise = q => [q with { Outcome = "correct", IncludedByRequest = collect }] };
+        var service = Service(db, analyzer);
+        var job = await Completed(service);
+        var target = job.Questions[0];
+        var result = await service.AdjustQuestionAsync(Caller, job.Id, target.Question.Id,
+            new(Guid.NewGuid(), job.Version, target.ItemId!.Value, collect ? "Also collect this correct answer" : "Check the answer"));
+        Assert.Equal(target.Question.Id, result.Question!.Question.Id);
+        Assert.Equal(target.ItemId, result.Question.ItemId);
+        Assert.Equal(("correct", collect), (result.Question.Question.Outcome, result.Question.Question.IncludedByRequest));
+        await using var data = db.CreateContext();
+        Assert.Equal(collect ? (int)ReviewStatus.PendingReview : (int)ReviewStatus.Rejected,
+            (await data.MistakeItems.SingleAsync(i => i.Id == target.ItemId)).ReviewStatus);
+    }
+
     public static TheoryData<string, string> OutOfScopeOutputs => new()
     {
         { "both", "adjustment_out_of_scope" },
         { "split", "adjustment_out_of_scope" },
         { "subject", "adjustment_out_of_scope" },
-        { "outcome", "adjustment_out_of_scope" },
         { "merge", "adjustment_out_of_scope" },
         { "encroach", "clarification_required" },
         { "bands", "clarification_required" },
@@ -147,7 +166,6 @@ public sealed class ExtractionAdjustmentPostgresTests
             "both" => [q with { Regions = [q.Regions[0], new(page2, 0, .5, 1, 1)] }, q13 with { Regions = [new(page2, 0, 0, 1, .4)] }],
             "split" => [q, q with { Id = Guid.Empty, Statement = "Second half", Regions = [new(page2, 0, .5, 1, 1)] }],
             "subject" => [q with { Subject = 3 }],
-            "outcome" => [q with { Outcome = "correct" }],
             "merge" => [q13 with { Id = q.Id }],
             // Three bands of 15% each: no single region passes the limit, together they cover 45% of question 13.
             "bands" => [q with { Regions = [q.Regions[0], new(page2, 0, 0, 1, .075), new(page2, 0, .1, 1, .175), new(page2, 0, .2, 1, .275)] }],

@@ -55,6 +55,6 @@ schema v23 升级会把现有任务的原图（含已接受补图）、当前版
 
 - [mistake-http-v7](mistake-http-v7.json)（v8 沿用）：错题新增 `content.images[i].role`（`question` 题目图 / `source` 原图），与 `/images/{i}` 的下标一一对应；图片接口本身不变。
 - [mistake-http-v6](mistake-http-v6.json)：新增 `GET /api/mistakes/{id}/images/{index}?size=`（按错题读取，统一覆盖切题、对话和旧错题，任务删除后的保留错题也可读；`no-store`）；签名接口统一尺寸词表（v11 起对话采集下线，`mistakes/conversation/` 不再读取或签名）。
-- [emenda-extraction-v2](emenda-extraction-v2.json)：原图、裁图和保留裁图读取增加 `size`（`Cache-Control: private, max-age=86400`）。
+- Source, crop and retained crop reads accept `size`. Source links survive orientation repairs and use `Cache-Control: private, no-store`. Versioned and retained crops use `private, max-age=86400`. See the [extraction contract](emenda-extraction-v2.json).
 
 两份合同都是增量修改（新增路由和可选参数），沿用上游在 #37 中原地演进 v6/v2 的做法。

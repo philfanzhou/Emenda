@@ -24,13 +24,13 @@ internal sealed class ExtractionImageResponses(string routePrefix)
     };
 
     public ExtractionSupplementView Supplement(Guid job, ExtractionSupplementView supplement) =>
-        supplement.Status == "Completed" ? supplement with { Sources = Sources(job, supplement.Sources, ImageVariants.Small) } : supplement;
+        supplement.Status == "Completed" ? supplement with { Sources = Sources(job, supplement.Sources, ImageVariants.Small) } : supplement with { Sources = supplement.Sources.Select(s => s with { OrientationChecked = false, PendingTurn = null, UploadRotation = null }).ToList() };
 
     public ImageDisplayLinks Crop(Guid job, Guid question, int version, int index, string size) =>
         new($"{routePrefix}/{job:D}/questions/{question:D}/images/{version}/{index}", size);
 
     private List<ExtractionSource> Sources(Guid job, List<ExtractionSource> sources, string size) =>
-        sources.Select(s => s with { Links = new($"{routePrefix}/{job:D}/sources/{s.Id:D}", size) }).ToList();
+        sources.Select(s => s with { OrientationChecked = false, PendingTurn = null, UploadRotation = null, Links = new($"{routePrefix}/{job:D}/sources/{s.Id:D}", size) }).ToList();
 
     private ExtractionQuestionView Question(Guid job, int version, ExtractionQuestionView question, string size) => question with
     {

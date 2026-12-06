@@ -52,6 +52,7 @@ public sealed partial class ExtractionService
             }
             else await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
+            await RequireOrientedSupplementsAsync(db, id, ct);
             if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
             var snapshot = await CurrentSnapshotAsync(db, job, ct);
             if (request.QuestionIds.Any(q => !snapshot.Questions.Any(v => v.Question.Id == q))) throw new ExtractionException("not_found", 404);
@@ -146,13 +147,21 @@ public sealed partial class ExtractionService
     }
 
     private async Task<QuestionAnalysisResult> AnalyzeRevisionAsync(ExtractionJobEntity job, List<ExtractionSource> sources,
-        List<ExtractionQuestionDraft> context, string instruction, string scope, List<ExtractionRegion> regions, CancellationToken ct)
+        List<ExtractionQuestionDraft> context, string instruction, string scope, List<ExtractionRegion> regions, CancellationToken ct, bool refreshLayout = false)
     {
         if (sources.Count is < 1 or > Rules.MaxSources) throw new ExtractionException("analysis_request_too_large", 413);
         var inputs = new List<QuestionAnalysisImage>();
         foreach (var source in sources)
-            inputs.Add(AnalysisSource(source, regions.Where(r => r.SourceId == source.Id).ToList()));
-        return await analysis.AnalyzeAsync(new(job.Grade, inputs) { Revision = new(instruction, scope, context) }, ct);
+        {
+            var hints = regions.Where(r => r.SourceId == source.Id).ToList();
+            if (refreshLayout)
+            {
+                var detected = await DetectLayoutAsync(job.Id, source, await VerifiedSourceAsync(source, ct), ct);
+                hints = DisplayRegions(source, detected.Result);
+            }
+            inputs.Add(AnalysisSource(source, hints));
+        }
+        return await analysis.AnalyzeAsync(new(job.Grade, inputs) { ExtractionJobId = job.Id, Revision = new(instruction, scope, context) }, ct);
     }
 
     public async Task<List<ExtractionProposalView>> ListProposalsAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)
@@ -167,7 +176,7 @@ public sealed partial class ExtractionService
     {
         await using var db = Open();
         await FindAsync(db, access, id, ct);
-        return ProposalView(await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id, ct)
+        return ProposalView(await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix) && !p.Status.StartsWith(AdjustmentPrefix), ct)
             ?? throw new ExtractionException("not_found", 404));
     }
 
@@ -176,7 +185,7 @@ public sealed partial class ExtractionService
         await using var jobLock = await SerializeJobAsync(id, ct);
         await using var db = Open();
         await FindAsync(db, access, id, ct);
-        var row = await db.ExtractionProposals.SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id, ct)
+        var row = await db.ExtractionProposals.SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == id && !p.Status.StartsWith(ReanalysisPrefix) && !p.Status.StartsWith(AdjustmentPrefix), ct)
             ?? throw new ExtractionException("not_found", 404);
         if (row.Status == "Accepted") throw new ExtractionException("proposal_not_pending", 409);
         row.Status = "Discarded";

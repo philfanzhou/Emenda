@@ -22,8 +22,19 @@ public static partial class ExtractionEndpoints
             async (HttpContext http, Guid id, Guid proposalId, IExtractionService service, CancellationToken ct) =>
                 Ok(await service.AdoptProposalAsync(Access(http, administrator), id, proposalId,
                     await BodyAsync<ExtractionProposalAdoptionRequest>(http, ct), ct)));
+        group.MapPost("/{id:guid}/reanalysis-requests", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
+        {
+            var receipt = await service.QueueReanalysisAsync(Access(http, administrator), id, await BodyAsync<ExtractionReanalysisRequest>(http, ct), ct);
+            return Results.Json(new { success = true, data = receipt }, statusCode: StatusCodes.Status202Accepted);
+        });
         group.MapPost("/{id:guid}/reanalyze", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
             Ok(await service.ReanalyzeAsync(Access(http, administrator), id, await BodyAsync<ExtractionReanalysisRequest>(http, ct), ct)));
+        group.MapPost("/{id:guid}/questions/{questionId:guid}/adjustment-requests", async (HttpContext http, Guid id, Guid questionId,
+            IExtractionService service, CancellationToken ct) =>
+        {
+            var receipt = await service.QueueAdjustmentAsync(Access(http, administrator), id, questionId, await BodyAsync<ExtractionAdjustmentRequest>(http, ct), ct);
+            return Results.Json(new { success = true, data = receipt }, statusCode: StatusCodes.Status202Accepted);
+        });
         group.MapPost("/{id:guid}/questions/{questionId:guid}/adjust",
             async (HttpContext http, Guid id, Guid questionId, IExtractionService service, CancellationToken ct) =>
                 Ok(images.Revision(await service.AdjustQuestionAsync(Access(http, administrator), id, questionId,

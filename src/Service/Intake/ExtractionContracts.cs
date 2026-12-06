@@ -5,9 +5,19 @@ namespace Emenda.Service.Intake;
 
 /// <summary>Normalized regions always use the upright displayed image, not stored EXIF pixels.</summary>
 public sealed record ExtractionRegion(Guid SourceId, double X0, double Y0, double X1, double Y1);
+public sealed record UploadRotation(string InputSha256, string InputContentType, int Degrees, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreviousPath = null);
 public sealed record ExtractionSource(Guid Id, string Path, string ContentType, long Length, string Sha256,
     int Width, int Height, int? Orientation)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OrientationChecked { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PendingTurn { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UploadRotation? UploadRotation { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImageDisplayLinks? Links { get; init; }
 }
@@ -53,6 +63,8 @@ public sealed record ExtractionJobView(Guid Id, string StudentId, int Grade, str
     int Attempt, string? ErrorCode, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     List<ExtractionSource> Sources, List<ExtractionQuestionView> Questions, List<ExtractionVersionView> Versions)
 {
+    public string? ReanalysisScope { get; init; }
+    public string? ReanalysisStatus { get; init; }
     public bool Superseded { get; init; }
     [JsonIgnore]
     public List<ExtractionQuestionView> DismissedQuestions { get; init; } = [];
@@ -68,10 +80,11 @@ public sealed record ExtractionMistakeRemovalRequest(int ExpectedVersion, Guid I
 public sealed record ExtractionMistakeRemovalView(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, int Version,
     bool CleanupComplete);
 /// <summary>
-/// One hint applied to the whole upload. <see cref="AllowedSubjects"/> are the subjects the BFF authorized for this caller;
-/// questions in other subjects are context only and never change.
+/// A fresh analysis of the original pages with an optional hint. Publication is limited to the authorized subjects.
 /// </summary>
 public sealed record ExtractionReanalysisRequest(Guid RequestKey, int ExpectedVersion, string Instruction, List<int> AllowedSubjects);
+public sealed record ExtractionAdjustmentAdmission(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, Guid RequestKey, string Status);
+public sealed record ExtractionReanalysisAdmission(Guid JobId, string StudentId, Guid RequestKey, string Status);
 public sealed record ExtractionReanalysisView(Guid JobId, string StudentId, Guid RequestKey, int Version);
 public sealed record ExtractionSupplementRequest(Guid RequestKey, int ExpectedVersion, Guid ItemId, string Note);
 public sealed record ExtractionSupplementUpload(Guid RequestKey, int ExpectedVersion, Guid ItemId, List<ExtractionImage> Images);
@@ -92,7 +105,7 @@ public sealed record ExtractionReviewRequest(int ExpectedVersion, Guid ItemId, i
 public sealed record ExtractionAccess(string Caller, string Actor, bool Administrator = false);
 public sealed record ExtractionUpload(string StudentId, int Grade, string SourceKey, List<ExtractionImage> Images);
 
-/// <summary>One original image supplied by the caller; <see cref="Content"/> is stored as-is.</summary>
+/// <summary>One original image supplied by the caller; the extraction worker checks its orientation before layout.</summary>
 public sealed class ExtractionImage
 {
     public string ContentType { get; set; } = string.Empty;
@@ -111,8 +124,7 @@ public interface IExtractionService
     Task<ExtractionMistakeRemovalView> RemoveMistakeAsync(ExtractionAccess access, Guid id, Guid questionId,
         ExtractionMistakeRemovalRequest request, CancellationToken ct = default);
     /// <summary>
-    /// Reanalyzes the upload from its originals and a hint: updates or adds only what the hint supports; questions the
-    /// model omits, confirmed items and questions outside the allowed subjects stay as they are.
+    /// Reanalyzes the original pages independently of previous results, retaining confirmed records at publication.
     /// </summary>
     Task<ExtractionReanalysisView> ReanalyzeAsync(ExtractionAccess access, Guid id, ExtractionReanalysisRequest request,
         CancellationToken ct = default);
@@ -128,6 +140,8 @@ public interface IExtractionService
     Task<ExtractionProposalView> DiscardProposalAsync(ExtractionAccess access, Guid id, Guid proposalId, CancellationToken ct = default);
     Task<ExtractionProposalAdoptionView> AdoptProposalAsync(ExtractionAccess access, Guid id, Guid proposalId,
         ExtractionProposalAdoptionRequest request, CancellationToken ct = default);
+    Task<ExtractionAdjustmentAdmission> QueueAdjustmentAsync(ExtractionAccess access, Guid id, Guid questionId, ExtractionAdjustmentRequest request, CancellationToken ct = default);
+    Task<ExtractionReanalysisAdmission> QueueReanalysisAsync(ExtractionAccess access, Guid id, ExtractionReanalysisRequest request, CancellationToken ct = default);
     Task<ExtractionJobView> RetryAsync(ExtractionAccess access, Guid id, ExtractionRetryRequest request, CancellationToken ct = default);
     Task<(byte[] Bytes, string ContentType)> ReadSourceAsync(ExtractionAccess access, Guid id, Guid sourceId, CancellationToken ct = default);
     Task<(byte[] Bytes, string ContentType)> ReadCropAsync(ExtractionAccess access, Guid id, Guid questionId, int version, int index, CancellationToken ct = default);
@@ -149,6 +163,7 @@ public sealed record QuestionAnalysisRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Grade,
     List<QuestionAnalysisImage> Images)
 {
+    [JsonIgnore] public Guid? ExtractionJobId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public QuestionAnalysisRevision? Revision { get; init; }
 }

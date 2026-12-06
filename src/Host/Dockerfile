@@ -6,6 +6,7 @@ ARG APP_CHANNEL=development
 
 FROM ${ASPNET_IMAGE} AS base
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-osd && rm -rf /var/lib/apt/lists/*
 EXPOSE 5007
 
 FROM ${SDK_IMAGE} AS build
@@ -46,6 +47,9 @@ COPY docs/Integration/emenda-extraction-v7.json docs/Integration/emenda-extracti
 COPY docs/Integration/emenda-extraction-v8.json docs/Integration/emenda-extraction-v8.json
 COPY docs/Integration/emenda-extraction-v9.json docs/Integration/emenda-extraction-v9.json
 COPY docs/Integration/emenda-extraction-v10.json docs/Integration/emenda-extraction-v10.json
+COPY docs/Integration/emenda-extraction-v11.json docs/Integration/emenda-extraction-v11.json
+COPY docs/Integration/emenda-extraction-v12.json docs/Integration/emenda-extraction-v12.json
+COPY docs/Integration/emenda-extraction-v13.json docs/Integration/emenda-extraction-v13.json
 COPY vendor/Emenda.Common vendor/Emenda.Common
 
 RUN dotnet publish "src/Host/Emenda.Host.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false --no-restore

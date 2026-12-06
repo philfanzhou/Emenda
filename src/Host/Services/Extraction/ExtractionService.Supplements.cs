@@ -10,7 +10,8 @@ namespace Emenda.Host.Services.Extraction;
 public sealed partial class ExtractionService
 {
     private static ExtractionSupplementView SupplementView(ExtractionSupplementEntity row) =>
-        new(row.Id, row.QuestionId, row.ItemId, row.Status, row.Note, row.AcceptedVersion ?? row.ExpectedVersion,
+        // The public receipt describes acceptance. Orientation is a separate internal queue step.
+        new(row.Id, row.QuestionId, row.ItemId, row.Status == "Queued" ? "Completed" : row.Status, row.Note, row.AcceptedVersion ?? row.ExpectedVersion,
             Payload.Read<List<ExtractionSource>>(row.SourcesJson));
 
     private static async Task<ExtractionSnapshot> CurrentSnapshotAsync(MistakeDbContext db, ExtractionJobEntity job,
@@ -65,6 +66,7 @@ public sealed partial class ExtractionService
             if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
             return SupplementView(replay);
         }
+        await RequireIdleAsync(db, id, ct);
         await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
         if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
@@ -95,7 +97,8 @@ public sealed partial class ExtractionService
             var job = await FindAsync(db, access, id, ct);
             var existing = await db.ExtractionSupplements.SingleOrDefaultAsync(r => r.JobId == id && r.RequestKey == request.RequestKey, ct);
             if (existing is not null && existing.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
-            if (existing?.Status == "Completed") return SupplementView(existing);
+            if (existing?.Status is "Completed" or "Queued") return SupplementView(existing);
+            await RequireIdleAsync(db, id, ct);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
             Target(await CurrentSnapshotAsync(db, job, ct), questionId, request.ItemId);
             var parent = await db.ExtractionSupplements.SingleOrDefaultAsync(r => r.Id == supplementId && r.JobId == id
@@ -113,21 +116,14 @@ public sealed partial class ExtractionService
                 foreach (var image in request.Images)
                 {
                     var sha = Payload.HashBytes(image.Content);
-                    if (sources.Any(s => s.Sha256 == sha && s.ContentType == image.ContentType)) continue;
-                    var original = existingPages.FirstOrDefault(s => s.Sha256 == sha && s.ContentType == image.ContentType);
+                    if (sources.Any(s => MatchesInput(s, sha, image.ContentType))) continue;
+                    var original = existingPages.FirstOrDefault(s => MatchesInput(s, sha, image.ContentType));
                     if (original is not null) { sources.Add(original); continue; }
                     if (managedJob && !SharedOriginals.Enrolled(job.StudentId)) throw new ExtractionException("shared_original_intake_disabled", 503);
-                    QuestionImage.Metadata metadata;
-                    try { metadata = QuestionImage.Inspect(image.Content, image.ContentType); }
-                    catch (Exception error) when (error is ArgumentException or ImageMagick.MagickException or InvalidDataException)
-                    { throw new ExtractionException("invalid_image"); }
-                    var sourceId = Guid.NewGuid();
-                    var extension = image.ContentType == "image/png" ? "png" : "jpg";
-                    var path = managedJob
+                    string PathFor(Guid sourceId, string type) => managedJob
                         ? new StudentOriginalReference(job.StudentId, id, true, Guid.Empty).Path
-                        : $"mistakes/extractions/{id:N}/supplements/{staged.Id:N}/originals/{sourceId:N}.{extension}";
-                    sources.Add(new(sourceId, path,
-                        image.ContentType, image.Content.Length, sha, metadata.DisplayWidth, metadata.DisplayHeight, metadata.Orientation));
+                        : $"mistakes/extractions/{id:N}/supplements/{staged.Id:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
+                    sources.Add(DescribeUpload(image, sha, PathFor));
                 }
                 staged.SourcesJson = Payload.Serialize(sources);
                 db.ExtractionSupplements.Add(staged);
@@ -138,9 +134,10 @@ public sealed partial class ExtractionService
             for (var i = 0; i < pages.Count; i++)
             {
                 var source = pages[i];
-                if (StudentOriginalReference.From(source.Path) is null && !Sources(job).Any(s => s.Id == source.Id))
+                if (Sources(job).Any(s => s.Id == source.Id)) continue;
+                if (StudentOriginalReference.From(source.Path) is null)
                     await TrackObjectAsync(id, source.Path, ct);
-                var image = request.Images.First(input => Payload.HashBytes(input.Content) == source.Sha256 && input.ContentType == source.ContentType);
+                var image = request.Images.First(input => MatchesInput(source, Payload.HashBytes(input.Content), input.ContentType));
                 pages[i] = await StoreSourceAsync(source, image.Content, ct);
                 if (pages[i] != source)
                 {
@@ -153,17 +150,20 @@ public sealed partial class ExtractionService
         await using var tx = await publish.Database.BeginTransactionAsync(ct);
         await LockAsync(publish, id.ToString(), ct);
         var current = await FindAsync(publish, access, id, ct);
+        await RequireIdleAsync(publish, id, ct);
         if (current.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         var pending = await publish.ExtractionSupplements.SingleAsync(r => r.Id == supplementId, ct);
         if (pending.Status != "Requested") throw new ExtractionException("supplement_not_pending", 409);
         var snapshotNow = await CurrentSnapshotAsync(publish, current, ct);
         Target(snapshotNow, questionId, request.ItemId);
         var accepted = await publish.ExtractionSupplements.SingleAsync(r => r.Id == staged.Id, ct);
-        accepted.Status = "Completed";
+        var added = Sources(current, accepted.SourcesJson);
+        var priorIds = Sources(current).Select(s => s.Id).ToHashSet();
+        accepted.Status = options.Value.AutoOrientPages && added.Any(s => !priorIds.Contains(s.Id)) ? "Queued" : "Completed";
         accepted.AcceptedVersion = current.Version + 1;
         pending.Status = "Fulfilled";
-        current.SourcesJson = Payload.Serialize(Sources(current).Concat(Payload.Read<List<ExtractionSource>>(accepted.SourcesJson)).DistinctBy(s => s.Id).ToList());
-        await ImageVariantSchema.EnqueueAsync(publish, Payload.Read<List<ExtractionSource>>(accepted.SourcesJson).Select(s => s.Path), ct);
+        current.SourcesJson = Payload.Serialize(Sources(current).Concat(added).DistinctBy(s => s.Id).ToList());
+        await ImageVariantSchema.EnqueueAsync(publish, added.Select(s => s.Path), ct);
         ResetReview(await publish.MistakeItems.SingleAsync(i => i.Id == request.ItemId, ct));
         await PublishRevisionAsync(publish, current, snapshotNow, snapshotNow, request.RequestKey, hash,
             access.Actor, "append_supplement", "supplement_upload", ct);

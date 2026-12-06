@@ -116,6 +116,26 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         db.FailAfterPut = false;
         var result = await service.AppendSupplementAsync(Caller, job.Id, target.Question.Id, note.Id, append);
         var replay = await service.AppendSupplementAsync(Caller, job.Id, target.Question.Id, note.Id, append);
+        Assert.Equal("Completed", result.Status);
+        await using (var pending = db.CreateContext())
+        {
+            var receipt = await pending.ExtractionSupplements.SingleAsync(s => s.Id == result.Id);
+            Assert.Equal("Queued", receipt.Status);
+            var current = await pending.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
+            var pages = Payload.Read<List<ExtractionSource>>(current.SourcesJson);
+            var added = Assert.Single(result.Sources);
+            Assert.False(added.OrientationChecked);
+            current.SourcesJson = Payload.Serialize(pages.Select(s => s.Id == added.Id ? s with { PendingTurn = 270 } : s));
+            await pending.SaveChangesAsync();
+        }
+        await service.RunQueuedSupplementOrientationAsync(default);
+        var oriented = await service.GetSupplementAsync(Caller, job.Id, target.Question.Id, result.Id);
+        var corrected = Assert.Single(oriented.Sources);
+        var uploaded = Assert.Single(result.Sources);
+        Assert.Equal((uploaded.Height, uploaded.Width), (corrected.Width, corrected.Height));
+        Assert.Equal(uploaded.Id, corrected.Id);
+        Assert.False(await db.Files.ObjectExistsAsync(uploaded.Path));
+        Assert.Equal(result.Version, (await service.GetAsync(Caller, job.Id)).Version);
         Assert.Equal(result.Id, replay.Id);
         Assert.Equal(result.Version, replay.Version);
         Assert.Equal(result.Sources.Select(s => s.Id), replay.Sources.Select(s => s.Id));

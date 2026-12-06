@@ -12,15 +12,27 @@ public sealed partial class ExtractionService
     /// Applies one natural-language instruction to a single pending question, directly and in place.
     /// Every original page is sent to the model; only the selected question may change.
     /// </summary>
-    public async Task<ExtractionQuestionRevisionView> AdjustQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
-        ExtractionAdjustmentRequest request, CancellationToken ct = default)
+    public Task<ExtractionQuestionRevisionView> AdjustQuestionAsync(ExtractionAccess access, Guid id, Guid questionId,
+        ExtractionAdjustmentRequest request, CancellationToken ct = default) =>
+        AdjustQuestionCoreAsync(access, id, questionId, request, null, ct);
+
+    private static ExtractionAdjustmentRequest NormalizeAdjustment(Guid questionId, ExtractionAdjustmentRequest request)
     {
         var instruction = request?.Instruction?.Trim();
         if (request is null || request.RequestKey == Guid.Empty || request.ExpectedVersion < 1 || request.ItemId == Guid.Empty
             || questionId == Guid.Empty || string.IsNullOrEmpty(instruction) || instruction.Length > 2000)
             throw new ExtractionException("invalid_request");
-        request = request with { Instruction = instruction };
+        return request with { Instruction = instruction };
+    }
+
+    private async Task<ExtractionQuestionRevisionView> AdjustQuestionCoreAsync(ExtractionAccess access, Guid id, Guid questionId,
+        ExtractionAdjustmentRequest request, Guid? executing, CancellationToken ct)
+    {
+        request = NormalizeAdjustment(questionId, request);
+        var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "adjust", questionId, request });
+        request = request with { ExpectedVersion = await PrepareRevisionPagesAsync(id, request.ExpectedVersion,
+            new(access, request.RequestKey, hash, executing, questionId, request.ItemId), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
         await using (var jobLock = await SerializeJobAsync(id, ct))
@@ -34,9 +46,11 @@ public sealed partial class ExtractionService
                 if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
                 return QuestionResult(await ViewAsync(db, job, replay.Version, ct), questionId);
             }
+            await RequireIdleAsync(db, id, ct, executing);
             await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
+            await RequireOrientedSupplementsAsync(db, id, ct);
             if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
             snapshot = await CurrentSnapshotAsync(db, job, ct);
             await RequirePendingAsync(db, job, snapshot, questionId, request.ItemId, ct);
@@ -45,14 +59,14 @@ public sealed partial class ExtractionService
         var target = snapshot.Questions.Single(q => q.Question.Id == questionId);
         var sources = Sources(job);
         var analyzed = await AnalyzeRevisionAsync(job, AdjustmentPages(sources, target.Question), [target.Question],
-            instruction, "questions", [], ct);
+            instruction, "questions", [], ct, refreshLayout: true);
         var adjusted = Rules.Adjustment(snapshot.Questions.Select(q => q.Question).ToList(), target.Question,
             analyzed.Questions, sources);
         ExtractionJobView result;
         try
         {
             result = await ReviseCoreAsync(access, id, new(request.RequestKey, request.ExpectedVersion, instruction, [adjusted], hash, analyzed.Model),
-                questionId, ct, pending: [(questionId, request.ItemId)]);
+                questionId, ct, pending: [(questionId, request.ItemId)], executing: executing);
         }
         catch (ExtractionException)
         {

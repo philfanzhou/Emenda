@@ -56,7 +56,7 @@ public sealed partial class ExtractionService
 
     private static string JobStoragePrefix(Guid id) => $"mistakes/extractions/{id:N}/";
 
-    private async Task CollectJobAsync(Guid id, CancellationToken ct)
+    private async Task CollectJobAsync(Guid id, CancellationToken ct, string[]? requestedPaths = null)
     {
         await using var jobLock = await SerializeJobAsync(id, ct);
         await using var db = Open();
@@ -83,9 +83,12 @@ public sealed partial class ExtractionService
             .Concat(job is null ? [] : SourceAndAnalysisPaths(job)).ToHashSet(StringComparer.Ordinal);
         var prefix = JobStoragePrefix(id);
         var now = await NowAsync(db, ct);
-        var objects = await db.ExtractionObjects.Where(o => o.JobId == id && o.NextAttempt <= now
-            && (!o.Legacy || options.Value.CleanupLegacyObjects)).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(100).ToListAsync(ct);
-        var unresolvedAttach = false;
+        var eligible = db.ExtractionObjects.Where(o => o.JobId == id && (!o.Legacy || options.Value.CleanupLegacyObjects));
+        var objects = requestedPaths is null
+            ? await eligible.Where(o => o.NextAttempt <= now).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(100).ToListAsync(ct)
+            : await eligible.Where(o => requestedPaths.Contains(o.Path)).ToListAsync(ct);
+        var retiring = job is null ? [] : Sources(job).Select(s => s.UploadRotation?.PreviousPath).OfType<string>().ToHashSet();
+        var unresolvedAttach = job is not null && Sources(job).Any(s => s.PendingTurn.HasValue && StudentOriginalReference.From(s.Path) is not null);
         if (job is not null && objects.Any(o => StudentOriginalReference.From(o.Path) is not null))
         {
             // Interrupted supplement uploads can have acquired the same hold before their response was saved.
@@ -123,7 +126,7 @@ public sealed partial class ExtractionService
                 continue;
             }
             var suffix = entry.Path.StartsWith(prefix, StringComparison.Ordinal) ? entry.Path[prefix.Length..] : "";
-            var original = deleted && suffix.StartsWith("originals/", StringComparison.Ordinal);
+            var original = (deleted || retiring.Contains(entry.Path)) && suffix.StartsWith("originals/", StringComparison.Ordinal);
             // This is a queue of known object keys, never an instruction to purge an arbitrary prefix.
             var safe = IsJobObjectPath(id, entry.Path);
             var derived = suffix.StartsWith("versions/", StringComparison.Ordinal) || suffix.StartsWith("supplements/", StringComparison.Ordinal);
