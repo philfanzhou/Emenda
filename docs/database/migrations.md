@@ -1,5 +1,9 @@
 # 迁移历史
 
+## 20261206000000_FinalRemovalReceipt
+
+v34 在任务删除回执中增加可空的 `final_removal`。最后一题移出时，它记录回执所需的标识与版本，供同一调用方在原图清理失败或响应丢失后重试。其他删除操作与历史回执的该字段为空。
+
 ## 20261205000000_SeparateCatalogQuestionId
 
 v33 将提取错题的提取题目 ID 保存在 `source_detail.questionId`。迁移用现存任务的题目绑定或错题保留的提取明细核对旧值，相符时清空 `mistake_item.question_id`，供题库回写。其他来源的题库关联保留。

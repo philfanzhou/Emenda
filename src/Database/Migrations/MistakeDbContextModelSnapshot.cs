@@ -61,6 +61,7 @@ namespace Emenda.Database.Migrations
             modelBuilder.Entity("Emenda.Database.Entities.ExtractionDeletionEntity", b =>
                 {
                     b.Property<Guid>("JobId").HasColumnType("uuid").HasColumnName("job_id");
+                    b.Property<string>("FinalRemoval").HasColumnType("jsonb").HasColumnName("final_removal");
                     b.Property<string>("AdmissionHash").IsRequired().HasMaxLength(64)
                         .HasColumnType("character varying(64)").HasColumnName("admission_hash");
                     b.Property<string>("SourceBindingHash").IsRequired().HasMaxLength(64)

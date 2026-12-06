@@ -125,7 +125,9 @@ public sealed class ExtractionReanalysisPostgresTests
     public async Task WholeWorksheetUsesOnlyOriginalsAndCurrentHintAndPreservesConfirmation(string hint)
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
-        var analyzer = new Analyzer();
+        // Another pending question keeps the worksheet open after withdrawal.
+        var analyzer = new Analyzer { Initial = pages =>
+            [Question("12", pages[0], 0, .5), Question("14", pages[0], .5, .75), Question("13", pages[1], 0, .5)] };
         var service = Service(db, analyzer);
         var job = await Completed(service);
         var confirmed = job.Questions[0];

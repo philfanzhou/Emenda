@@ -78,7 +78,7 @@ public sealed record ExtractionRetryRequest(Guid RequestKey);
 public sealed record ExtractionAdjustmentRequest(Guid RequestKey, int ExpectedVersion, Guid ItemId, string Instruction);
 public sealed record ExtractionMistakeRemovalRequest(int ExpectedVersion, Guid ItemId, int ExpectedReviewStatus);
 public sealed record ExtractionMistakeRemovalView(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, int Version,
-    bool CleanupComplete);
+    bool CleanupComplete, bool JobDeleted = false);
 /// <summary>
 /// A fresh analysis of the original pages with an optional hint. Publication is limited to the authorized subjects.
 /// </summary>
