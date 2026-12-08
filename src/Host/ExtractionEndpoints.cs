@@ -83,9 +83,10 @@ public static partial class ExtractionEndpoints
                 var access = Access(http, false);
                 if (!PortalStudentAssertion.TryResolveStudentId(http, configuration, out var studentId))
                     throw new ExtractionException("student_assertion_invalid", 403);
+                var manualStart = ManualStart(http.Request.Query);
                 var form = await ReadUploadFormAsync(http, ct);
                 if (form.Keys.Count != 0) throw new ExtractionException("invalid_request");
-                var job = await service.SubmitImagesAsync(access, studentId!, await ReadImagesAsync(form, ct), ct);
+                var job = await service.SubmitImagesAsync(access, studentId!, await ReadImagesAsync(form, ct), manualStart, ct);
                 return Results.Json(new { success = true, data = ResultSummary.From(job, images) }, statusCode: StatusCodes.Status202Accepted);
             }).WithMetadata(new RequestSizeLimitAttribute(UploadBudget));
             group.MapGet("/{id:guid}/summary", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
@@ -108,6 +109,8 @@ public static partial class ExtractionEndpoints
             Ok(images.Job(await service.GetAsync(Access(http, administrator), id, ct))));
         group.MapGet("/{id:guid}/versions/{version:int}", async (HttpContext http, Guid id, int version, IExtractionService service, CancellationToken ct) =>
             Ok(images.Snapshot(id, version, await service.GetVersionAsync(Access(http, administrator), id, version, ct))));
+        group.MapPost("/{id:guid}/start", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
+            Ok(images.Job(await service.StartAsync(Access(http, administrator), id, ct))));
         group.MapPost("/{id:guid}/retry", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
             Ok(images.Job(await service.RetryAsync(Access(http, administrator), id, await BodyAsync<ExtractionRetryRequest>(http, ct), ct))));
         group.MapGet("/{id:guid}/sources/{sourceId:guid}", async (HttpContext http, Guid id, Guid sourceId, string? size, IExtractionService service, CancellationToken ct) =>
@@ -149,6 +152,14 @@ public static partial class ExtractionEndpoints
         var images = await ReadImagesAsync(form, ct);
         var upload = new ExtractionUpload(form["studentId"].ToString(), grade, form["sourceKey"].ToString(), images);
         return upload;
+    }
+
+    /// <summary>An absent <c>start</c> queues the job; only <c>start=manual</c> defers it, and other values are rejected before the body is read.</summary>
+    private static bool ManualStart(IQueryCollection query)
+    {
+        if (!query.TryGetValue("start", out var start)) return false;
+        if (start is [ "manual" ]) return true;
+        throw new ExtractionException("invalid_request");
     }
 
     private static async Task<IFormCollection> ReadUploadFormAsync(HttpContext http, CancellationToken ct)

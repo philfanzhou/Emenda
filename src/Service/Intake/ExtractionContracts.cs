@@ -147,6 +147,8 @@ public interface IExtractionService
     Task<ExtractionAdjustmentAdmission> QueueAdjustmentAsync(ExtractionAccess access, Guid id, Guid questionId, ExtractionAdjustmentRequest request, CancellationToken ct = default);
     Task<ExtractionReanalysisAdmission> QueueReanalysisAsync(ExtractionAccess access, Guid id, ExtractionReanalysisRequest request, CancellationToken ct = default);
     Task<ExtractionJobView> RetryAsync(ExtractionAccess access, Guid id, ExtractionRetryRequest request, CancellationToken ct = default);
+    /// <summary>Queues a job admitted with manual start; a job already past AwaitingStart is returned unchanged.</summary>
+    Task<ExtractionJobView> StartAsync(ExtractionAccess access, Guid id, CancellationToken ct = default);
     Task<(byte[] Bytes, string ContentType)> ReadSourceAsync(ExtractionAccess access, Guid id, Guid sourceId, CancellationToken ct = default);
     Task<(byte[] Bytes, string ContentType)> ReadCropAsync(ExtractionAccess access, Guid id, Guid questionId, int version, int index, CancellationToken ct = default);
     /// <summary>Size is <c>full</c> (default), <c>medium</c>, <c>small</c> or <c>thumbnail</c>; variants are JPEG.</summary>
