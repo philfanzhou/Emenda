@@ -85,8 +85,8 @@ public static class QuestionImage
     }
 
     /// <summary>
-    /// Decodes one original once and cuts each region at its planned size, as PNG. Cutting at the final size keeps
-    /// the memory for a whole picture within its canvas bounds, however large the originals are.
+    /// Decodes one original once and cuts each region at its planned size, as PNG. Memory stays bounded by one
+    /// decoded original (within the 16 MP upload bound) and one region at full resolution, whatever the page count.
     /// </summary>
     public static List<byte[]> CropParts(byte[] original,
         IReadOnlyList<(double X0, double Y0, double X1, double Y1, int Width, int Height)> parts, double scale = 1,
@@ -105,12 +105,13 @@ public static class QuestionImage
             using var crop = image.CloneArea(new MagickGeometry((int)Math.Floor(part.X0 * image.Width),
                 (int)Math.Floor(part.Y0 * image.Height), (uint)width, (uint)height));
             crop.ResetPage();
-            // The plan comes from recorded page sizes: the cut, at the planned scale, must give the planned size to
-            // within a rounding pixel. Anything else means the record does not match the image; never stretch it.
+            // The plan comes from recorded page sizes with this same rounding, so the cut at the planned scale gives
+            // exactly the planned size. Any difference means the record does not match the image; never stretch it.
             var (expectedWidth, expectedHeight) = scale < 1
                 ? (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale))) : (width, height);
-            if (Math.Abs(expectedWidth - part.Width) > 1 || Math.Abs(expectedHeight - part.Height) > 1)
+            if (expectedWidth != part.Width || expectedHeight != part.Height)
                 throw new PageSizeMismatchException((int)image.Width, (int)image.Height);
+            // A uniform scale rounds each side down on its own, so the exact size is set explicitly.
             if (crop.Width != part.Width || crop.Height != part.Height)
                 crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
             crop.Strip();

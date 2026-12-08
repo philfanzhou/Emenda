@@ -21,7 +21,15 @@ public sealed partial class ExtractionService
         {
             var natural = draft.Regions.Select(r => QuestionImage.CropSize(pages[r.SourceId].Width, pages[r.SourceId].Height,
                 r.X0, r.Y0, r.X1, r.Y1)).ToArray();
-            var layout = QuestionImage.Plan(natural, PictureRows(draft), maxScale);
+            QuestionImage.PictureLayout layout;
+            try
+            {
+                layout = QuestionImage.Plan(natural, PictureRows(draft), maxScale);
+            }
+            catch (ArgumentException)
+            {
+                throw new ExtractionException("crop_too_large", 413);
+            }
             (byte[] Bytes, int Width, int Height) image;
             try
             {
@@ -44,7 +52,7 @@ public sealed partial class ExtractionService
                 return (new(path, image.Width, image.Height, image.Bytes.LongLength, hash), layout.Scale < Rules.MinPictureScale);
             }
             // A PNG over the byte limit within the pixel bounds is unusual (noisy photos); draw it smaller, a few times.
-            if (++byteRetries > 8) throw new InvalidOperationException("Question picture stays over the byte limit.");
+            if (++byteRetries > 8) throw new ExtractionException("crop_too_large", 413);
             maxScale = layout.Scale * 0.7;
         }
     }
