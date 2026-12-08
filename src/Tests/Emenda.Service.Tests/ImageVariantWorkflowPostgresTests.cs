@@ -26,7 +26,8 @@ public sealed class ImageVariantWorkflowPostgresTests
         var service = Service(db);
         var job = await Completed(service);
         var crop = job.Questions.Single(q => q.Images.Count > 0);
-        var parents = job.Sources.Select(s => s.Path).Concat(crop.Images.Select(i => i.Path)).ToHashSet();
+        var primary = Assert.IsType<ExtractionPrimaryImage>(crop.PrimaryImage);
+        var parents = job.Sources.Select(s => s.Path).Concat(crop.Images.Select(i => i.Path)).Append(primary.Path).ToHashSet();
         Assert.Equal(parents, (await QueuedAsync(db)).ToHashSet());
 
         Assert.Equal(parents.Count, await Backlog(db).RunOnceAsync(64, default));
@@ -42,6 +43,11 @@ public sealed class ImageVariantWorkflowPostgresTests
         Assert.Equal("image/jpeg", small.ContentType);
         var full = await service.ReadCropAsync(Caller, job.Id, crop.Question.Id, job.Version, 0, "large");
         Assert.Equal("image/png", full.ContentType);
+        var primaryPreview = await service.ReadCropAsync(Caller, job.Id, crop.Question.Id, job.Version, crop.Images.Count, "small");
+        Assert.Equal("image/jpeg", primaryPreview.ContentType);
+        var primaryFull = await service.ReadCropAsync(Caller, job.Id, crop.Question.Id, job.Version, crop.Images.Count, "full");
+        Assert.Equal("image/png", primaryFull.ContentType);
+        Assert.Equal(primary.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(primaryFull.Bytes)));
         var invalid = await Assert.ThrowsAsync<ExtractionException>(() => service.ReadSourceAsync(Caller, job.Id, job.Sources[0].Id, "huge"));
         Assert.Equal(("invalid_size", 400), (invalid.Code, invalid.Status));
 
@@ -109,13 +115,19 @@ public sealed class ImageVariantWorkflowPostgresTests
         await Backlog(db).RunOnceAsync(64, default);
         var old = job.Questions.Single(q => q.Images.Count > 0);
         var oldCrop = old.Images[0].Path;
+        var oldPrimary = Assert.IsType<ExtractionPrimaryImage>(old.PrimaryImage);
         var revised = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, new(Guid.NewGuid(), job.Version, "Narrow",
             old.Question with { Regions = [old.Question.Regions[0] with { X1 = .5 }, .. old.Question.Regions.Skip(1)] }));
         var replacement = revised.Question!.Images[0].Path;
         Assert.NotEqual(oldCrop, replacement);
         Assert.False(await db.Files.ObjectExistsAsync(oldCrop));
         foreach (var (size, _) in ImageVariants.Sizes) Assert.False(await db.Files.ObjectExistsAsync(ImageVariants.PathFor(oldCrop, size)));
-        Assert.Contains(replacement, await QueuedAsync(db));
+        var replacementPrimary = Assert.IsType<ExtractionPrimaryImage>(revised.Question.PrimaryImage);
+        Assert.NotEqual(oldPrimary.Path, replacementPrimary.Path);
+        foreach (var path in Family(oldPrimary.Path)) Assert.False(await db.Files.ObjectExistsAsync(path), path);
+        var queued = await QueuedAsync(db);
+        Assert.Contains(replacement, queued);
+        Assert.Contains(replacementPrimary.Path, queued);
     }
 
     [Theory]
@@ -128,7 +140,7 @@ public sealed class ImageVariantWorkflowPostgresTests
         var job = await Completed(service);
         await Backlog(db).RunOnceAsync(64, default);
         var mistake = job.Questions.Single(q => q.Images.Count > 0);
-        var crop = mistake.Images[0].Path;
+        var primary = Assert.IsType<ExtractionPrimaryImage>(mistake.PrimaryImage);
         if (confirmed)
         {
             await using var context = db.CreateContext();
@@ -148,7 +160,10 @@ public sealed class ImageVariantWorkflowPostgresTests
         foreach (var source in job.Sources)
         foreach (var path in Family(source.Path))
             Assert.False(await db.Files.ObjectExistsAsync(path), path);
-        foreach (var path in Family(crop))
+        foreach (var crop in mistake.Images)
+        foreach (var path in Family(crop.Path))
+            Assert.False(await db.Files.ObjectExistsAsync(path), path);
+        foreach (var path in Family(primary.Path))
             Assert.Equal(confirmed, await db.Files.ObjectExistsAsync(path));
         // A queued original of a deleted task is dropped without rendering anything.
         await Backlog(db).RunOnceAsync(64, default);
@@ -160,10 +175,12 @@ public sealed class ImageVariantWorkflowPostgresTests
                 service.ReadRetainedCropAsync(Caller, mistake.ItemId!.Value, 0, "small", default))).Status);
             return;
         }
-        // The retained confirmed crop keeps serving every size from the archive after its task is gone.
+        // The retained primary keeps serving every size after the worksheet task is gone.
         var small = await service.ReadRetainedCropAsync(Caller, mistake.ItemId!.Value, 0, "small", default);
         Assert.Equal("image/jpeg", small.ContentType);
-        Assert.Equal("image/png", (await service.ReadRetainedCropAsync(Caller, mistake.ItemId!.Value, 0, null, default)).ContentType);
+        var full = await service.ReadRetainedCropAsync(Caller, mistake.ItemId!.Value, 0, null, default);
+        Assert.Equal("image/png", full.ContentType);
+        Assert.Equal(primary.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(full.Bytes)));
         Assert.Equal(400, (await Assert.ThrowsAsync<ExtractionException>(() =>
             service.ReadRetainedCropAsync(Caller, mistake.ItemId!.Value, 0, "huge", default))).Status);
     }
