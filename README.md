@@ -59,16 +59,16 @@ with multiple questions and one question spanning multiple images. Correct and u
 results remain available without creating mistakes.
 
 In **上传任务** at `/admin`, open a task’s **详情** to see its original images and grading results.
-Submit a hint to adjust one pending mistake or reanalyze a completed upload. Version history and failed-job retry are available.
+Submit a hint to adjust one pending mistake or reanalyze a completed upload. Version history and failed-job retry are available. A task submitted with manual start shows **待开始分析** and a **开始分析** button.
 The feature defaults off; see [Automatic extraction](docs/modules/AutomaticExtraction.md)
 and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before enabling it.
 
 ### HTTP contracts
 
 The lifecycle contract is [mistake-http-v14](docs/Integration/mistake-http-v14.json) and the
-extraction contract is [emenda-extraction-v15](docs/Integration/emenda-extraction-v15.json);
+extraction contract is [emenda-extraction-v16](docs/Integration/emenda-extraction-v16.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
-documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v14`) stay available as historical versions.
+documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v15`) stay available as historical versions.
 
 ### Conversation collection retired (schema v31, contract v11)
 

@@ -58,10 +58,11 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | 方法 | `/api/intake/extractions` 下路径 | 语义 |
 |---|---|---|
 | POST | 空路径 | multipart `studentId`、`grade`、必填 `sourceKey`、重复 `images` 或 `images[]`；返回 202 和任务 |
-| POST | `/images` | 仅接受有序 `images`/`images[]`；受信 Portal 在后端校验学生后提供短时签名凭据。返回 202 和分组任务视图；不切换旧客户端 |
+| POST | `/images` | 仅接受有序 `images`/`images[]`；受信 Portal 在后端校验学生后提供短时签名凭据。返回 202 和分组任务视图；不切换旧客户端。可选查询 `start=manual`：原图保存后任务停在 `AwaitingStart`，Worker 不领取，直到调用 `/{id}/start`；不带该参数时立即排队；其他取值返回 400。重放返回已有任务的当前状态 |
 | GET | 空路径 | 可选 `studentId`、`page`；每页 20 条 |
 | GET | `/{id}` | 来源、状态、当前结果和版本列表 |
 | GET | `/{id}/summary` | 调用方自有任务，按学科（带名称）与内容年级分组；`total` 含正确、错误和无法判断，`incorrect` 只计判错；只有错题有明细和当前版裁图链接 |
+| POST | `/{id}/start` | 无请求体；把 `AwaitingStart` 任务转为 `Queued` 并返回任务。已开始的任务（Queued、Running、Succeeded、Failed）原样返回，可安全重复调用；仍在 `Staging` 返回 409 `start_not_available`；功能关闭时返回 503 且不改状态。管理端 `/admin/api/extractions/{id}/start` 语义相同 |
 | POST | `/{id}/retry` | `{requestKey}`；仅失败且未完成任务，用户自助最多累计 5 次尝试（含首次）；达到上限后，管理员可在管理后台手动追加一次，沿用原任务、原图与检查点。重复提交同一请求键只受理一次，超限后租约过期不会自动追加尝试 |
 | GET | `/{id}/sources/{sourceId}` | 校验摘要后读取精确原图 |
 | GET | `/{id}/versions/{version}` | 只读历史快照 |

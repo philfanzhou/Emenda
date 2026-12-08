@@ -74,7 +74,7 @@ summary { padding:7px 0; }
   const ROOT = '/admin/api/extractions';
   const analysisEnabled = {{(analysisEnabled ? "true" : "false")}};
   const MAX_POLLS = 60;
-  const statusNames = { Staging:'原图校验中', Queued:'排队中', Running:'识别与判错中', Succeeded:'处理完成', Archived:'已归档', Failed:'处理失败' };
+  const statusNames = { Staging:'原图校验中', AwaitingStart:'待开始分析', Queued:'排队中', Running:'识别与判错中', Succeeded:'处理完成', Archived:'已归档', Failed:'处理失败' };
   const outcomeNames = { correct:'正确', incorrect:'错误', unknown:'无法判断' };
   const state = { authenticated:false, job:null, loading:0, pollEpoch:0, pollTimer:null, pollCount:0, polling:false, busy:false, section:'判题结果', questionId:null, retryKeys:new Map() };
   const jobId = '{{jobId:D}}';
@@ -247,6 +247,11 @@ summary { padding:7px 0; }
     bar.append(title, actions); head.append(bar, node('p', job.grade + ' 年级 · ' + date(job.createdAt) + ' 创建 · 当前版本 v' + job.version, 'muted'));
     if (job.archivedAt) head.append(node('p', '归档时间：' + date(job.archivedAt), 'muted'));
     if (isActive(job)) { const label = node('p', pollLabel(), 'muted'); label.id = 'pollLabel'; head.append(label); }
+    if (job.status === 'AwaitingStart') {
+      head.append(node('p', '上传方选择了手动开始，原图已保存，尚未进入识别队列。', 'notice'));
+      if (analysisEnabled) { const start = button('开始分析', startJob); start.disabled = state.busy; head.append(start); }
+      else head.append(node('p', '当前部署未启用 AI 分析，暂不能开始。', 'muted'));
+    }
     if (job.status === 'Failed') {
       const retry = button('重试', retryJob);
       retry.disabled = job.version !== 0;
@@ -310,6 +315,16 @@ summary { padding:7px 0; }
       list.append(figure);
     });
     root.append(job.sources.length ? list : node('p', '暂无保留原图。', 'empty'));
+  }
+  async function startJob() {
+    const job = state.job; if (state.busy || !analysisEnabled || job.status !== 'AwaitingStart') return;
+    if (!confirm('开始分析这份试卷？')) return;
+    state.busy = true; renderJob();
+    try {
+      const body = await write('POST', jobUrl(job.id) + '/start');
+      acceptJob(body.data); notice('message', '已开始分析。');
+    } catch (error) { notice('message', '未能确认开始结果：' + error.message + '。请先查询最新状态。', 'error'); }
+    finally { state.busy = false; renderJob(); startPolling(); }
   }
   async function retryJob() {
     const job = state.job; if (state.busy || job.status !== 'Failed' || job.version !== 0) return;

@@ -7,7 +7,7 @@
   const api = '/admin/api/' + (mistakes ? 'mistakes' : 'extractions');
   const auth = '/admin/auth/oidc';
   const locationQuery = new URLSearchParams(location.search);
-  const statuses = { Staging:'校验中', Queued:'排队中', Running:'识别中', Succeeded:'已完成', Archived:'已归档', Failed:'失败' };
+  const statuses = { Staging:'校验中', AwaitingStart:'待开始分析', Queued:'排队中', Running:'识别中', Succeeded:'已完成', Archived:'已归档', Failed:'失败' };
   const reviews = ['未标记','待审核','已确认','已退回'];
   let student = (locationQuery.get('studentId') || '').slice(0,36);
   let page = Math.max(1, Math.min(100000, Number.parseInt(locationQuery.get('page'),10) || 1));

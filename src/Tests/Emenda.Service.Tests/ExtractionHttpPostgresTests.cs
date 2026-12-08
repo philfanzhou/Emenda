@@ -186,6 +186,89 @@ public sealed class ExtractionHttpPostgresTests
     }
 
     [Fact]
+    public async Task ImagesOnly_ManualStartWaitsUntilTheCallerStartsTheJob()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var signer = RSA.Create(2048);
+        using var root = new ExtractionHostFixture(database.Connection);
+        const string trust = "Emenda:Security:PortalStudentAssertions:0:";
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [trust + "CallerName"] = "http-tests", [trust + "Issuer"] = "https://portal.example",
+                [trust + "Audience"] = "emenda-images", [trust + "PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem()
+            })));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        async Task<HttpResponseMessage> Submit(string query, byte[] bytes)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, PortalStudentAssertion.UploadPath + query);
+            using var form = new MultipartFormDataContent();
+            var image = new ByteArrayContent(bytes);
+            image.Headers.ContentType = new("image/png");
+            form.Add(image, "images", "page.png");
+            request.Content = form;
+            var claims = PortalStudentAssertionTests.Claims();
+            claims["sub"] = "student-a"; claims["caller"] = "http-tests";
+            request.Headers.Add(PortalStudentAssertion.HeaderName, PortalStudentAssertionTests.Sign(signer, claims));
+            return await client.SendAsync(request);
+        }
+        var bytes = ExtractionTestImages.Png();
+        Assert.Equal(HttpStatusCode.BadRequest, (await Submit("?start=auto", bytes)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Submit("?start=manual&start=manual", bytes)).StatusCode);
+
+        var admitted = await Data<JsonElement>(await Submit("?start=manual", bytes));
+        Assert.Equal("AwaitingStart", admitted.GetProperty("status").GetString());
+        var id = admitted.GetProperty("id").GetGuid();
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        await service.RunQueuedAsync(default);
+        var waiting = await Data<ExtractionJobView>(await client.GetAsync($"/api/intake/extractions/{id}"));
+        Assert.Equal("AwaitingStart", waiting.Status);
+        Assert.Equal(0, waiting.Attempt);
+        Assert.Single(waiting.Sources);
+        // A replay without the query returns the existing job and does not start it.
+        var replay = await Data<JsonElement>(await Submit("", bytes));
+        Assert.Equal(id, replay.GetProperty("id").GetGuid());
+        Assert.Equal("AwaitingStart", replay.GetProperty("status").GetString());
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"/api/intake/extractions/{Guid.NewGuid()}/start", null)).StatusCode);
+        Assert.Equal("Queued", (await Data<ExtractionJobView>(await client.PostAsync($"/api/intake/extractions/{id}/start", null))).Status);
+        Assert.Equal("Queued", (await Data<ExtractionJobView>(await client.PostAsync($"/api/intake/extractions/{id}/start", null))).Status);
+        await service.RunQueuedAsync(default);
+        var started = await Data<ExtractionJobView>(await client.PostAsync($"/api/intake/extractions/{id}/start", null));
+        Assert.Equal("Succeeded", started.Status);
+        Assert.Equal(1, started.Attempt);
+
+        var automatic = await Data<JsonElement>(await Submit("", DistinctPng(8)));
+        Assert.Equal("Queued", automatic.GetProperty("status").GetString());
+        var staging = (await Data<JsonElement>(await Submit("?start=manual", DistinctPng(9)))).GetProperty("id").GetGuid();
+        await using (var db = database.CreateContext())
+            await db.ExtractionJobs.Where(j => j.Id == staging).ExecuteUpdateAsync(set => set.SetProperty(j => j.Status, "Staging"));
+        using var early = await client.PostAsync($"/api/intake/extractions/{staging}/start", null);
+        Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+        Assert.Equal("start_not_available", (await early.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+
+        // Resuming an interrupted upload keeps the start mode chosen when the job was created.
+        var resumedManual = await Data<JsonElement>(await Submit("", DistinctPng(9)));
+        Assert.Equal(staging, resumedManual.GetProperty("id").GetGuid());
+        Assert.Equal("AwaitingStart", resumedManual.GetProperty("status").GetString());
+        var automaticId = automatic.GetProperty("id").GetGuid();
+        await using (var db = database.CreateContext())
+            await db.ExtractionJobs.Where(j => j.Id == automaticId).ExecuteUpdateAsync(set => set.SetProperty(j => j.Status, "Staging"));
+        var resumedAutomatic = await Data<JsonElement>(await Submit("?start=manual", DistinctPng(8)));
+        Assert.Equal(automaticId, resumedAutomatic.GetProperty("id").GetGuid());
+        Assert.Equal("Queued", resumedAutomatic.GetProperty("status").GetString());
+    }
+
+    private static byte[] DistinctPng(int n)
+    {
+        using var image = new ImageMagick.MagickImage(ExtractionTestImages.Png());
+        image.Colorize(new ImageMagick.MagickColor((byte)(n * 23), 40, 80), new ImageMagick.Percentage(100));
+        return image.ToByteArray(ImageMagick.MagickFormat.Png);
+    }
+
+    [Fact]
     public async Task OnlyAuthenticatedAdminWithCsrfCanGrantTheSixthAttempt()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

@@ -33,7 +33,7 @@ h1 { font-size:30px; letter-spacing:-.04em; } h2 { font-size:19px; } h3 { font-s
 .notice.warning { color:#785618; background:#fff6df; border-color:#e3d1a6; }
 .pill { display:inline-block; border-radius:5px; padding:2px 9px; font-size:12px; font-weight:650; background:#eef0f4; color:#485165; white-space:nowrap; }
 .correct,.Succeeded { color:#236b53; background:#e6f3ed; } .incorrect,.Failed { color:#983e39; background:#fae9e7; }
-.unknown,.Queued { color:#795813; background:#fff2d8; } .Running,.Staging { color:#365993; background:#e8eefb; }
+.unknown,.Queued,.AwaitingStart { color:#795813; background:#fff2d8; } .Running,.Staging { color:#365993; background:#e8eefb; }
 .login-hero { max-width:540px; margin:65px auto; padding:36px; text-align:center; }
 .login-hero p { margin:12px 0 20px; }
 summary { font-weight:600; }

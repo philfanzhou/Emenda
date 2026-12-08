@@ -51,24 +51,34 @@ public sealed partial class ExtractionService(
 
     private static string SourceBindingHash(string owner, string sourceKey) => Payload.HashJson(new { owner, sourceKey });
 
+    // The images-only route keeps the start mode chosen at creation in its internal source key, so a replay that
+    // resumes a Staging upload cannot change it. The colon keeps these keys outside the caller-supplied alphabet.
+    private const string ManualImagesKeyPrefix = "images-manual:";
+    private static string ImagesSourceKey(Guid jobId, bool manualStart) => (manualStart ? ManualImagesKeyPrefix : "images:") + jobId.ToString("N");
+    private static bool StartsManually(ExtractionJobEntity job) => job.SourceKey.StartsWith(ManualImagesKeyPrefix, StringComparison.Ordinal);
+
     private static Task LockAdmissionAsync(MistakeDbContext db, string studentId, CancellationToken ct) =>
         LockAsync(db, "extraction-student-content:" + studentId, ct);
 
     public Task<ExtractionJobView> SubmitAsync(ExtractionAccess access, ExtractionUpload upload, CancellationToken ct = default)
     {
         Rules.ValidateUpload(upload);
-        return SubmitCoreAsync(access, upload.StudentId, upload.Grade, upload.SourceKey, upload.Images, ct);
+        return SubmitCoreAsync(access, upload.StudentId, upload.Grade, upload.SourceKey, upload.Images, false, ct);
     }
 
     public Task<ExtractionJobView> SubmitImagesAsync(ExtractionAccess access, string studentId,
-        List<ExtractionImage> images, CancellationToken ct = default)
+        List<ExtractionImage> images, CancellationToken ct = default) => SubmitImagesAsync(access, studentId, images, false, ct);
+
+    /// <param name="manualStart">Keeps the stored job in AwaitingStart until <see cref="StartAsync"/> queues it.</param>
+    public Task<ExtractionJobView> SubmitImagesAsync(ExtractionAccess access, string studentId,
+        List<ExtractionImage> images, bool manualStart, CancellationToken ct = default)
     {
         Rules.ValidateImages(studentId, images);
-        return SubmitCoreAsync(access, studentId, null, null, images, ct);
+        return SubmitCoreAsync(access, studentId, null, null, images, manualStart, ct);
     }
 
     private async Task<ExtractionJobView> SubmitCoreAsync(ExtractionAccess access, string studentId, int? grade,
-        string? suppliedSourceKey, List<ExtractionImage> images, CancellationToken ct)
+        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(access.Caller)) throw new ExtractionException("caller_required", 401);
         var owner = Owner(access);
@@ -124,8 +134,7 @@ public sealed partial class ExtractionService(
                     originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
                 }
                 var now = await NowAsync(db, ct);
-                // The colon keeps this internal key outside the caller-supplied key alphabet.
-                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? $"images:{jobId:N}",
+                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? ImagesSourceKey(jobId, manualStart),
                     PayloadHash = payloadHash, ContentHash = contentHash, StudentId = studentId, Grade = grade,
                     SourcesJson = Payload.Serialize(originals), CreatedAt = now, UpdatedAt = now, Status = "Staging" });
                 db.ExtractionObjects.AddRange(originals.Where(s => StudentOriginalReference.From(s.Path) is null).Select(s => new ExtractionObjectEntity
@@ -161,7 +170,8 @@ public sealed partial class ExtractionService(
         if (current.Status == "Staging")
         {
             await queue.ExtractionObjects.Where(o => o.JobId == jobId).ExecuteUpdateAsync(set => set.SetProperty(o => o.Pending, false), ct);
-            current.Status = "Queued";
+            // A resumed Staging upload keeps the start mode of the request that created it.
+            current.Status = StartsManually(current) ? "AwaitingStart" : "Queued";
             current.UpdatedAt = await NowAsync(queue, ct);
             await queue.SaveChangesAsync(ct);
             // Display variants for the stored originals are produced by the background backlog.
@@ -242,6 +252,29 @@ public sealed partial class ExtractionService(
             Superseded = superseded,
             DismissedQuestions = snapshot.Questions.Where(q => q.Question.Dismissed).ToList()
         };
+    }
+
+    public async Task<ExtractionJobView> StartAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)
+    {
+        await using var db = Open();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockAsync(db, id.ToString(), ct);
+        var job = await FindAsync(db, access, id, ct);
+        // Any later state means the job was already started, so a repeated request replays the current job.
+        if (job.Status == "Staging") throw new ExtractionException("start_not_available", 409);
+        var started = job.Status == "AwaitingStart";
+        if (started)
+        {
+            if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+            job.Status = "Queued";
+            job.UpdatedAt = await NowAsync(db, ct);
+            await db.SaveChangesAsync(ct);
+        }
+        var view = await ViewAsync(db, job, null, ct);
+        await tx.CommitAsync(ct);
+        if (started && access.Administrator)
+            logger.LogInformation("Administrator {Actor} started extraction {JobId}", access.Actor, id);
+        return view;
     }
 
     public async Task<ExtractionJobView> RetryAsync(ExtractionAccess access, Guid id, ExtractionRetryRequest request, CancellationToken ct = default)
