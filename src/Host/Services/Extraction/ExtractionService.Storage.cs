@@ -151,8 +151,7 @@ public sealed partial class ExtractionService
     }
 
     private async Task<ExtractionSnapshot> BuildSnapshotAsync(Guid jobId, Guid requestKey,
-        List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct, IReadOnlySet<Guid>? retainedQuestions = null,
-        IReadOnlySet<Guid>? corrected = null)
+        List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct, IReadOnlySet<Guid>? retainedQuestions = null)
     {
         var result = new List<ExtractionQuestionView>();
         var pages = sources.ToDictionary(s => s.Id);
@@ -177,20 +176,13 @@ public sealed partial class ExtractionService
                 result.Add(new(draft, old.ItemId, false, old.Images) { PrimaryImage = old.PrimaryImage });
                 continue;
             }
-            var picture = PictureMatches(old, draft, pages) ? old!.PrimaryImage!
-                : await ComposeQuestionImageAsync(jobId, requestKey, draft, pages, Rules.MinPictureScale, ct);
-            if (picture is null)
+            if (PictureMatches(old, draft, pages))
             {
-                // A correction aimed at this question is refused, so its boxes can be recropped at once. Anywhere else
-                // (analysis, reanalysis, whole-worksheet regrouping, another question's revision) the question is
-                // published without a picture or item and flagged, so one oversized question never blocks the rest.
-                // A question whose mistake already shows a picture is never stripped of it: that is refused too.
-                if (corrected?.Contains(draft.Id) == true || old?.ItemId is not null && old.HasImage())
-                    throw new ExtractionException(PictureTooLarge, 422);
-                result.Add(new(draft, old?.ItemId, false, []) { ImageError = PictureTooLarge });
+                result.Add(new(draft, old!.ItemId, false, []) { PrimaryImage = old.PrimaryImage, ImageWarning = old.ImageWarning });
                 continue;
             }
-            result.Add(new(draft, old?.ItemId, false, []) { PrimaryImage = picture });
+            var (picture, reduced) = await ComposeQuestionImageAsync(jobId, requestKey, draft, pages, ct);
+            result.Add(new(draft, old?.ItemId, false, []) { PrimaryImage = picture, ImageWarning = reduced ? PictureReduced : null });
         }
         return new(result);
     }

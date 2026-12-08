@@ -7,17 +7,37 @@ public sealed partial class ExtractionService
 {
     /// <summary>
     /// The question's one stored picture, cut from the originals in region reading order. One region is stored as its
-    /// crop; several are stacked (or laid out by the optional rows). No per-region object is written. Null when the
-    /// picture would need a scale below <paramref name="minScale"/> to fit the image bounds.
+    /// crop; several are stacked (or laid out by the optional rows). No per-region object is written. A picture is
+    /// always drawn, scaled down as far as the image bounds need; below <see cref="Rules.MinPictureScale"/> it is
+    /// reported as reduced, so a recrop or re-upload can be offered.
     /// </summary>
-    private async Task<ExtractionPrimaryImage?> ComposeQuestionImageAsync(Guid jobId, Guid requestKey,
-        ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, double minScale, CancellationToken ct)
+    private async Task<(ExtractionPrimaryImage Picture, bool Reduced)> ComposeQuestionImageAsync(Guid jobId, Guid requestKey,
+        ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, CancellationToken ct)
     {
-        // Plan from the recorded upright page sizes, so nothing is decoded for a picture that cannot be drawn.
+        // Plan from the recorded upright page sizes before any original is decoded.
         var natural = draft.Regions.Select(r => QuestionImage.CropSize(sources[r.SourceId].Width, sources[r.SourceId].Height,
             r.X0, r.Y0, r.X1, r.Y1)).ToArray();
-        if (QuestionImage.Plan(natural, PictureRows(draft), minScale) is not { } layout) return null;
-        // One original at a time, each part cut straight at its planned size.
+        var layout = QuestionImage.Plan(natural, PictureRows(draft));
+        while (true)
+        {
+            var image = await DrawAsync(draft, sources, layout, ct);
+            if (image.Bytes.Length <= Rules.MaxCropBytes)
+            {
+                var hash = Payload.HashBytes(image.Bytes);
+                var path = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{PictureKey(draft, sources)}-{hash}.png";
+                await TrackObjectAsync(jobId, path, ct);
+                await StoreAsync(path, image.Bytes, "image/png", ct);
+                return (new(path, image.Width, image.Height, image.Bytes.LongLength, hash), layout.Scale < Rules.MinPictureScale);
+            }
+            // A PNG over the byte limit within the pixel bounds is unusual (noisy photos); draw it smaller.
+            layout = QuestionImage.Plan(natural, PictureRows(draft), layout.Scale * 0.7);
+        }
+    }
+
+    // One original at a time, each part cut straight at its planned size.
+    private async Task<(byte[] Bytes, int Width, int Height)> DrawAsync(ExtractionQuestionDraft draft,
+        IReadOnlyDictionary<Guid, ExtractionSource> sources, QuestionImage.PictureLayout layout, CancellationToken ct)
+    {
         var parts = new byte[draft.Regions.Count][];
         foreach (var page in draft.Regions.Select((region, index) => (region, index)).GroupBy(p => p.region.SourceId))
         {
@@ -36,16 +56,10 @@ public sealed partial class ExtractionService
             }
             foreach (var (part, (_, index)) in cut.Zip(page)) parts[index] = part;
         }
-        var image = parts.Length == 1 ? (parts[0], layout.Width, layout.Height) : QuestionImage.Compose(parts, layout, ct);
-        if (image.Item1.Length > Rules.MaxCropBytes) return null;
-        var hash = Payload.HashBytes(image.Item1);
-        var path = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{PictureKey(draft, sources)}-{hash}.png";
-        await TrackObjectAsync(jobId, path, ct);
-        await StoreAsync(path, image.Item1, "image/png", ct);
-        return new(path, image.Item2, image.Item3, image.Item1.LongLength, hash);
+        return parts.Length == 1 ? (parts[0], layout.Width, layout.Height) : QuestionImage.Compose(parts, layout, ct);
     }
 
-    private const string PictureTooLarge = "question_image_too_large";
+    private const string PictureReduced = "question_image_reduced";
 
     private static List<List<int>> PictureRows(ExtractionQuestionDraft draft) =>
         draft.Composition?.Rows ?? Enumerable.Range(0, draft.Regions.Count).Select(i => new List<int> { i }).ToList();

@@ -28,13 +28,13 @@ public sealed class ExtractionImageTests
         return image.ToByteArray(ImageMagick.MagickFormat.Png);
     }
 
-    private static (byte[] Bytes, int Width, int Height) Draw(IReadOnlyList<byte[]> pages, List<List<int>> rows, double minScale)
+    private static (byte[] Bytes, int Width, int Height) Draw(IReadOnlyList<byte[]> pages, List<List<int>> rows)
     {
-        var layout = Assert.IsType<QuestionImage.PictureLayout>(QuestionImage.Plan(pages.Select(p =>
+        var layout = QuestionImage.Plan(pages.Select(p =>
         {
             using var image = new ImageMagick.MagickImage(p);
             return ((int)image.Width, (int)image.Height);
-        }).ToArray(), rows, minScale));
+        }).ToArray(), rows);
         var parts = pages.Select((page, i) => QuestionImage.CropParts(page, [(0, 0, 1, 1, layout.Sizes[i].Width, layout.Sizes[i].Height)]).Single()).ToList();
         return QuestionImage.Compose(parts, layout);
     }
@@ -42,7 +42,7 @@ public sealed class ExtractionImageTests
     [Fact]
     public void CompositionRespectsRowsAndLeavesWhiteGapWithoutRescaling()
     {
-        var layout = Draw([Page(ImageMagick.MagickColors.Red, 2, 2), Page(ImageMagick.MagickColors.Blue, 2, 2)], [[1, 0]], 0.5);
+        var layout = Draw([Page(ImageMagick.MagickColors.Red, 2, 2), Page(ImageMagick.MagickColors.Blue, 2, 2)], [[1, 0]]);
         Assert.Equal((20, 2), (layout.Width, layout.Height));
         using var combined = new ImageMagick.MagickImage(layout.Bytes);
         using var pixels = combined.GetPixels();
@@ -55,10 +55,10 @@ public sealed class ExtractionImageTests
     public void TallCompositionIsScaledUniformlyToFitWhileStillLegible()
     {
         // Three stacked regions of 6000px need 18032px; the picture keeps every region at the same reduced scale.
-        var plan = Assert.IsType<QuestionImage.PictureLayout>(QuestionImage.Plan([(90, 6000), (60, 6000), (30, 6000)], [[0], [1], [2]], 0.4));
+        var plan = QuestionImage.Plan([(90, 6000), (60, 6000), (30, 6000)], [[0], [1], [2]]);
         Assert.InRange(plan.Scale, 0.4, 8192d / 18032);
         var layout = Draw([Page(ImageMagick.MagickColors.Red, 90, 6000), Page(ImageMagick.MagickColors.Blue, 60, 6000),
-            Page(ImageMagick.MagickColors.Green, 30, 6000)], [[0], [1], [2]], 0.4);
+            Page(ImageMagick.MagickColors.Green, 30, 6000)], [[0], [1], [2]]);
         Assert.Equal((plan.Width, plan.Height), (layout.Width, layout.Height));
         Assert.InRange(layout.Height, 8000, 8192);
         Assert.Equal((int)(90 * plan.Scale), layout.Width);
@@ -71,12 +71,15 @@ public sealed class ExtractionImageTests
     }
 
     [Fact]
-    public void UnreadableCompositionIsRefusedWhenPlanned_ButAnyScaleCanBeAllowed()
+    public void AnyLayoutIsPlannedWithinTheBounds_AndACapLowersTheScale()
     {
-        // Fitting two full 8192px pages in one picture would need a scale just below one half.
-        Assert.Null(QuestionImage.Plan([(8192, 8192), (8192, 8192)], [[0], [1]], 0.5));
-        var forced = Assert.IsType<QuestionImage.PictureLayout>(QuestionImage.Plan([(8192, 8192), (8192, 8192)], [[0], [1]], 0));
-        Assert.True(forced.Height <= 8192 && (long)forced.Width * forced.Height <= 16_000_000);
+        // Two full 8192px pages fit only just below one half: still planned, and the caller warns about legibility.
+        var plan = QuestionImage.Plan([(8192, 8192), (8192, 8192)], [[0], [1]]);
+        Assert.True(plan.Scale < 0.5);
+        Assert.True(plan.Height <= 8192 && (long)plan.Width * plan.Height <= 16_000_000);
+        Assert.Equal(1, QuestionImage.Plan([(20, 20)], [[0]]).Scale);
+        Assert.Equal(0.5, QuestionImage.Plan([(20, 20)], [[0]], 0.5).Scale);
+        Assert.Equal((10, 10), (QuestionImage.Plan([(20, 20)], [[0]], 0.5).Width, QuestionImage.Plan([(20, 20)], [[0]], 0.5).Height));
     }
 
     [Fact]

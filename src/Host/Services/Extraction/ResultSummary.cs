@@ -19,8 +19,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
             {
                 // Every collected question is one mistake to review: unknown ones and correct ones collected on request
                 // are listed, but only incorrect judgments are counted as incorrect.
-                // A question flagged as undrawable has no item yet; it is shown on the task, not as a mistake card.
-                var mistakes = group.Where(q => !q.ItemDeleted && q.ImageError is null && Rules.Collected(q.Question)).Select(q =>
+                var mistakes = group.Where(q => !q.ItemDeleted && Rules.Collected(q.Question)).Select(q =>
                     new ResultMistake(q.Question.Id, q.ItemId, q.ItemDeleted,
                         q.Question.Statement, q.Question.StudentAnswer, q.Question.ReferenceAnswer,
                         q.Question.Explanation, q.Question.Evidence,

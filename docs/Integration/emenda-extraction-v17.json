@@ -3,7 +3,7 @@
   "info": {
     "title": "Emenda automatic extraction",
     "version": "17.0.0",
-    "description": "Each new collected question stores exactly one picture (primaryImage), cut from the originals along its ordered regions and stacked in reading order; no per-region image is stored and images is [] for new results. Regions stay as source geometry. Records published before v17 keep their per-region images as stored. A picture that cannot fit the image bounds at a legible scale never falls back to several pictures: a correction aimed at that question (a single-question adjustment, or adopting a proposal scoped to questions or regions) is refused with 422 question_image_too_large (it replaces the earlier 413 crop_too_large); so is any revision that would leave an existing mistake without its picture. Anywhere else (analysis, reanalysis, whole-worksheet regrouping, revisions of other questions) the question is published without a picture or mistake item and carries imageError question_image_too_large, while the rest of the worksheet publishes normally; it is not listed among the summary mistakes (its incorrect judgment still counts in incorrect), and the task is not archived until it is recropped. Either way, recrop the boxes or re-upload clearer, smaller pages. Orientation correction may redraw a picture below the legibility scale rather than leave a page unturned. Image-only intake can defer analysis with start=manual until the caller starts the task. Current-only question corrections. Originals remain available to administrators after archival; only current collected questions (incorrect, unknown, or correct and collected on request) have a formal picture and a mistake item. Retired versions retain receipts and operator-only withdrawal evidence and return 410 for geometry. Trusted BFFs authorize student and subject, filter results and bind identifiers. AI suggestions never imply adoption or review confirmation."
+    "description": "Each new collected question stores exactly one picture (primaryImage), cut from the originals along its ordered regions and stacked in reading order; no per-region image is stored and images is [] for new results. Regions stay as source geometry. Records published before v17 keep their per-region images as stored. A picture larger than the image bounds is scaled down uniformly to fit; below half of the original resolution it is still published as the one picture with its mistake, and the question carries imageWarning question_image_reduced so the caller can offer a recrop or re-upload. There is never a fallback to several pictures. Image-only intake can defer analysis with start=manual until the caller starts the task. Current-only question corrections. Originals remain available to administrators after archival; only current collected questions (incorrect, unknown, or correct and collected on request) have a formal picture and a mistake item. Retired versions retain receipts and operator-only withdrawal evidence and return 410 for geometry. Trusted BFFs authorize student and subject, filter results and bind identifiers. AI suggestions never imply adoption or review confirmation."
   },
   "security": [
     {
@@ -795,7 +795,7 @@
         }
       ],
       "post": {
-        "description": "Publish the stored AI candidate for the expected worksheet version. 422 question_image_too_large means a proposed question of a questions- or regions-scoped proposal could not be drawn as one legible picture; nothing is published. Whole-worksheet (all) proposals publish such a question flagged with imageError instead, unless it already has a mistake with a picture, which is refused with 422 as well.",
+        "description": "Publish the stored AI candidate for the expected worksheet version.",
         "responses": {
           "200": {
             "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
@@ -863,9 +863,6 @@
             "$ref": "#/components/responses/Error"
           },
           "413": {
-            "$ref": "#/components/responses/Error"
-          },
-          "422": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -1716,7 +1713,7 @@
         }
       ],
       "post": {
-        "description": "Publish the stored AI candidate for the expected worksheet version. 422 question_image_too_large means a proposed question of a questions- or regions-scoped proposal could not be drawn as one legible picture; nothing is published. Whole-worksheet (all) proposals publish such a question flagged with imageError instead, unless it already has a mistake with a picture, which is refused with 422 as well.",
+        "description": "Publish the stored AI candidate for the expected worksheet version.",
         "responses": {
           "200": {
             "description": "Versioned operation result; same requestKey and exact payload replays its receipt.",
@@ -1787,9 +1784,6 @@
             "$ref": "#/components/responses/Error"
           },
           "413": {
-            "$ref": "#/components/responses/Error"
-          },
-          "422": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -3103,12 +3097,12 @@
               }
             }
           },
-          "imageError": {
+          "imageWarning": {
             "type": "string",
             "enum": [
-              "question_image_too_large"
+              "question_image_reduced"
             ],
-            "description": "Present only when a collected question has no picture because its parts cannot be drawn legibly within the image bounds. It has no mistake item until its boxes are recropped or its pages re-uploaded. Omitted otherwise."
+            "description": "Present when the picture had to be drawn below half of the original resolution to fit the image bounds and may not be legible. The picture and mistake are published as usual; offer a recrop (narrower boxes) or a re-upload of clearer, smaller pages. Omitted otherwise."
           },
           "primaryImage": {
             "type": "object",

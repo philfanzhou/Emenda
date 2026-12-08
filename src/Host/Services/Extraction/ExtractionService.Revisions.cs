@@ -19,8 +19,6 @@ public sealed partial class ExtractionService
         var hash = request.Hash;
         await using var jobLock = await SerializeJobAsync(id, ct);
         List<ExtractionQuestionDraft> drafts;
-        // Questions this request explicitly redraws; an undrawable one among them refuses the request.
-        HashSet<Guid> corrected = questionId is { } single ? [single] : [];
         ExtractionJobEntity initial;
         ExtractionSnapshot prior;
         await using (var db = Open())
@@ -37,7 +35,7 @@ public sealed partial class ExtractionService
             if (initial.Status is not ("Succeeded" or "Failed")) throw new ExtractionException("processing_in_progress", 409);
             prior = await CurrentSnapshotAsync(db, initial, ct);
             if (proposalId is { } candidate)
-                (drafts, corrected) = await ProposalRevisionAsync(db, id, initial.Version, prior, candidate, ct);
+                drafts = await ProposalRevisionAsync(db, id, initial.Version, prior, candidate, ct);
             else
             {
                 if (questionId.HasValue && !prior.Questions.Any(q => q.Question.Id == questionId))
@@ -65,8 +63,7 @@ public sealed partial class ExtractionService
             if (drafts.Any(q => q.Dismissed && !dismissed.Contains(q.Id)))
                 throw new ExtractionException("invalid_questions");
         }
-        var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct, retainedQuestions,
-            corrected);
+        var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct, retainedQuestions);
         await using var publish = Open();
         await using var tx = await publish.Database.BeginTransactionAsync(ct);
         await LockAsync(publish, id.ToString(), ct);
@@ -138,12 +135,6 @@ public sealed partial class ExtractionService
                 published.Add(proposed);
                 continue;
             }
-            if (proposed.ImageError is not null)
-            {
-                // A question flagged as undrawable creates, reopens or rewrites no item; any older item stays as it was.
-                published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });
-                continue;
-            }
             var collected = Rules.Collected(proposed.Question);
             // A question published unknown before unknown ones were collected has no picture yet, and its item, if any, was
             // rejected only because of that judgment. The first revision that rebuilds the snapshot creates or reopens the
@@ -180,6 +171,12 @@ public sealed partial class ExtractionService
                 item.ReviewedAt = null;
                 // A single-question AI adjustment revises the analysis of the same pending mistake.
                 if (row.Id != adjustedQuestionId) item.RootCause = null;
+                item.UpdatedAt = now;
+            }
+            else if (item is not null && proposed.PrimaryImage is { } picture && old?.PrimaryImage?.Path != picture.Path)
+            {
+                // Unchanged content drawn again from changed originals: the item follows its picture, keeping its review.
+                item.SourceRegions = PublishedRegions(proposed);
                 item.UpdatedAt = now;
             }
             published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });

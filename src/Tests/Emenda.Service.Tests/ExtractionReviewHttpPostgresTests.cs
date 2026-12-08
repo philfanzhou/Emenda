@@ -206,8 +206,8 @@ public sealed class ExtractionReviewHttpPostgresTests
 
     [Theory]
     [InlineData(2, true)]   // 12016px tall: scaled to fit at about two thirds, still legible
-    [InlineData(3, false)]  // 18032px tall: would need about 0.45, below the legible floor
-    public async Task TallQuestionIsScaledToFitOrFlaggedWithoutStoringSeveralPictures(int count, bool published)
+    [InlineData(3, false)]  // 18032px tall: about 0.45, below the legible floor, so it is drawn with a warning
+    public async Task TallQuestionIsScaledToFitAndWarnsBelowHalfWithoutStoringSeveralPictures(int count, bool published)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
@@ -239,86 +239,28 @@ public sealed class ExtractionReviewHttpPostgresTests
         }
         else
         {
-            // The worksheet still publishes; the question is flagged instead of becoming a gallery or failing the task.
+            // Still one picture and one mistake, never a gallery or a failed task; the reduction is surfaced.
             Assert.Equal("Succeeded", result.Status);
             var question = Assert.Single(result.Questions);
-            Assert.Equal("question_image_too_large", question.ImageError);
-            Assert.False(question.HasImage());
-            Assert.Null(question.ItemId);
-            Assert.Empty(stored);
-            var flaggedSummary = await Data<JsonElement>(await caller.GetAsync($"/api/intake/extractions/{job.Id}/summary"));
-            Assert.All(flaggedSummary.GetProperty("groups").EnumerateArray(),
-                group => Assert.Empty(group.GetProperty("mistakes").EnumerateArray()));
+            var picture = question.Picture();
+            Assert.Equal("question_image_reduced", question.ImageWarning);
+            Assert.InRange(picture.Height, 8000, 8192);
+            Assert.NotNull(question.ItemId);
+            Assert.Equal([picture.Path], stored);
+            var summary = await Data<JsonElement>(await caller.GetAsync($"/api/intake/extractions/{job.Id}/summary"));
+            var mistake = Assert.Single(Assert.Single(summary.GetProperty("groups").EnumerateArray()).GetProperty("mistakes").EnumerateArray());
+            Assert.Equal(question.ItemId.ToString(), mistake.GetProperty("itemId").GetString());
 
-            // Recropping it to parts that fit draws its picture and makes it a pending mistake.
+            // Recropping it to parts that fit redraws a legible picture on the same pending mistake.
             var admin = new ExtractionAccess("admin", "teacher", true);
             var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
             var recropped = await database.AdoptQuestionAsync(service, admin, job.Id, question.Question.Id, new(Guid.NewGuid(),
                 result.Version, "只保留前两页", question.Question with { Regions = question.Question.Regions.Take(2).ToList() }));
             var fixedQuestion = Assert.IsType<ExtractionQuestionView>(recropped.Question);
-            Assert.Null(fixedQuestion.ImageError);
-            Assert.InRange(fixedQuestion.Picture().Height, 8000, 8192);
-            Assert.NotNull(fixedQuestion.ItemId);
-
-            // Correcting that question back to parts that cannot be drawn is refused, and nothing is published.
-            var refused = await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptQuestionAsync(service, admin, job.Id,
-                question.Question.Id, new(Guid.NewGuid(), recropped.Version, "三页都要", question.Question)));
-            Assert.Equal((422, "question_image_too_large"), (refused.Status, refused.Code));
-            Assert.Equal(recropped.Version, (await service.GetAsync(admin, job.Id)).Version);
-
-            // A whole-worksheet regrouping that would leave that mistake without its picture is refused as well.
-            var regrouped = await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptWorksheetAsync(service, admin, job.Id,
-                new(Guid.NewGuid(), recropped.Version, "重新分组", [question.Question])));
-            Assert.Equal((422, "question_image_too_large"), (regrouped.Status, regrouped.Code));
-            var kept = Assert.Single((await service.GetAsync(admin, job.Id)).Questions);
-            Assert.Equal(fixedQuestion.Picture(), kept.Picture());
-            Assert.Equal(fixedQuestion.ItemId, kept.ItemId);
+            Assert.Null(fixedQuestion.ImageWarning);
+            Assert.NotEqual(picture.Path, fixedQuestion.Picture().Path);
+            Assert.Equal(question.ItemId, fixedQuestion.ItemId);
         }
-    }
-
-    [Fact]
-    public async Task TaskWithAFlaggedQuestionIsNotArchivedWhenTheOtherMistakesAreReviewed()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        using var factory = new ExtractionHostFixture(database.Connection, analyzer: new FirstPageAloneAnalysis());
-        using var caller = factory.CreateClient();
-        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
-        var colors = new[] { ImageMagick.MagickColors.Red, ImageMagick.MagickColors.Blue, ImageMagick.MagickColors.Green, ImageMagick.MagickColors.Yellow };
-        var pages = colors.Select(color =>
-        {
-            using var image = new ImageMagick.MagickImage(color, 40, 6000);
-            return image.ToByteArray(ImageMagick.MagickFormat.Png);
-        }).ToArray();
-        using var upload = Upload("flagged-archive", pages);
-        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
-        using var scope = factory.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
-
-        var taskPath = $"/api/intake/extractions/{job.Id}";
-        var ready = await Data<ExtractionJobView>(await caller.GetAsync(taskPath));
-        Assert.Equal("Succeeded", ready.Status);
-        var drawn = Assert.Single(ready.Questions, q => q.ImageError is null);
-        var flagged = Assert.Single(ready.Questions, q => q.ImageError is not null);
-        Assert.Null(flagged.ItemId);
-        var review = await Data<JsonElement>(await caller.PostAsJsonAsync($"{taskPath}/questions/{drawn.Question.Id}/review",
-            new ExtractionReviewRequest(ready.Version, drawn.ItemId!.Value, 2, "teacher", null)));
-        Assert.False(review.GetProperty("jobArchived").GetBoolean());
-        Assert.Equal("Succeeded", (await Data<ExtractionJobView>(await caller.GetAsync(taskPath))).Status);
-    }
-
-    // The first page is one question; the remaining three pages are one question too tall to draw legibly.
-    private sealed class FirstPageAloneAnalysis : IQuestionAnalysisClient
-    {
-        public Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default) =>
-            Task.FromResult(new QuestionAnalysisResult("controlled-test-model", [
-                Question("1 + 1 = ?", request.Images.Take(1)), Question("2 + 2 = ?", request.Images.Skip(1))]));
-
-        private static ExtractionQuestionDraft Question(string statement, IEnumerable<QuestionAnalysisImage> pages) => new()
-        {
-            Subject = 2, Statement = statement, StudentAnswer = "3", ReferenceAnswer = "2", Explanation = "Add",
-            Evidence = "Actual attempt differs", Outcome = "incorrect",
-            Regions = pages.Select(i => new ExtractionRegion(i.SourceId, 0, 0, 1, 1)).ToList()
-        };
     }
 
     private static MultipartFormDataContent Upload(string key, byte[][] pages)

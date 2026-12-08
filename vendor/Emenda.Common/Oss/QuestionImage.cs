@@ -38,21 +38,24 @@ public static class QuestionImage
 
     /// <summary>
     /// Plans a picture of parts with the given natural pixel sizes, row by row, entries of a row left to right. Within
-    /// the shared decoder bounds every pixel is kept; a larger layout is scaled down uniformly (gaps included) to fit.
-    /// Null when that would need a scale below <paramref name="minScale"/>. Nothing is decoded.
+    /// the shared decoder bounds every pixel is kept; a larger layout is scaled down uniformly (gaps included) to fit,
+    /// and never above <paramref name="maxScale"/>. The caller judges legibility from the resulting scale. Nothing is
+    /// decoded.
     /// </summary>
-    public static PictureLayout? Plan(IReadOnlyList<(int Width, int Height)> natural, IReadOnlyList<List<int>> rows, double minScale)
+    public static PictureLayout Plan(IReadOnlyList<(int Width, int Height)> natural, IReadOnlyList<List<int>> rows,
+        double maxScale = 1)
     {
         var full = Layout(natural, rows, Gap);
-        var scale = Math.Min(1d, Math.Min(MaxSide / (double)full.Width, MaxSide / (double)full.Height));
+        var scale = Math.Min(maxScale, Math.Min(MaxSide / (double)full.Width, MaxSide / (double)full.Height));
         scale = Math.Min(scale, Math.Sqrt(MaxPixels / ((double)full.Width * full.Height)));
-        if (scale < minScale) return null;
         // Rounding down keeps every scaled term, and so the canvas, within the bounds the scale was chosen for.
+        // Each part keeps at least one pixel, which cannot exceed the bounds for the at most 32 parts of a question.
         var sizes = natural.Select(p => scale < 1
             ? (Math.Max(1, (int)(p.Width * scale)), Math.Max(1, (int)(p.Height * scale))) : (p.Width, p.Height)).ToArray();
         var gap = scale < 1 ? (int)(Gap * scale) : Gap;
         var (width, height, _) = Layout(sizes, rows, gap);
-        if (width is < 1 or > MaxSide || height is < 1 or > MaxSide || width * height > MaxPixels) return null;
+        if (width is < 1 or > MaxSide || height is < 1 or > MaxSide || width * height > MaxPixels)
+            throw new ArgumentException("Picture layout exceeds the image bounds.");
         return new(scale, gap, sizes, rows, (int)width, (int)height);
     }
 
@@ -86,7 +89,8 @@ public static class QuestionImage
             crop.ResetPage();
             // The plan comes from recorded page sizes. Rounding a scale moves each side by under a pixel, so the
             // cross products differ by at most the longer side; more means the record does not match the image.
-            if (Math.Abs((long)width * part.Height - (long)height * part.Width) > Math.Max(width, height))
+            if (part.Width > 1 && part.Height > 1 &&
+                Math.Abs((long)width * part.Height - (long)height * part.Width) > Math.Max(width, height))
                 throw new InvalidDataException("Planned part size does not match the image.");
             if (crop.Width != part.Width || crop.Height != part.Height)
                 crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
