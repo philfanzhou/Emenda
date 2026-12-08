@@ -248,6 +248,17 @@ public sealed class ExtractionHttpPostgresTests
         using var early = await client.PostAsync($"/api/intake/extractions/{staging}/start", null);
         Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
         Assert.Equal("start_not_available", (await early.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+
+        // Resuming an interrupted upload keeps the start mode chosen when the job was created.
+        var resumedManual = await Data<JsonElement>(await Submit("", DistinctPng(9)));
+        Assert.Equal(staging, resumedManual.GetProperty("id").GetGuid());
+        Assert.Equal("AwaitingStart", resumedManual.GetProperty("status").GetString());
+        var automaticId = automatic.GetProperty("id").GetGuid();
+        await using (var db = database.CreateContext())
+            await db.ExtractionJobs.Where(j => j.Id == automaticId).ExecuteUpdateAsync(set => set.SetProperty(j => j.Status, "Staging"));
+        var resumedAutomatic = await Data<JsonElement>(await Submit("?start=manual", DistinctPng(8)));
+        Assert.Equal(automaticId, resumedAutomatic.GetProperty("id").GetGuid());
+        Assert.Equal("Queued", resumedAutomatic.GetProperty("status").GetString());
     }
 
     private static byte[] DistinctPng(int n)

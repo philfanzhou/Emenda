@@ -248,9 +248,9 @@ summary { padding:7px 0; }
     if (job.archivedAt) head.append(node('p', '归档时间：' + date(job.archivedAt), 'muted'));
     if (isActive(job)) { const label = node('p', pollLabel(), 'muted'); label.id = 'pollLabel'; head.append(label); }
     if (job.status === 'AwaitingStart') {
-      const start = button('开始分析', startJob);
-      start.disabled = state.busy;
-      head.append(node('p', '上传方选择了手动开始，原图已保存，尚未进入识别队列。', 'notice'), start);
+      head.append(node('p', '上传方选择了手动开始，原图已保存，尚未进入识别队列。', 'notice'));
+      if (analysisEnabled) { const start = button('开始分析', startJob); start.disabled = state.busy; head.append(start); }
+      else head.append(node('p', '当前部署未启用 AI 分析，暂不能开始。', 'muted'));
     }
     if (job.status === 'Failed') {
       const retry = button('重试', retryJob);
@@ -317,7 +317,7 @@ summary { padding:7px 0; }
     root.append(job.sources.length ? list : node('p', '暂无保留原图。', 'empty'));
   }
   async function startJob() {
-    const job = state.job; if (state.busy || job.status !== 'AwaitingStart') return;
+    const job = state.job; if (state.busy || !analysisEnabled || job.status !== 'AwaitingStart') return;
     if (!confirm('开始分析这份试卷？')) return;
     state.busy = true; renderJob();
     try {

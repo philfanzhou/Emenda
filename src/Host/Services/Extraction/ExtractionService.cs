@@ -51,6 +51,12 @@ public sealed partial class ExtractionService(
 
     private static string SourceBindingHash(string owner, string sourceKey) => Payload.HashJson(new { owner, sourceKey });
 
+    // The images-only route keeps the start mode chosen at creation in its internal source key, so a replay that
+    // resumes a Staging upload cannot change it. The colon keeps these keys outside the caller-supplied alphabet.
+    private const string ManualImagesKeyPrefix = "images-manual:";
+    private static string ImagesSourceKey(Guid jobId, bool manualStart) => (manualStart ? ManualImagesKeyPrefix : "images:") + jobId.ToString("N");
+    private static bool StartsManually(ExtractionJobEntity job) => job.SourceKey.StartsWith(ManualImagesKeyPrefix, StringComparison.Ordinal);
+
     private static Task LockAdmissionAsync(MistakeDbContext db, string studentId, CancellationToken ct) =>
         LockAsync(db, "extraction-student-content:" + studentId, ct);
 
@@ -128,8 +134,7 @@ public sealed partial class ExtractionService(
                     originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
                 }
                 var now = await NowAsync(db, ct);
-                // The colon keeps this internal key outside the caller-supplied key alphabet.
-                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? $"images:{jobId:N}",
+                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? ImagesSourceKey(jobId, manualStart),
                     PayloadHash = payloadHash, ContentHash = contentHash, StudentId = studentId, Grade = grade,
                     SourcesJson = Payload.Serialize(originals), CreatedAt = now, UpdatedAt = now, Status = "Staging" });
                 db.ExtractionObjects.AddRange(originals.Where(s => StudentOriginalReference.From(s.Path) is null).Select(s => new ExtractionObjectEntity
@@ -165,8 +170,8 @@ public sealed partial class ExtractionService(
         if (current.Status == "Staging")
         {
             await queue.ExtractionObjects.Where(o => o.JobId == jobId).ExecuteUpdateAsync(set => set.SetProperty(o => o.Pending, false), ct);
-            // A resumed Staging upload follows the start mode of the request that completes it.
-            current.Status = manualStart ? "AwaitingStart" : "Queued";
+            // A resumed Staging upload keeps the start mode of the request that created it.
+            current.Status = StartsManually(current) ? "AwaitingStart" : "Queued";
             current.UpdatedAt = await NowAsync(queue, ct);
             await queue.SaveChangesAsync(ct);
             // Display variants for the stored originals are produced by the background backlog.
