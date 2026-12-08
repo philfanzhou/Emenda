@@ -184,7 +184,9 @@ public sealed partial class ExtractionService
                 // A correction aimed at this question is refused, so its boxes can be recropped at once. Anywhere else
                 // (analysis, reanalysis, whole-worksheet regrouping, another question's revision) the question is
                 // published without a picture or item and flagged, so one oversized question never blocks the rest.
-                if (corrected?.Contains(draft.Id) == true) throw new ExtractionException(PictureTooLarge, 422);
+                // A question whose mistake already shows a picture is never stripped of it: that is refused too.
+                if (corrected?.Contains(draft.Id) == true || old?.ItemId is not null && old.HasImage())
+                    throw new ExtractionException(PictureTooLarge, 422);
                 result.Add(new(draft, old?.ItemId, false, []) { ImageError = PictureTooLarge });
                 continue;
             }

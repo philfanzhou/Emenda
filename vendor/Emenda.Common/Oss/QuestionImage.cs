@@ -79,8 +79,11 @@ public static class QuestionImage
         {
             ct.ThrowIfCancellationRequested();
             ValidateRegion(part.X0, part.Y0, part.X1, part.Y1);
-            using var crop = image.Clone();
-            Cut(crop, part.X0, part.Y0, part.X1, part.Y1);
+            // Copy only the region's pixels, never a second full page.
+            var (width, height) = CropSize((int)image.Width, (int)image.Height, part.X0, part.Y0, part.X1, part.Y1);
+            using var crop = image.CloneArea(new MagickGeometry((int)Math.Floor(part.X0 * image.Width),
+                (int)Math.Floor(part.Y0 * image.Height), (uint)width, (uint)height));
+            crop.ResetPage();
             if (crop.Width != part.Width || crop.Height != part.Height)
                 crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
             crop.Strip();

@@ -246,6 +246,9 @@ public sealed class ExtractionReviewHttpPostgresTests
             Assert.False(question.HasImage());
             Assert.Null(question.ItemId);
             Assert.Empty(stored);
+            var flaggedSummary = await Data<JsonElement>(await caller.GetAsync($"/api/intake/extractions/{job.Id}/summary"));
+            Assert.All(flaggedSummary.GetProperty("groups").EnumerateArray(),
+                group => Assert.Empty(group.GetProperty("mistakes").EnumerateArray()));
 
             // Recropping it to parts that fit draws its picture and makes it a pending mistake.
             var admin = new ExtractionAccess("admin", "teacher", true);
@@ -262,6 +265,14 @@ public sealed class ExtractionReviewHttpPostgresTests
                 question.Question.Id, new(Guid.NewGuid(), recropped.Version, "三页都要", question.Question)));
             Assert.Equal((422, "question_image_too_large"), (refused.Status, refused.Code));
             Assert.Equal(recropped.Version, (await service.GetAsync(admin, job.Id)).Version);
+
+            // A whole-worksheet regrouping that would leave that mistake without its picture is refused as well.
+            var regrouped = await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptWorksheetAsync(service, admin, job.Id,
+                new(Guid.NewGuid(), recropped.Version, "重新分组", [question.Question])));
+            Assert.Equal((422, "question_image_too_large"), (regrouped.Status, regrouped.Code));
+            var kept = Assert.Single((await service.GetAsync(admin, job.Id)).Questions);
+            Assert.Equal(fixedQuestion.Picture(), kept.Picture());
+            Assert.Equal(fixedQuestion.ItemId, kept.ItemId);
         }
     }
 

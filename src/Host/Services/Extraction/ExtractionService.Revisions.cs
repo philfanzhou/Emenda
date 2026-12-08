@@ -138,6 +138,12 @@ public sealed partial class ExtractionService
                 published.Add(proposed);
                 continue;
             }
+            if (proposed.ImageError is not null)
+            {
+                // A question flagged as undrawable creates, reopens or rewrites no item; any older item stays as it was.
+                published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });
+                continue;
+            }
             var collected = Rules.Collected(proposed.Question);
             // A question published unknown before unknown ones were collected has no picture yet, and its item, if any, was
             // rejected only because of that judgment. The first revision that rebuilds the snapshot creates or reopens the
