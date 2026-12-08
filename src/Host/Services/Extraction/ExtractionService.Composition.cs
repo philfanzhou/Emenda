@@ -15,12 +15,26 @@ public sealed partial class ExtractionService
         ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, CancellationToken ct)
     {
         // Plan from the recorded upright page sizes before any original is decoded.
-        var natural = draft.Regions.Select(r => QuestionImage.CropSize(sources[r.SourceId].Width, sources[r.SourceId].Height,
-            r.X0, r.Y0, r.X1, r.Y1)).ToArray();
-        var layout = QuestionImage.Plan(natural, PictureRows(draft));
-        while (true)
+        var pages = draft.Regions.Select(r => r.SourceId).Distinct().ToDictionary(id => id, id => (sources[id].Width, sources[id].Height));
+        var maxScale = 1d;
+        for (int sizeFixes = 0, byteRetries = 0; ;)
         {
-            var image = await DrawAsync(draft, sources, layout, ct);
+            var natural = draft.Regions.Select(r => QuestionImage.CropSize(pages[r.SourceId].Width, pages[r.SourceId].Height,
+                r.X0, r.Y0, r.X1, r.Y1)).ToArray();
+            var layout = QuestionImage.Plan(natural, PictureRows(draft), maxScale);
+            (byte[] Bytes, int Width, int Height) image;
+            try
+            {
+                image = await DrawAsync(draft, sources, layout, ct);
+            }
+            catch (PageMismatch mismatch) when (sizeFixes++ < pages.Count)
+            {
+                // A recorded page size that disagrees with the verified original must neither stretch the picture nor
+                // fail the worksheet: plan again from the size the original actually decodes to.
+                logger.LogWarning("Question picture page size differs from its record; planning from the decoded size");
+                pages[mismatch.SourceId] = mismatch.Size;
+                continue;
+            }
             if (image.Bytes.Length <= Rules.MaxCropBytes)
             {
                 var hash = Payload.HashBytes(image.Bytes);
@@ -29,9 +43,16 @@ public sealed partial class ExtractionService
                 await StoreAsync(path, image.Bytes, "image/png", ct);
                 return (new(path, image.Width, image.Height, image.Bytes.LongLength, hash), layout.Scale < Rules.MinPictureScale);
             }
-            // A PNG over the byte limit within the pixel bounds is unusual (noisy photos); draw it smaller.
-            layout = QuestionImage.Plan(natural, PictureRows(draft), layout.Scale * 0.7);
+            // A PNG over the byte limit within the pixel bounds is unusual (noisy photos); draw it smaller, a few times.
+            if (++byteRetries > 8) throw new InvalidOperationException("Question picture stays over the byte limit.");
+            maxScale = layout.Scale * 0.7;
         }
+    }
+
+    private sealed class PageMismatch(Guid sourceId, (int Width, int Height) size) : Exception
+    {
+        public Guid SourceId { get; } = sourceId;
+        public (int Width, int Height) Size { get; } = size;
     }
 
     // One original at a time, each part cut straight at its planned size.
@@ -48,11 +69,9 @@ public sealed partial class ExtractionService
                 cut = QuestionImage.CropParts(original, page.Select(p => (p.region.X0, p.region.Y0, p.region.X1, p.region.Y1,
                     layout.Sizes[p.index].Width, layout.Sizes[p.index].Height)).ToList(), layout.Scale, ct);
             }
-            catch (InvalidDataException)
+            catch (QuestionImage.PageSizeMismatchException mismatch)
             {
-                // The recorded page size disagrees with the verified original: never store a stretched picture.
-                logger.LogWarning("Question picture parts do not match their recorded page size");
-                throw new ExtractionException("source_size_conflict", 503);
+                throw new PageMismatch(page.Key, (mismatch.Width, mismatch.Height));
             }
             foreach (var (part, (_, index)) in cut.Zip(page)) parts[index] = part;
         }

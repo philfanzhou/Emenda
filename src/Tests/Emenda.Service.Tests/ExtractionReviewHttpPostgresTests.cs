@@ -263,6 +263,46 @@ public sealed class ExtractionReviewHttpPostgresTests
         }
     }
 
+    [Fact]
+    public async Task PageWhoseRecordedSizeIsWrongIsDrawnFromItsDecodedSize_WithoutFailingARevision()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var caller = factory.CreateClient();
+        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var pages = new[] { ImageMagick.MagickColors.Red, ImageMagick.MagickColors.Blue }.Select(color =>
+        {
+            using var image = new ImageMagick.MagickImage(color, 80, 30);
+            return image.ToByteArray(ImageMagick.MagickFormat.Png);
+        }).ToArray();
+        using var upload = Upload("wrong-page-size", pages);
+        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        await service.RunQueuedAsync(default);
+        var admin = new ExtractionAccess("admin", "teacher", true);
+        var ready = await service.GetAsync(admin, job.Id);
+        var question = Assert.Single(ready.Questions);
+        await using (var context = database.CreateContext())
+        {
+            // First analysis cross-checks page sizes; a record that drifts afterwards claims twice the real size.
+            var row = await context.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
+            var sources = JsonSerializer.Deserialize<List<ExtractionSource>>(row.SourcesJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            sources[0] = sources[0] with { Width = 160, Height = 60 };
+            row.SourcesJson = JsonSerializer.Serialize(sources, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            await context.SaveChangesAsync();
+        }
+
+        var reordered = await database.AdoptQuestionAsync(service, admin, job.Id, question.Question.Id, new(Guid.NewGuid(),
+            ready.Version, "调换顺序", question.Question with { Regions = question.Question.Regions.AsEnumerable().Reverse().ToList() }));
+        var redrawn = Assert.IsType<ExtractionQuestionView>(reordered.Question);
+        Assert.Equal(question.ItemId, redrawn.ItemId);
+        Assert.Null(redrawn.ImageWarning);
+        Assert.NotEqual(question.Picture().Path, redrawn.Picture().Path);
+        // Both parts at their real size, never stretched to the recorded one.
+        Assert.Equal((80, 30 + 16 + 30), (redrawn.Picture().Width, redrawn.Picture().Height));
+    }
+
     private static MultipartFormDataContent Upload(string key, byte[][] pages)
     {
         var form = new MultipartFormDataContent();

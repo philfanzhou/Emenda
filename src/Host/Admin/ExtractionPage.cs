@@ -345,7 +345,7 @@ summary { padding:7px 0; }
     article.append(heading, node('p', '学科代码 ' + q.subject, 'muted'));
     const evidence = node('div', null, 'evidence'), crops = node('div', null, 'crops'), text = node('div');
     crops.append(node('h4', '原图证据'));
-    if (view.imageWarning === 'question_image_reduced') crops.append(node('p', '这道题的各部分较多，题图已缩小到原分辨率一半以下，可能看不清。请缩小框选范围后重新识别，或重新上传更清晰的分页照片。', 'notice warning'));
+    if (view.imageWarning === 'question_image_reduced') crops.append(node('p', '题图已缩小到原分辨率一半以下，可能看不清。请缩小框选范围后重新识别，或重新上传更清晰的分页照片。', 'notice warning'));
     if (!view.images.length && !view.primaryImage) crops.append(node('p', '此版本没有题图。', 'muted'));
     if (view.primaryImage) {
       // One picture per question; its regions are listed below and each source page stays one click away.

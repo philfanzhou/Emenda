@@ -32,6 +32,14 @@ public static class QuestionImage
     private const long MaxPixels = 16_000_000;
     private const int Gap = 16;
 
+    /// <summary>A part's cut disagrees with the page size it was planned from; carries the decoded upright size.</summary>
+    public sealed class PageSizeMismatchException(int width, int height)
+        : Exception("Planned part size does not match the image.")
+    {
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+    }
+
     /// <summary>Where each part goes on a picture's canvas, at one uniform scale.</summary>
     public sealed record PictureLayout(double Scale, int Gap, IReadOnlyList<(int Width, int Height)> Sizes,
         IReadOnlyList<List<int>> Rows, int Width, int Height);
@@ -57,7 +65,8 @@ public static class QuestionImage
             var current = scale;
             var sizes = natural.Select(p => current < 1
                 ? (Math.Max(1, (int)(p.Width * current)), Math.Max(1, (int)(p.Height * current))) : (p.Width, p.Height)).ToArray();
-            var gap = scale < 1 ? (int)(Gap * scale) : Gap;
+            // Parts stay visibly separated however far the picture is reduced.
+            var gap = scale < 1 ? Math.Max(2, (int)(Gap * scale)) : Gap;
             var (w, h, _) = Layout(sizes, rows, gap);
             if (w is >= 1 and <= MaxSide && h is >= 1 and <= MaxSide && w * h <= MaxPixels)
                 return new(scale, gap, sizes, rows, (int)w, (int)h);
@@ -101,7 +110,7 @@ public static class QuestionImage
             var (expectedWidth, expectedHeight) = scale < 1
                 ? (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale))) : (width, height);
             if (Math.Abs(expectedWidth - part.Width) > 1 || Math.Abs(expectedHeight - part.Height) > 1)
-                throw new InvalidDataException("Planned part size does not match the image.");
+                throw new PageSizeMismatchException((int)image.Width, (int)image.Height);
             if (crop.Width != part.Width || crop.Height != part.Height)
                 crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
             crop.Strip();

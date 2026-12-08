@@ -90,6 +90,7 @@ public sealed class ExtractionImageTests
         natural.AddRange(Enumerable.Repeat((100, 1), 30));
         var plan = QuestionImage.Plan(natural, Enumerable.Range(0, natural.Count).Select(i => new List<int> { i }).ToList());
         Assert.InRange(plan.Height, 1, 8192);
+        Assert.True(plan.Gap >= 2);
         Assert.True((long)plan.Width * plan.Height <= 16_000_000);
     }
 
@@ -98,8 +99,9 @@ public sealed class ExtractionImageTests
     {
         var page = Page(ImageMagick.MagickColors.Red, 40, 20);
         // Same shape, twice the size: the recorded page was 80x40.
-        Assert.Throws<InvalidDataException>(() => QuestionImage.CropParts(page, [(0, 0, 1, 1, 40, 20)], 0.5));
-        Assert.Throws<InvalidDataException>(() => QuestionImage.CropParts(page, [(0, 0, 1, 1, 20, 40)]));
+        var mismatch = Assert.Throws<QuestionImage.PageSizeMismatchException>(() => QuestionImage.CropParts(page, [(0, 0, 1, 1, 40, 20)], 0.5));
+        Assert.Equal((40, 20), (mismatch.Width, mismatch.Height));
+        Assert.Throws<QuestionImage.PageSizeMismatchException>(() => QuestionImage.CropParts(page, [(0, 0, 1, 1, 20, 40)]));
         Assert.Single(QuestionImage.CropParts(page, [(0, 0, 1, 1, 20, 10)], 0.5));
     }
 
