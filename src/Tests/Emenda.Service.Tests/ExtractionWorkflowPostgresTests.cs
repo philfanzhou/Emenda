@@ -53,7 +53,12 @@ public sealed class ExtractionWorkflowPostgresTests
         unknown.ReviewStatus.Should().Be(1);
         unknown.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(result.Questions[2].Images.Select(i => i.Path));
         MistakeSource.Analysis(unknown).Should().Contain("\"studentAnswer\":null");
-        item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(result.Questions[0].Images.Select(i => i.Path));
+        var primary = Assert.IsType<ExtractionPrimaryImage>(result.Questions[0].PrimaryImage);
+        Assert.Equal(primary.Path, Assert.Single(item.SourceRegions).SourceImagePath);
+        Assert.All(result.Questions[0].Images, part => Assert.NotEqual(part.Path, primary.Path));
+        Assert.Null(result.Questions[2].PrimaryImage);
+        var composed = await service.ReadCropAsync(Caller, result.Id, result.Questions[0].Question.Id, result.Version, 2);
+        Assert.Equal(primary.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(composed.Bytes)));
         item.RootCause.Should().BeNull("a comparison explanation is not a proven root cause");
         await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(new("other", "other"), result.Id));
     }
@@ -377,6 +382,7 @@ public sealed class ExtractionWorkflowPostgresTests
             (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 1)).Bytes
         };
         originalParts[0].Should().NotEqual(originalParts[1]);
+        var initialPrimary = Assert.IsType<ExtractionPrimaryImage>(question.PrimaryImage);
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
@@ -389,19 +395,40 @@ public sealed class ExtractionWorkflowPostgresTests
         republished.Questions.Single().Question.Id.Should().Be(question.Question.Id);
         republished.Questions.Single().ItemId.Should().Be(question.ItemId);
         republished.Questions.Single().Images.Select(i => i.Path).Should().Equal(question.Images.Select(i => i.Path));
+        Assert.Equal(initialPrimary, republished.Questions.Single().PrimaryImage);
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
             item.ReviewStatus.Should().Be(2, "the question content is unchanged");
             item.RootCause.Should().Be("confirmed cause");
         }
-        var reordered = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Reverse reading order",
+        var reorderKey = Guid.NewGuid();
+        var reordered = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(reorderKey, 2, "Reverse reading order",
             [republished.Questions.Single().Question with { Regions = question.Question.Regions.AsEnumerable().Reverse().ToList() }]));
         reordered.Version.Should().Be(3);
         reordered.Questions.Single().Question.Id.Should().Be(question.Question.Id);
         reordered.Questions.Single().ItemId.Should().Be(question.ItemId);
         (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 0)).Bytes.Should().Equal(originalParts[1]);
         (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 1)).Bytes.Should().Equal(originalParts[0]);
+        // Unchanged raw crop objects are reused, but the reversed composition has a new revision key and bytes.
+        var current = reordered.Questions.Single();
+        Assert.Equal(question.Images.Select(i => i.Path).Reverse(), current.Images.Select(i => i.Path));
+        var newPrimary = Assert.IsType<ExtractionPrimaryImage>(current.PrimaryImage);
+        Assert.Contains($"/versions/{reorderKey:N}/", newPrimary.Path);
+        Assert.NotEqual(initialPrimary.Path, newPrimary.Path);
+        Assert.NotEqual(initialPrimary.Sha256, newPrimary.Sha256);
+        var primaryBytes = (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, current.Images.Count)).Bytes;
+        Assert.Equal(newPrimary.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(primaryBytes)));
+        using var top = new MagickImage(originalParts[1]);
+        using var bottom = new MagickImage(originalParts[0]);
+        using var primaryImage = new MagickImage(primaryBytes);
+        Assert.Equal(PixelAt(top, 0), PixelAt(primaryImage, 0));
+        Assert.Equal(PixelAt(bottom, 0), PixelAt(primaryImage, (int)(primaryImage.Height - bottom.Height)));
+        static string PixelAt(MagickImage image, int y)
+        {
+            using var pixels = image.GetPixels();
+            return pixels.GetPixel(0, y).ToColor()!.ToHexString();
+        }
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 0))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 2))).Status.Should().Be(410);
@@ -409,7 +436,7 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(reordered.Questions.Single().Images.Select(i => i.Path));
+            Assert.Equal(newPrimary.Path, Assert.Single(item.SourceRegions).SourceImagePath);
             item.ReviewStatus.Should().Be(1, "changing content order requires review again");
         }
     }

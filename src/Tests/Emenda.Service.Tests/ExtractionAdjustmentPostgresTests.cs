@@ -43,6 +43,10 @@ public sealed class ExtractionAdjustmentPostgresTests
         Assert.Equal(q12.ItemId, adjusted.ItemId);
         Assert.Equal(q12.Question.Grade, adjusted.Question.Grade);
         Assert.Equal(new[] { job.Sources[0].Id, page2 }, adjusted.Images.Select(i => i.SourceId));
+        Assert.Null(q12.PrimaryImage);
+        var primary = Assert.IsType<ExtractionPrimaryImage>(adjusted.PrimaryImage);
+        Assert.Contains($"/versions/{request.RequestKey:N}/", primary.Path);
+        Assert.True(await db.Files.ObjectExistsAsync(primary.Path));
         Assert.Equal("请把第二页最后两行验算也裁进来", analyzer.Instructions.Single());
         Assert.Equal(job.Sources.Count, analyzer.RevisionImageCount);
         var read = await service.GetAsync(Caller, job.Id);
@@ -55,7 +59,7 @@ public sealed class ExtractionAdjustmentPostgresTests
             var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
             Assert.Equal(savedCause, item.RootCause);
             Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
-            Assert.Equal(adjusted.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
+            Assert.Equal(primary.Path, Assert.Single(item.SourceRegions).SourceImagePath);
             using var analysis = JsonDocument.Parse(MistakeSource.Analysis(item)!);
             Assert.Equal("Question 12 with check", analysis.RootElement.GetProperty("statement").GetString());
             item.ReviewStatus = (int)ReviewStatus.Confirmed;
@@ -69,7 +73,10 @@ public sealed class ExtractionAdjustmentPostgresTests
         Assert.Equal(1, analyzer.Revisions);
         await using (var context = db.CreateContext())
         {
-            Assert.Equal((int)ReviewStatus.Confirmed, (await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId)).ReviewStatus);
+            var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
+            Assert.Equal((int)ReviewStatus.Confirmed, item.ReviewStatus);
+            Assert.Equal("confirmed after adjustment", item.RootCause);
+            Assert.Equal(primary.Path, Assert.Single(item.SourceRegions).SourceImagePath);
             Assert.Equal(result.Version, (await context.ExtractionJobs.SingleAsync()).Version);
         }
         Assert.Equal(409, (await Assert.ThrowsAsync<ExtractionException>(() => service.AdjustQuestionAsync(Caller, job.Id,
