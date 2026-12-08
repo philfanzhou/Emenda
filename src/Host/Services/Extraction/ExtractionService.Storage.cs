@@ -108,6 +108,12 @@ public sealed partial class ExtractionService
         var snapshot = await GetVersionAsync(access, id, version, ct);
         var question = snapshot.Questions.SingleOrDefault(q => q.Question.Id == questionId)
             ?? throw new ExtractionException("not_found", 404);
+        if (index == question.Images.Count && question.PrimaryImage is { } primary && IsJobObjectPath(id, primary.Path))
+        {
+            Task<byte[]> Parent(CancellationToken token) => VerifiedImageAsync(primary.Path, primary.Length, primary.Sha256, token);
+            if (display != ImageVariants.Full) return (await VariantAsync(primary.Path, display, Parent, ct), ImageVariants.ContentType);
+            return (await Parent(ct), "image/png");
+        }
         if (index < 0 || index >= question.Images.Count) throw new ExtractionException("not_found", 404);
         var crop = question.Images[index];
         if (!IsJobObjectPath(id, crop.Path)) throw new ExtractionException("not_found", 404);
@@ -116,10 +122,13 @@ public sealed partial class ExtractionService
         return (await VerifiedCropAsync(crop, ct), "image/png");
     }
 
-    private async Task<byte[]> VerifiedCropAsync(ExtractionCrop crop, CancellationToken ct)
+    private Task<byte[]> VerifiedCropAsync(ExtractionCrop crop, CancellationToken ct) =>
+        VerifiedImageAsync(crop.Path, crop.Length, crop.Sha256, ct);
+
+    private async Task<byte[]> VerifiedImageAsync(string path, long length, string sha256, CancellationToken ct)
     {
-        var bytes = await ReadObjectAsync(crop.Path, Rules.MaxCropBytes, ct);
-        if (bytes.LongLength != crop.Length || Payload.HashBytes(bytes) != crop.Sha256)
+        var bytes = await ReadObjectAsync(path, Rules.MaxCropBytes, ct);
+        if (bytes.LongLength != length || Payload.HashBytes(bytes) != sha256)
             throw new ExtractionException("crop_bytes_conflict", 503);
         return bytes;
     }
@@ -187,7 +196,10 @@ public sealed partial class ExtractionService
                 crops.Add(created);
                 reusable.Add(region, created);
             }
-            result.Add(new(draft, old?.ItemId, old?.ItemDeleted ?? false, crops));
+            var sameLayout = old is not null && old.Images.SequenceEqual(crops) &&
+                Payload.HashJson(old.Question.Composition) == Payload.HashJson(draft.Composition);
+            var primary = sameLayout ? old?.PrimaryImage : await ComposePrimaryAsync(jobId, requestKey, draft, crops, ct);
+            result.Add(new(draft, old?.ItemId, old?.ItemDeleted ?? false, crops) { PrimaryImage = primary });
         }
         return new(result);
     }

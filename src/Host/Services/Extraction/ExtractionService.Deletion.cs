@@ -69,8 +69,8 @@ public sealed partial class ExtractionService
         // Cover older manifests and partially staged supplements whose PUT never started.
         var supplements = await db.ExtractionSupplements.Where(s => s.JobId == id).Select(s => s.SourcesJson).ToListAsync(ct);
         var paths = CleanupSourcePaths(Sources(job).Concat(supplements.SelectMany(json => Sources(job, json))))
-            .Concat(snapshot.Questions.SelectMany(q => q.Images).Select(c => IsJobObjectPath(id, c.Path)
-                ? c.Path : throw new ExtractionException("invalid_retained_state", 503)))
+            .Concat(snapshot.Questions.SelectMany(q => q.StoredImagePaths()).Select(path => IsJobObjectPath(id, path)
+                ? path : throw new ExtractionException("invalid_retained_state", 503)))
             .Distinct(StringComparer.Ordinal).ToArray();
         var now = await NowAsync(db, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""

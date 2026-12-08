@@ -23,6 +23,30 @@ public sealed class ExtractionImageTests
     }
 
     [Fact]
+    public async Task CompositionRespectsRowsAndLeavesWhiteGapWithoutRescaling()
+    {
+        using var red = new ImageMagick.MagickImage(ImageMagick.MagickColors.Red, 2, 2);
+        using var blue = new ImageMagick.MagickImage(ImageMagick.MagickColors.Blue, 2, 2);
+        var images = new[] { red.ToByteArray(ImageMagick.MagickFormat.Png), blue.ToByteArray(ImageMagick.MagickFormat.Png) };
+        var result = await QuestionImage.ComposeAsync([(2, 2), (2, 2)], [[1, 0]], (i, _) => Task.FromResult(images[i]), default);
+        var layout = Assert.IsType<(byte[], int, int)>(result);
+        Assert.Equal((20, 2), (layout.Item2, layout.Item3));
+        using var combined = new ImageMagick.MagickImage(layout.Item1);
+        using var pixels = combined.GetPixels();
+        Assert.Equal("#0000FF", pixels.GetPixel(0, 0).ToColor()!.ToHexString());
+        Assert.Equal("#FFFFFF", pixels.GetPixel(3, 0).ToColor()!.ToHexString());
+        Assert.Equal("#FF0000", pixels.GetPixel(19, 1).ToColor()!.ToHexString());
+    }
+
+    [Fact]
+    public async Task OversizedCompositionDoesNotReadOrDropAnyCrop()
+    {
+        var result = await QuestionImage.ComposeAsync([(8192, 1024), (8192, 1024)], [[0], [1]],
+            (_, _) => throw new InvalidOperationException("Canvas must be checked before decoding crops."), default);
+        Assert.Null(result);
+    }
+
+    [Fact]
     public void RegionValidation_RejectsOutOfBoundsAndNonFiniteCoordinates()
     {
         Assert.Throws<ArgumentException>(() => QuestionImage.Crop([], double.NaN, 0, 1, 1));
