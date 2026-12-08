@@ -60,12 +60,16 @@ public sealed partial class ExtractionService
         await using var db = Open();
         var json = await db.ExtractionRevisions.Where(r => r.JobId == jobId && r.RequestKey == requestKey)
             .Select(r => r.WithdrawalJson).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("not_found", 404);
-        var images = Payload.Read<ExtractionQuestionView>(json).Images;
-        if (index < 0 || index >= images.Count || !IsJobObjectPath(jobId, images[index].Path))
-            throw new ExtractionException("not_found", 404);
-        var crop = images[index];
-        if (display == Emenda.Common.Oss.ImageVariants.Full) return (await VerifiedCropAsync(crop, ct), "image/png");
-        return (await VariantAsync(crop.Path, display, token => VerifiedCropAsync(crop, token), ct), Emenda.Common.Oss.ImageVariants.ContentType);
+        var previous = Payload.Read<ExtractionQuestionView>(json);
+        var image = index >= 0 && index < previous.Images.Count
+            ? (previous.Images[index].Path, previous.Images[index].Length, previous.Images[index].Sha256)
+            : index == previous.Images.Count && previous.PrimaryImage is { } picture
+                ? (picture.Path, picture.Length, picture.Sha256)
+                : throw new ExtractionException("not_found", 404);
+        if (!IsJobObjectPath(jobId, image.Path)) throw new ExtractionException("not_found", 404);
+        Task<byte[]> Verified(CancellationToken token) => VerifiedImageAsync(image.Path, image.Length, image.Sha256, token);
+        if (display == Emenda.Common.Oss.ImageVariants.Full) return (await Verified(ct), "image/png");
+        return (await VariantAsync(image.Path, display, Verified, ct), Emenda.Common.Oss.ImageVariants.ContentType);
     }
 
     private static async Task<(MistakeItemEntity Item, Guid JobId)> RetainedItemAsync(MistakeDbContext db,

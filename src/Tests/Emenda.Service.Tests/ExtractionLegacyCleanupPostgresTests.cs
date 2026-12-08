@@ -274,7 +274,7 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         Assert.Equal("Succeeded", updated.Status);
         var page = Assert.Single(updated.Sources);
         Assert.Equal((original.Height, original.Width), (page.Width, page.Height));
-        var crop = Assert.Single(Assert.Single(updated.Questions).Images);
+        var crop = Assert.Single(updated.Questions).Picture();
         Assert.Equal((page.Width, page.Height), (crop.Width, crop.Height));
         Assert.False(await database.Files.ObjectExistsAsync(original.Path));
     }
@@ -287,7 +287,7 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         var job = await SubmitAsync(service);
         var original = Assert.Single(job.Sources);
         var question = Assert.Single(job.Questions);
-        var oldCrop = Assert.Single(question.Images);
+        var oldCrop = question.Picture();
         await service.ReadSourceAsync(Caller, job.Id, original.Id, "small");
         await using (var db = database.CreateContext())
         {
@@ -316,7 +316,8 @@ public sealed class ExtractionLegacyCleanupPostgresTests
             Assert.False(await database.Files.ObjectExistsAsync(ImageVariants.PathFor(original.Path, size.Size)));
             Assert.True(await database.Files.ObjectExistsAsync(ImageVariants.PathFor(page.Path, size.Size)));
         }
-        var recrop = Assert.Single(Assert.Single(updated.Questions).Images);
+        var recrop = Assert.Single(updated.Questions).Picture();
+        Assert.NotEqual(oldCrop.Path, recrop.Path);
         Assert.Equal((oldCrop.Height, oldCrop.Width), (recrop.Width, recrop.Height));
         await using var check = database.CreateContext();
         var confirmed = await check.MistakeItems.SingleAsync(i => i.Id == question.ItemId);

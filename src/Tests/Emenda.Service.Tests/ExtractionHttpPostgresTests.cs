@@ -51,7 +51,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal("Succeeded", result.Status);
         Assert.NotNull(result.Questions.Single().ItemId);
         var question = result.Questions.Single().Question;
-        var picture = result.Questions.Single().Images.Single().Links!;
+        var picture = result.Questions.Single().Picture().Links!;
         Assert.Equal($"/api/mistakes/{result.Questions.Single().ItemId}/images/0", picture.OriginalUrl);
         Assert.Equal(picture.DetailUrl, picture.DisplayUrl);
         using var enlarged = await caller.GetAsync(picture.FullscreenUrl);
@@ -70,7 +70,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.True(adminList.StatusCode == HttpStatusCode.OK, $"{adminList.StatusCode}: {await adminList.Content.ReadAsStringAsync()}");
         var listed = Assert.Single(await Data<List<ExtractionJobView>>(adminList));
         Assert.Equal($"/admin/api/extractions/{job.Id}/sources/{job.Sources[0].Id}?size=thumbnail", listed.Sources[0].Links?.DisplayUrl);
-        Assert.Equal("thumbnail", listed.Questions.Single().Images.Single().Links?.DisplaySize);
+        Assert.Equal("thumbnail", listed.Questions.Single().Picture().Links?.DisplaySize);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await admin.PostAsJsonAsync(adjust, request)).StatusCode);
         await factory.AddCsrfAsync(admin, sessionKey);

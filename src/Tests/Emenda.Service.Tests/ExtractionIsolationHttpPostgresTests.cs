@@ -97,7 +97,7 @@ public sealed class ExtractionIsolationHttpPostgresTests
                 Assert.Equal(HttpStatusCode.NotFound, deniedAdjustment.StatusCode);
             }
             if (job.Id == foreignJob.Id) await AssertReadableAsync(foreign, "/api/intake/extractions", job, bytes);
-            foreach (var objectPath in new[] { job.Sources.Single().Path, job.Questions.Single().Images.Single().Path })
+            foreach (var objectPath in new[] { job.Sources.Single().Path, job.Questions.Single().Picture().Path })
             {
                 var paths = new[]
                 {
@@ -162,8 +162,8 @@ public sealed class ExtractionIsolationHttpPostgresTests
         Assert.Equal(HttpStatusCode.OK, crop.StatusCode);
         Assert.Equal("image/png", crop.Content.Headers.ContentType?.MediaType);
         using var decoded = new ImageMagick.MagickImage(await crop.Content.ReadAsByteArrayAsync());
-        Assert.Equal((uint)question.Images.Single().Width, decoded.Width);
-        Assert.Equal((uint)question.Images.Single().Height, decoded.Height);
+        Assert.Equal((uint)question.Picture().Width, decoded.Width);
+        Assert.Equal((uint)question.Picture().Height, decoded.Height);
     }
 
     private static async Task<T> DataAsync<T>(HttpResponseMessage response)

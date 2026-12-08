@@ -28,58 +28,154 @@ public static class QuestionImage
         return new(w, h, orientation is >= 5 and <= 8 ? h : w, orientation is >= 5 and <= 8 ? w : h, orientation);
     }
 
-    // Bounds match the shared decoder. Preserve all input pixels and never allocate an oversized canvas.
-    public static async Task<(byte[] Bytes, int Width, int Height)?> ComposeAsync(
-        IReadOnlyList<(int Width, int Height)> sizes, IReadOnlyList<List<int>> rows,
-        Func<int, CancellationToken, Task<byte[]>> read, CancellationToken ct)
-    {
-        const int gap = 16;
-        var rowWidths = rows.Select(row => row.Sum(i => (long)sizes[i].Width) + (row.Count - 1L) * gap).ToArray();
-        var rowHeights = rows.Select(row => row.Max(i => sizes[i].Height)).ToArray();
-        var width = rowWidths.Max();
-        var height = rowHeights.Sum(h => (long)h) + (rows.Count - 1L) * gap;
-        if (width is < 1 or > 8192 || height is < 1 or > 8192 || width * height > 16_000_000) return null;
+    private const int MaxSide = 8192;
+    private const long MaxPixels = 16_000_000;
+    private const int Gap = 16;
 
-        ImageDecoderPolicy.EnsureInitialized();
-        using var canvas = new MagickImage(MagickColors.White, (uint)width, (uint)height);
-        var y = 0;
-        for (var row = 0; row < rows.Count; row++)
-        {
-            var x = 0;
-            foreach (var index in rows[row])
-            {
-                ct.ThrowIfCancellationRequested();
-                var bytes = await read(index, ct).ConfigureAwait(false);
-                using var crop = new MagickImage(bytes);
-                var size = sizes[index];
-                if (crop.Width != size.Width || crop.Height != size.Height)
-                    throw new InvalidDataException("Stored crop dimensions do not match.");
-                canvas.Composite(crop, x, y, CompositeOperator.Over);
-                x += size.Width + gap;
-            }
-            y += rowHeights[row] + gap;
-        }
-        canvas.Strip();
-        return (canvas.ToByteArray(MagickFormat.Png), (int)width, (int)height);
+    /// <summary>A part's cut disagrees with the page size it was planned from; carries the decoded upright size.</summary>
+    public sealed class PageSizeMismatchException(int width, int height)
+        : Exception("Planned part size does not match the image.")
+    {
+        public int Width { get; } = width;
+        public int Height { get; } = height;
     }
 
-    public static (byte[] Bytes, int Width, int Height) Crop(byte[] bytes, double x0, double y0, double x1, double y1)
+    /// <summary>Where each part goes on a picture's canvas, at one uniform scale.</summary>
+    public sealed record PictureLayout(double Scale, int Gap, IReadOnlyList<(int Width, int Height)> Sizes,
+        IReadOnlyList<List<int>> Rows, int Width, int Height);
+
+    /// <summary>
+    /// Plans a picture of parts with the given natural pixel sizes, row by row, entries of a row left to right. Within
+    /// the shared decoder bounds every pixel is kept; a larger layout is scaled down uniformly (gaps included) to fit,
+    /// and never above <paramref name="maxScale"/>. The caller judges legibility from the resulting scale. Nothing is
+    /// decoded.
+    /// </summary>
+    public static PictureLayout Plan(IReadOnlyList<(int Width, int Height)> natural, IReadOnlyList<List<int>> rows,
+        double maxScale = 1)
+    {
+        var (width, height, _) = Layout(natural, rows, Gap);
+        var scale = maxScale;
+        // Rounding down keeps each scaled term within its share, but a part never shrinks below one pixel, so very
+        // thin parts can still push the canvas over; then lower the scale by the remaining overshoot and plan again.
+        // A layout of one-pixel parts without gaps always fits, so this ends.
+        for (var attempt = 0; ; attempt++)
+        {
+            scale = Math.Min(scale, Math.Min(MaxSide / (double)width, MaxSide / (double)height));
+            scale = Math.Min(scale, Math.Sqrt(MaxPixels / ((double)width * height)));
+            var current = scale;
+            var sizes = natural.Select(p => current < 1
+                ? (Math.Max(1, (int)(p.Width * current)), Math.Max(1, (int)(p.Height * current))) : (p.Width, p.Height)).ToArray();
+            // Parts stay visibly separated however far the picture is reduced.
+            var gap = scale < 1 ? Math.Max(2, (int)(Gap * scale)) : Gap;
+            var (w, h, _) = Layout(sizes, rows, gap);
+            if (w is >= 1 and <= MaxSide && h is >= 1 and <= MaxSide && w * h <= MaxPixels)
+                return new(scale, gap, sizes, rows, (int)w, (int)h);
+            if (attempt == 64) throw new ArgumentException("Picture layout cannot fit the image bounds.");
+            (width, height) = ((long)Math.Ceiling(w / scale), (long)Math.Ceiling(h / scale));
+            scale *= 0.999;
+        }
+    }
+
+    /// <summary>The pixel size <see cref="Crop"/> cuts from an upright image of the given size.</summary>
+    public static (int Width, int Height) CropSize(int width, int height, double x0, double y0, double x1, double y1)
+    {
+        var left = (int)Math.Floor(x0 * width);
+        var top = (int)Math.Floor(y0 * height);
+        return (Math.Min(width, (int)Math.Ceiling(x1 * width)) - left, Math.Min(height, (int)Math.Ceiling(y1 * height)) - top);
+    }
+
+    /// <summary>
+    /// Decodes one original once and cuts each region at its planned size, as PNG. Memory stays bounded by one
+    /// decoded original (within the 16 MP upload bound) and one region at full resolution, whatever the page count.
+    /// </summary>
+    public static List<byte[]> CropParts(byte[] original,
+        IReadOnlyList<(double X0, double Y0, double X1, double Y1, int Width, int Height)> parts, double scale = 1,
+        CancellationToken ct = default)
+    {
+        ImageDecoderPolicy.EnsureInitialized();
+        using var image = new MagickImage(original);
+        image.AutoOrient();
+        var result = new List<byte[]>(parts.Count);
+        foreach (var part in parts)
+        {
+            ct.ThrowIfCancellationRequested();
+            ValidateRegion(part.X0, part.Y0, part.X1, part.Y1);
+            // Copy only the region's pixels, never a second full page.
+            var (width, height) = CropSize((int)image.Width, (int)image.Height, part.X0, part.Y0, part.X1, part.Y1);
+            using var crop = image.CloneArea(new MagickGeometry((int)Math.Floor(part.X0 * image.Width),
+                (int)Math.Floor(part.Y0 * image.Height), (uint)width, (uint)height));
+            crop.ResetPage();
+            // The plan comes from recorded page sizes with this same rounding, so the cut at the planned scale gives
+            // exactly the planned size. Any difference means the record does not match the image; never stretch it.
+            var (expectedWidth, expectedHeight) = scale < 1
+                ? (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale))) : (width, height);
+            if (expectedWidth != part.Width || expectedHeight != part.Height)
+                throw new PageSizeMismatchException((int)image.Width, (int)image.Height);
+            // A uniform scale rounds each side down on its own, so the exact size is set explicitly.
+            if (crop.Width != part.Width || crop.Height != part.Height)
+                crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
+            crop.Strip();
+            result.Add(crop.ToByteArray(MagickFormat.Png));
+        }
+        return result;
+    }
+
+    /// <summary>Places parts already cut at the planned sizes on one white canvas.</summary>
+    public static (byte[] Bytes, int Width, int Height) Compose(IReadOnlyList<byte[]> parts, PictureLayout layout,
+        CancellationToken ct = default)
+    {
+        var rowHeights = Layout(layout.Sizes, layout.Rows, layout.Gap).RowHeights;
+        ImageDecoderPolicy.EnsureInitialized();
+        using var canvas = new MagickImage(MagickColors.White, (uint)layout.Width, (uint)layout.Height);
+        var y = 0L;
+        for (var row = 0; row < layout.Rows.Count; row++)
+        {
+            var x = 0L;
+            foreach (var index in layout.Rows[row])
+            {
+                ct.ThrowIfCancellationRequested();
+                using var part = new MagickImage(parts[index]);
+                var (w, h) = layout.Sizes[index];
+                if (part.Width != w || part.Height != h) throw new InvalidDataException("Part dimensions do not match.");
+                canvas.Composite(part, (int)x, (int)y, CompositeOperator.Over);
+                x += w + layout.Gap;
+            }
+            y += rowHeights[row] + layout.Gap;
+        }
+        canvas.Strip();
+        return (canvas.ToByteArray(MagickFormat.Png), layout.Width, layout.Height);
+    }
+
+    private static (long Width, long Height, long[] RowHeights) Layout(
+        IReadOnlyList<(int Width, int Height)> sizes, IReadOnlyList<List<int>> rows, int gap)
+    {
+        var width = rows.Max(row => row.Sum(i => (long)sizes[i].Width) + (row.Count - 1L) * gap);
+        var rowHeights = rows.Select(row => (long)row.Max(i => sizes[i].Height)).ToArray();
+        return (width, rowHeights.Sum() + (rows.Count - 1L) * gap, rowHeights);
+    }
+
+    private static void ValidateRegion(double x0, double y0, double x1, double y1)
     {
         if (!double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(x1) || !double.IsFinite(y1) ||
             x0 < 0 || y0 < 0 || x1 > 1 || y1 > 1 || x0 >= x1 || y0 >= y1)
             throw new ArgumentException("Invalid image region.");
+    }
+
+    private static void Cut(IMagickImage<byte> image, double x0, double y0, double x1, double y1)
+    {
+        var (width, height) = CropSize((int)image.Width, (int)image.Height, x0, y0, x1, y1);
+        image.Crop(new MagickGeometry((int)Math.Floor(x0 * image.Width), (int)Math.Floor(y0 * image.Height), (uint)width, (uint)height));
+        image.ResetPage();
+    }
+
+    public static (byte[] Bytes, int Width, int Height) Crop(byte[] bytes, double x0, double y0, double x1, double y1)
+    {
+        ValidateRegion(x0, y0, x1, y1);
         ImageDecoderPolicy.EnsureInitialized();
         using var image = new MagickImage(bytes);
         image.AutoOrient();
-        var left = (int)Math.Floor(x0 * image.Width);
-        var top = (int)Math.Floor(y0 * image.Height);
-        var right = Math.Min((int)image.Width, (int)Math.Ceiling(x1 * image.Width));
-        var bottom = Math.Min((int)image.Height, (int)Math.Ceiling(y1 * image.Height));
-        var width = right - left;
-        var height = bottom - top;
-        image.Crop(new MagickGeometry(left, top, (uint)width, (uint)height));
-        image.ResetPage();
+        Cut(image, x0, y0, x1, y1);
         image.Strip();
-        return (image.ToByteArray(MagickFormat.Png), width, height);
+        return (image.ToByteArray(MagickFormat.Png), (int)image.Width, (int)image.Height);
     }
 }

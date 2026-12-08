@@ -17,7 +17,8 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
     private static string QuestionState(IEnumerable<ExtractionQuestionView> questions) =>
         JsonSerializer.Serialize(questions.Select(q => q with
         {
-            Images = q.Images.Select(crop => crop with { Links = null }).ToList()
+            Images = q.Images.Select(crop => crop with { Links = null }).ToList(),
+            PrimaryImage = q.PrimaryImage is { } picture ? picture with { Links = null } : null
         }));
 
     [Fact]
@@ -78,7 +79,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var entry = Assert.Single(archived.Withdrawals!);
         Assert.Equal((job.Version, withdrawn.ItemId, withdrawn.Question.Statement),
             (entry.Version, entry.Previous.ItemId, entry.Previous.Question.Statement));
-        var evidence = Assert.Single(entry.Previous.Images).Links!;
+        var evidence = entry.Previous.Picture().Links!;
         Assert.Equal(before, await admin.GetByteArrayAsync(evidence.OriginalUrl));
         Assert.False((await caller.GetAsync(evidence.OriginalUrl)).IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await caller.GetAsync(root + $"/withdrawals/{entry.RequestKey}/images/0")).StatusCode);

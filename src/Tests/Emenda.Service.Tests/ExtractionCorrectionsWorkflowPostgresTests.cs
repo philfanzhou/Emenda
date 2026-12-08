@@ -16,33 +16,34 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
     private static readonly ExtractionAccess Caller = new("correction-tests", "teacher");
 
     [Fact]
-    public async Task CropsAreOnlyForMistakes_ReplaceOnePart_RetireHistory_AndRecoverFailedDeletion()
+    public async Task PicturesAreOnlyForMistakes_ChangingOnePartRedrawsIt_RetireHistory_AndRecoverFailedDeletion()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer();
         var service = Service(db, analyzer);
         var job = await Completed(service);
         Assert.Equal(3, job.Questions.Count);
-        Assert.Equal(2, job.Questions[0].Images.Count);
-        Assert.Empty(job.Questions[1].Images);
-        Assert.Empty(job.Questions[2].Images);
+        Assert.Equal(2, job.Questions[0].Question.Regions.Count);
+        foreach (var other in job.Questions.Skip(1)) Assert.False(other.HasImage());
         var old = job.Questions[0];
+        var oldPicture = old.Picture();
         db.Oss.Setup(o => o.DeleteIfExistsAsync(It.IsAny<string>())).ReturnsAsync(false);
         var correction = new StoredCandidate<ExtractionQuestionDraft>(Guid.NewGuid(), job.Version, "Complete second part",
             old.Question with { Regions = [old.Question.Regions[0], old.Question.Regions[1] with { X1 = .5 }] });
         var result = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, correction);
         Assert.NotNull(result.Question);
         Assert.Equal(old.ItemId, result.Question.ItemId);
-        Assert.Equal(old.Images[0], result.Question.Images[0]);
-        Assert.NotEqual(old.Images[1].Path, result.Question.Images[1].Path);
-        Assert.True(await db.Files.ObjectExistsAsync(old.Images[1].Path));
+        // Changing one box redraws the whole picture; the old one is retired with its version.
+        var picture = result.Question.Picture();
+        Assert.NotEqual(oldPicture.Path, picture.Path);
+        Assert.True(await db.Files.ObjectExistsAsync(oldPicture.Path));
         Assert.Equal(410, (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Caller, job.Id, old.Question.Id, 1, 0))).Status);
         await using (var context = db.CreateContext())
         {
             Assert.Equal("{\"questions\": []}", (await context.ExtractionRevisions.SingleAsync(r => r.JobId == job.Id && r.Version == 1)).SnapshotJson);
             Assert.Null((await context.ExtractionJobs.SingleAsync()).CandidateJson);
-            Assert.All(await context.ProcessLogs.ToListAsync(), log => Assert.DoesNotContain(old.Images[1].Path, log.Details ?? ""));
-            var queued = await context.ExtractionObjects.SingleAsync(o => o.Path == old.Images[1].Path);
+            Assert.All(await context.ProcessLogs.ToListAsync(), log => Assert.DoesNotContain(oldPicture.Path, log.Details ?? ""));
+            var queued = await context.ExtractionObjects.SingleAsync(o => o.Path == oldPicture.Path);
             Assert.True(queued.Pending);
             Assert.True(queued.Attempts > 0);
             queued.NextAttempt = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -50,14 +51,14 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         }
         db.Oss.Setup(o => o.DeleteIfExistsAsync(It.IsAny<string>())).Returns((string path) => db.Files.DeleteIfExistsAsync(path));
         await Service(db, analyzer).RunCleanupAsync();
-        Assert.False(await db.Files.ObjectExistsAsync(old.Images[1].Path));
-        Assert.True(await db.Files.ObjectExistsAsync(old.Images[0].Path));
+        Assert.False(await db.Files.ObjectExistsAsync(oldPicture.Path));
+        Assert.True(await db.Files.ObjectExistsAsync(picture.Path));
         foreach (var source in job.Sources) Assert.True(await db.Files.ObjectExistsAsync(source.Path));
         var classified = correction with { RequestKey = Guid.NewGuid(), ExpectedVersion = result.Version,
             Result = result.Question.Question with { Outcome = "correct", StudentAnswer = "2", Evidence = "Actually wrote 2" } };
         var removed = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, classified);
-        Assert.Empty(removed.Question!.Images);
-        Assert.False(await db.Files.ObjectExistsAsync(old.Images[0].Path));
+        Assert.False(removed.Question!.HasImage());
+        Assert.False(await db.Files.ObjectExistsAsync(picture.Path));
         await using var check = db.CreateContext();
         Assert.Empty((await check.MistakeItems.SingleAsync()).SourceRegions);
         Assert.True((await service.AdoptProposalAsync(Caller, job.Id, correction.RequestKey,
@@ -71,8 +72,9 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         var analyzer = new Analyzer { MultipleMistakes = true };
         var service = Service(db, analyzer);
         var job = await Completed(service);
-        Assert.Equal(job.Questions[0].Images, job.Questions[1].Images);
-        var retained = job.Questions[0].Images[0].Path;
+        // Identical boxes and originals give one shared picture object.
+        Assert.Equal(job.Questions[0].Picture(), job.Questions[1].Picture());
+        var retained = job.Questions[0].Picture().Path;
         var request = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), job.Version, "Remove one shared reference", [job.Questions[1].Question]);
         var revised = await db.AdoptWorksheetAsync(service, Caller, job.Id, request);
         Assert.True(await db.Files.ObjectExistsAsync(retained));
@@ -189,8 +191,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Equal(adopted, replay);
         var read = await service.GetAsync(Caller, job.Id);
         Assert.Equal(job.Questions.Select(q => (q.Question.Id, q.ItemId)), read.Questions.Select(q => (q.Question.Id, q.ItemId)));
-        Assert.Equal(target.Images[0], read.Questions[0].Images[0]);
-        Assert.NotEqual(target.Images[1].Path, read.Questions[0].Images[1].Path);
+        Assert.NotEqual(target.Picture().Path, read.Questions[0].Picture().Path);
         Assert.Equal(System.Text.Json.JsonSerializer.Serialize(job.Questions[1]), System.Text.Json.JsonSerializer.Serialize(read.Questions[1]));
         Assert.Equal("Accepted", (await service.GetProposalAsync(Caller, job.Id, refinement.Id)).Status);
         await using var check = db.CreateContext();
@@ -221,7 +222,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         var collected = read.Questions.Single(q => q.Question.Id == correct.Question.Id);
         Assert.Equal(("correct", true), (collected.Question.Outcome, collected.Question.IncludedByRequest));
         Assert.NotNull(collected.ItemId);
-        Assert.NotEmpty(collected.Images);
+        Assert.True(collected.HasImage());
         // An unknown question is collected from the start; a request on it is dropped and its item is kept.
         var other = read.Questions.Single(q => q.Question.Id == unknown.Question.Id);
         Assert.Equal(("unknown", false), (other.Question.Outcome, other.Question.IncludedByRequest));
@@ -257,7 +258,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         var service = Service(database, new Analyzer());
         var job = await Completed(service);
         var target = job.Questions[0];
-        var retired = target.Images[0].Path;
+        var retired = target.Picture().Path;
         using var cancel = new CancellationTokenSource();
         database.Oss.Setup(o => o.DeleteDerivedAsync(retired)).Returns(async () =>
         {

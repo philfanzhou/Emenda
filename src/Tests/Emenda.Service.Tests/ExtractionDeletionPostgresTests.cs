@@ -65,8 +65,8 @@ public sealed class ExtractionDeletionPostgresTests
                     (int)(allConfirmed ? ReviewStatus.Confirmed : ReviewStatus.Rejected);
             await db.SaveChangesAsync();
         }
-        var confirmedPath = Assert.Single(first.Images).Path;
-        var otherPath = Assert.Single(second.Images).Path;
+        var confirmedPath = first.Picture().Path;
+        var otherPath = second.Picture().Path;
         database.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original)).ReturnsAsync(false);
         Assert.Equal(404, (await Assert.ThrowsAsync<ExtractionException>(() => service.DeleteAsync(Caller, job.Id))).Status);
         var receipt = await service.DeleteAsync(Admin, job.Id);
@@ -293,7 +293,7 @@ public sealed class ExtractionDeletionPostgresTests
         var job = await service.GetAsync(Caller, staged.Id);
         var question = Assert.Single(job.Questions);
         var itemId = question.ItemId!.Value;
-        var crop = Assert.Single(question.Images);
+        var crop = question.Picture();
         var expectedCrop = (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, job.Version, 0)).Bytes;
         await using (var db = database.CreateContext())
         {
