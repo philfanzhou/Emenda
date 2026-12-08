@@ -22,8 +22,18 @@ public sealed partial class ExtractionService
         foreach (var page in draft.Regions.Select((region, index) => (region, index)).GroupBy(p => p.region.SourceId))
         {
             var original = await VerifiedSourceAsync(sources[page.Key], ct);
-            var cut = QuestionImage.CropParts(original, page.Select(p => (p.region.X0, p.region.Y0, p.region.X1, p.region.Y1,
-                layout.Sizes[p.index].Width, layout.Sizes[p.index].Height)).ToList(), ct);
+            List<byte[]> cut;
+            try
+            {
+                cut = QuestionImage.CropParts(original, page.Select(p => (p.region.X0, p.region.Y0, p.region.X1, p.region.Y1,
+                    layout.Sizes[p.index].Width, layout.Sizes[p.index].Height)).ToList(), ct);
+            }
+            catch (InvalidDataException)
+            {
+                // The recorded page size disagrees with the verified original: never store a stretched picture.
+                logger.LogWarning("Question picture parts do not match their recorded page size");
+                throw new ExtractionException("source_bytes_conflict", 503);
+            }
             foreach (var (part, (_, index)) in cut.Zip(page)) parts[index] = part;
         }
         var image = parts.Length == 1 ? (parts[0], layout.Width, layout.Height) : QuestionImage.Compose(parts, layout, ct);

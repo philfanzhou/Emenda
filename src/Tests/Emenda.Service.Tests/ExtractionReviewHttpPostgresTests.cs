@@ -276,6 +276,51 @@ public sealed class ExtractionReviewHttpPostgresTests
         }
     }
 
+    [Fact]
+    public async Task TaskWithAFlaggedQuestionIsNotArchivedWhenTheOtherMistakesAreReviewed()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection, analyzer: new FirstPageAloneAnalysis());
+        using var caller = factory.CreateClient();
+        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var colors = new[] { ImageMagick.MagickColors.Red, ImageMagick.MagickColors.Blue, ImageMagick.MagickColors.Green, ImageMagick.MagickColors.Yellow };
+        var pages = colors.Select(color =>
+        {
+            using var image = new ImageMagick.MagickImage(color, 40, 6000);
+            return image.ToByteArray(ImageMagick.MagickFormat.Png);
+        }).ToArray();
+        using var upload = Upload("flagged-archive", pages);
+        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
+
+        var taskPath = $"/api/intake/extractions/{job.Id}";
+        var ready = await Data<ExtractionJobView>(await caller.GetAsync(taskPath));
+        Assert.Equal("Succeeded", ready.Status);
+        var drawn = Assert.Single(ready.Questions, q => q.ImageError is null);
+        var flagged = Assert.Single(ready.Questions, q => q.ImageError is not null);
+        Assert.Null(flagged.ItemId);
+        var review = await Data<JsonElement>(await caller.PostAsJsonAsync($"{taskPath}/questions/{drawn.Question.Id}/review",
+            new ExtractionReviewRequest(ready.Version, drawn.ItemId!.Value, 2, "teacher", null)));
+        Assert.False(review.GetProperty("jobArchived").GetBoolean());
+        Assert.Equal("Succeeded", (await Data<ExtractionJobView>(await caller.GetAsync(taskPath))).Status);
+    }
+
+    // The first page is one question; the remaining three pages are one question too tall to draw legibly.
+    private sealed class FirstPageAloneAnalysis : IQuestionAnalysisClient
+    {
+        public Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new QuestionAnalysisResult("controlled-test-model", [
+                Question("1 + 1 = ?", request.Images.Take(1)), Question("2 + 2 = ?", request.Images.Skip(1))]));
+
+        private static ExtractionQuestionDraft Question(string statement, IEnumerable<QuestionAnalysisImage> pages) => new()
+        {
+            Subject = 2, Statement = statement, StudentAnswer = "3", ReferenceAnswer = "2", Explanation = "Add",
+            Evidence = "Actual attempt differs", Outcome = "incorrect",
+            Regions = pages.Select(i => new ExtractionRegion(i.SourceId, 0, 0, 1, 1)).ToList()
+        };
+    }
+
     private static MultipartFormDataContent Upload(string key, byte[][] pages)
     {
         var form = new MultipartFormDataContent();

@@ -17,6 +17,8 @@ public sealed partial class ExtractionService
                       where question.JobId == job.Id && question.Active && item.ReviewStatus == (int)ReviewStatus.PendingReview
                       select item.Id;
         if (await pending.AnyAsync(ct)) return false;
+        // A question flagged as undrawable still needs a recrop, which an archived task no longer accepts.
+        if ((await CurrentSnapshotAsync(db, job, ct)).Questions.Any(q => q.ImageError is not null)) return false;
         job.Status = "Archived";
         job.UpdatedAt = await NowAsync(db, ct);
         job.ArchivedAt = job.UpdatedAt;

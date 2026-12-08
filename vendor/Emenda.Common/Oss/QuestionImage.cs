@@ -84,6 +84,10 @@ public static class QuestionImage
             using var crop = image.CloneArea(new MagickGeometry((int)Math.Floor(part.X0 * image.Width),
                 (int)Math.Floor(part.Y0 * image.Height), (uint)width, (uint)height));
             crop.ResetPage();
+            // The plan comes from recorded page sizes. Rounding a scale moves each side by under a pixel, so the
+            // cross products differ by at most the longer side; more means the record does not match the image.
+            if (Math.Abs((long)width * part.Height - (long)height * part.Width) > Math.Max(width, height))
+                throw new InvalidDataException("Planned part size does not match the image.");
             if (crop.Width != part.Width || crop.Height != part.Height)
                 crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
             crop.Strip();
