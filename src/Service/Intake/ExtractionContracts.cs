@@ -66,9 +66,12 @@ public sealed record ExtractionQuestionView(ExtractionQuestionDraft Question, Gu
     List<ExtractionCrop> Images)
 {
     public ExtractionSupplementView? Supplement { get; init; }
-    // Only multi-region composites need a distinct object. A single crop is already the primary image.
+    // The question's one picture. New results store only this, with Images empty; their regions stay in
+    // Question.Regions. Older records keep their per-region Images, with or without a picture.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ExtractionPrimaryImage? PrimaryImage { get; init; }
+
+    public bool HasImage() => PrimaryImage is not null || Images.Count > 0;
 
     public IEnumerable<string> StoredImagePaths() => Images.Select(i => i.Path)
         .Concat(PrimaryImage is { } primary ? [primary.Path] : []);

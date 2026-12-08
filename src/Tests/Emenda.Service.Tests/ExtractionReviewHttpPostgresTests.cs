@@ -136,7 +136,7 @@ public sealed class ExtractionReviewHttpPostgresTests
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
-    public async Task ReviewAndArchiveKeepTheSamePrimaryImageWithoutRewritingRawCrops(int count)
+    public async Task OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep(int count)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
@@ -151,30 +151,34 @@ public sealed class ExtractionReviewHttpPostgresTests
         var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
         using var scope = factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
+        var oss = scope.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>();
 
         var taskPath = $"/api/intake/extractions/{job.Id}";
         var ready = await Data<ExtractionJobView>(await caller.GetAsync(taskPath));
         Assert.Equal("Succeeded", ready.Status);
         var question = Assert.Single(ready.Questions);
-        Assert.Equal(count, question.Images.Count);
+        Assert.Equal(count, question.Question.Regions.Count);
+        Assert.Empty(question.Images);
+        var picture = Assert.IsType<ExtractionPrimaryImage>(question.PrimaryImage);
+        // Regions stack top to bottom, 16px apart; one region is its own crop.
+        Assert.Equal((80, count * 30 + (count - 1) * 16), (picture.Width, picture.Height));
         var itemId = question.ItemId!.Value;
         var itemPath = $"/api/mistakes/{itemId}";
+        Assert.Equal($"{itemPath}/images/0", picture.Links!.OriginalUrl);
         var before = await caller.GetByteArrayAsync($"{itemPath}/images/0");
-        if (count > 1)
-        {
-            var primary = Assert.IsType<ExtractionPrimaryImage>(question.PrimaryImage);
-            Assert.Equal(122, primary.Height);
-            Assert.Equal(80, primary.Width);
-            Assert.Equal(primary.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(before)));
-            var part = await caller.GetByteArrayAsync($"{taskPath}/questions/{question.Question.Id}/images/{ready.Version}/0");
-            Assert.NotEqual(before, part);
-            Assert.True(await scope.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>().ObjectExistsAsync(primary.Path));
-        }
-        else
-        {
-            Assert.Null(question.PrimaryImage);
-            Assert.Equal(question.Images[0].Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(before)));
-        }
+        Assert.Equal(picture.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(before)));
+        var taskImage = $"{taskPath}/questions/{question.Question.Id}/images/{ready.Version}";
+        Assert.Equal(before, await caller.GetByteArrayAsync($"{taskImage}/0"));
+        Assert.Equal(HttpStatusCode.NotFound, (await caller.GetAsync($"{taskImage}/1")).StatusCode);
+
+        // The only stored question image is the picture itself (and its display variants), never a per-region crop.
+        var versionPrefix = $"mistakes/extractions/{job.Id:N}/versions/";
+        var stored = (await oss.ListExtractionObjectsAsync(job.Id)).Select(o => o.ObjectPath)
+            .Where(p => p.StartsWith(versionPrefix, StringComparison.Ordinal)).ToList();
+        var allowed = Emenda.Common.Oss.ImageVariants.Sizes.Select(s => Emenda.Common.Oss.ImageVariants.PathFor(picture.Path, s.Size))
+            .Append(picture.Path).ToHashSet();
+        Assert.Contains(picture.Path, stored);
+        Assert.All(stored, path => Assert.Contains(path, allowed));
 
         var summary = await Data<JsonElement>(await caller.GetAsync(taskPath + "/summary"));
         var group = Assert.Single(summary.GetProperty("groups").EnumerateArray());
@@ -197,9 +201,49 @@ public sealed class ExtractionReviewHttpPostgresTests
         Assert.Equal(1, deletion.RetainedConfirmed);
         await service.RunCleanupAsync();
         Assert.Equal(before, await caller.GetByteArrayAsync($"{itemPath}/images/0"));
-        if (count > 1)
-            foreach (var crop in question.Images)
-                Assert.False(await scope.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>().ObjectExistsAsync(crop.Path));
+        Assert.True(await oss.ObjectExistsAsync(picture.Path));
+    }
+
+    [Theory]
+    [InlineData(2, true)]   // 12016px tall: scaled to fit at about two thirds, still legible
+    [InlineData(3, false)]  // 18032px tall: would need about 0.45, below the legible floor
+    public async Task TallQuestionIsScaledToFitOrRefusedWithoutStoringSeveralPictures(int count, bool published)
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var caller = factory.CreateClient();
+        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var pages = Enumerable.Range(0, count).Select(i =>
+        {
+            // Distinct pages: identical bytes would be one source.
+            using var image = new ImageMagick.MagickImage(i switch { 0 => ImageMagick.MagickColors.Red, 1 => ImageMagick.MagickColors.Blue, _ => ImageMagick.MagickColors.Green }, 40, 6000);
+            return image.ToByteArray(ImageMagick.MagickFormat.Png);
+        }).ToArray();
+        using var upload = Upload("tall-question", pages);
+        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
+
+        var result = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
+        var stored = (await scope.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>().ListExtractionObjectsAsync(job.Id))
+            .Select(o => o.ObjectPath).Where(p => p.Contains("/versions/", StringComparison.Ordinal) && p.EndsWith(".png", StringComparison.Ordinal)).ToList();
+        if (published)
+        {
+            Assert.Equal("Succeeded", result.Status);
+            var question = Assert.Single(result.Questions);
+            Assert.Empty(question.Images);
+            var picture = Assert.IsType<ExtractionPrimaryImage>(question.PrimaryImage);
+            Assert.InRange(picture.Height, 8000, 8192);
+            Assert.Equal(27, picture.Width);
+            Assert.Equal([picture.Path], stored);
+        }
+        else
+        {
+            Assert.Equal("Failed", result.Status);
+            Assert.Equal("question_image_too_large", result.ErrorCode);
+            Assert.Empty(result.Questions);
+            Assert.Empty(stored);
+        }
     }
 
     private static MultipartFormDataContent Upload(string key, byte[][] pages)

@@ -42,20 +42,21 @@ public sealed class ExtractionAdjustmentPostgresTests
         Assert.Equal(q12.Question.Id, adjusted.Question.Id);
         Assert.Equal(q12.ItemId, adjusted.ItemId);
         Assert.Equal(q12.Question.Grade, adjusted.Question.Grade);
-        Assert.Equal(new[] { job.Sources[0].Id, page2 }, adjusted.Images.Select(i => i.SourceId));
+        Assert.Equal(new[] { job.Sources[0].Id, page2 }, adjusted.Question.Regions.Select(r => r.SourceId));
+        Assert.NotEqual(q12.Picture().Path, adjusted.Picture().Path);
         Assert.Equal("请把第二页最后两行验算也裁进来", analyzer.Instructions.Single());
         Assert.Equal(job.Sources.Count, analyzer.RevisionImageCount);
         var read = await service.GetAsync(Caller, job.Id);
         Assert.Equal(JsonSerializer.Serialize(q13), JsonSerializer.Serialize(read.Questions[1]));
-        Assert.False(await db.Files.ObjectExistsAsync(q12.Images[0].Path), "the superseded crop has no remaining owner");
-        foreach (var crop in q13.Images.Concat(adjusted.Images)) Assert.True(await db.Files.ObjectExistsAsync(crop.Path));
+        Assert.False(await db.Files.ObjectExistsAsync(q12.Picture().Path), "the superseded picture has no remaining owner");
+        foreach (var picture in new[] { q13.Picture(), adjusted.Picture() }) Assert.True(await db.Files.ObjectExistsAsync(picture.Path));
         foreach (var source in job.Sources) Assert.True(await db.Files.ObjectExistsAsync(source.Path));
         await using (var context = db.CreateContext())
         {
             var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
             Assert.Equal(savedCause, item.RootCause);
             Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
-            Assert.Equal(adjusted.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
+            Assert.Equal([adjusted.Picture().Path], item.SourceRegions.Select(r => r.SourceImagePath));
             using var analysis = JsonDocument.Parse(MistakeSource.Analysis(item)!);
             Assert.Equal("Question 12 with check", analysis.RootElement.GetProperty("statement").GetString());
             item.ReviewStatus = (int)ReviewStatus.Confirmed;
@@ -116,8 +117,8 @@ public sealed class ExtractionAdjustmentPostgresTests
             var item = await check.MistakeItems.SingleAsync(i => i.Id == target.ItemId);
             Assert.Equal((int)ReviewStatus.Confirmed, item.ReviewStatus);
             Assert.Equal("teacher cause", item.RootCause);
-            Assert.Equal(target.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
-            Assert.True(await db.Files.ObjectExistsAsync(target.Images[0].Path));
+            Assert.Equal([target.Picture().Path], item.SourceRegions.Select(r => r.SourceImagePath));
+            Assert.True(await db.Files.ObjectExistsAsync(target.Picture().Path));
         }
     }
 
@@ -280,7 +281,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         var job = await service.GetAsync(Caller, queued.Id);
         Assert.Equal("Succeeded", job.Status);
         Assert.Equal(new[] { "Question 12", "Question 13" }, job.Questions.Select(q => q.Question.Statement));
-        Assert.All(job.Questions, q => Assert.Single(q.Images));
+        Assert.All(job.Questions, q => q.Picture());
         return job;
     }
 

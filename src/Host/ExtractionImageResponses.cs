@@ -17,8 +17,11 @@ internal sealed class ExtractionImageResponses(string routePrefix)
     private ExtractionWithdrawalView Withdrawal(Guid job, ExtractionWithdrawalView entry, string size)
     {
         var url = $"{routePrefix}/{job:D}/withdrawals/{entry.RequestKey:D}/images";
-        var images = entry.Previous.Images.Select((crop, index) => crop with { Links = new($"{url}/{index}", size) }).ToList();
-        return entry with { Previous = entry.Previous with { Images = images } };
+        var previous = entry.Previous;
+        var images = previous.Images.Select((crop, index) => crop with { Links = new($"{url}/{index}", size) }).ToList();
+        // The picture follows any older per-region images, as in a task's own image route.
+        var picture = previous.PrimaryImage is { } primary ? primary with { Links = new($"{url}/{images.Count}", size) } : null;
+        return entry with { Previous = previous with { Images = images, PrimaryImage = picture } };
     }
 
     public ExtractionSnapshot Snapshot(Guid job, int version, ExtractionSnapshot snapshot) => snapshot with

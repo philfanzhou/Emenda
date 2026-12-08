@@ -54,14 +54,14 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var neighbor = Q(job, "2");
         var source = Assert.Single(job.Sources);
         (await Withdraw(q5, job.Version)).EnsureSuccessStatusCode();
-        Assert.True(await files.ObjectExistsAsync(Assert.Single(q5.Images).Path));
+        Assert.True(await files.ObjectExistsAsync(q5.Picture().Path));
         job = await Check(6, "2");
         await Hint(job.Version, "第5题也是错题");
         job = await Check(6, "2", "5");
         var restored = Q(job, "5");
         Assert.Equal(q5.Question.Id, restored.Question.Id);
         Assert.NotEqual(q5.ItemId, restored.ItemId);
-        Assert.True(await files.ObjectExistsAsync(Assert.Single(restored.Images).Path));
+        Assert.True(await files.ObjectExistsAsync(restored.Picture().Path));
 
         const string collect = "第6题做对了，我也想收录";
         await Hint(job.Version, collect);
@@ -80,8 +80,8 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal("correct", correct.Question.Outcome);
         Assert.False(correct.Question.IncludedByRequest);
         Assert.Null(correct.ItemId);
-        Assert.Empty(correct.Images);
-        Assert.True(await files.ObjectExistsAsync(Assert.Single(q6.Images).Path));
+        Assert.False(correct.HasImage());
+        Assert.True(await files.ObjectExistsAsync(q6.Picture().Path));
         await Hint(cancelled.Version, collect);
         var recollected = await Check(6, "2", "5", "6");
         var current = Q(recollected, "6");
@@ -93,7 +93,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         using var oldRoute = await student.PutAsJsonAsync($"{root}/questions/{current.Question.Id}",
             new { question = current.Question with { IncludedByRequest = false } });
         Assert.Equal(HttpStatusCode.NotFound, oldRoute.StatusCode);
-        Assert.True(await files.ObjectExistsAsync(Assert.Single(current.Images).Path));
+        Assert.True(await files.ObjectExistsAsync(current.Picture().Path));
         Assert.True(await files.ObjectExistsAsync(source.Path));
         Assert.Equal(neighbor.ItemId, Q(job, "2").ItemId);
         await using var db = database.CreateContext();

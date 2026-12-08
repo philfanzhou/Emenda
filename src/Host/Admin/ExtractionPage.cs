@@ -345,11 +345,25 @@ summary { padding:7px 0; }
     article.append(heading, node('p', '学科代码 ' + q.subject, 'muted'));
     const evidence = node('div', null, 'evidence'), crops = node('div', null, 'crops'), text = node('div');
     crops.append(node('h4', '原图证据'));
-    if (!view.images.length) crops.append(node('p', '此版本没有题图。', 'muted'));
+    if (!view.images.length && !view.primaryImage) crops.append(node('p', '此版本没有题图。', 'muted'));
+    if (view.primaryImage) {
+      // One picture per question; its regions are listed below and each source page stays one click away.
+      const picture = view.primaryImage, title = 'v' + version + ' 题图';
+      const figure = node('figure'), link = button('', () => openImagePreview(picture.links, title), 'preview-trigger'), image = node('img'), caption = node('figcaption', null, 'spread');
+      image.src = picture.links.displayUrl; image.alt = '放大' + title; image.loading = 'lazy';
+      link.append(image);
+      caption.append(node('span', q.regions.length > 1 ? '共 ' + q.regions.length + ' 部分，按阅读顺序拼接' : '题图'));
+      for (const sourceId of [...new Set(q.regions.map(region => region.sourceId))]) {
+        const source = state.job.sources.find(item => item.id === sourceId);
+        if (source) caption.append(button('预览' + sourceName(sourceId), () => openImagePreview(source.links, sourceName(sourceId))));
+      }
+      figure.append(link, caption); crops.append(figure);
+    }
     const identifiers = node('details');
     identifiers.append(node('summary', '关联错题与区域坐标'), node('div', '题目 UUID：' + q.id, 'mono'),
       node('p', view.itemDeleted ? '关联错题已删除。' : view.itemId ? '关联错题：' + view.itemId : '未创建错题记录。', 'muted'));
     q.regions.forEach((region, i) => identifiers.append(node('div', '第 ' + (i + 1) + ' 部分 · ' + region.sourceId + ' · [' + [region.x0,region.y0,region.x1,region.y1].join(', ') + ']', 'mono')));
+    if (view.primaryImage) identifiers.append(node('div', view.primaryImage.path, 'mono'));
     view.images.forEach((crop, i) => {
       const title = '第 ' + (i + 1) + ' 部分的 v' + version + ' 裁图';
       const figure = node('figure'), link = button('', () => openImagePreview(crop.links, title), 'preview-trigger'), image = node('img'), caption = node('figcaption', null, 'spread');

@@ -77,7 +77,7 @@ public sealed partial class ExtractionService
             (await db.ExtractionRevisions.AsNoTracking().SingleAsync(r => r.JobId == id && r.Version == job.Version, ct)).SnapshotJson);
         var itemIds = snapshot.Questions.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
         var existing = await db.MistakeItems.AsNoTracking().Where(i => itemIds.Contains(i.Id)).Select(i => i.Id).ToListAsync(ct);
-        if (job is not null && job.Status != "Archived" && snapshot.Questions.Any(q => q.Images.Count > 0 && q.ItemId.HasValue && !existing.Contains(q.ItemId.Value)))
+        if (job is not null && job.Status != "Archived" && snapshot.Questions.Any(q => q.HasImage() && q.ItemId.HasValue && !existing.Contains(q.ItemId.Value)))
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await LockAsync(db, id.ToString(), ct);

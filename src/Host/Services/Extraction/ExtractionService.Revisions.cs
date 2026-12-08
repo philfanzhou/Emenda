@@ -121,24 +121,10 @@ public sealed partial class ExtractionService
             MistakeItemEntity? item = row.ItemId is { } itemId ? items.GetValueOrDefault(itemId) : null;
             if (geometryOnly && old is not null)
             {
-                if (item is not null && old.PrimaryImage?.Path != proposed.PrimaryImage?.Path)
+                // A turned page redraws the question's picture; the item shows the redrawn one.
+                if (item is not null && (old.PrimaryImage?.Path != proposed.PrimaryImage?.Path || !old.Images.SequenceEqual(proposed.Images)))
                 {
                     item.SourceRegions = PublishedRegions(proposed);
-                    item.UpdatedAt = now;
-                }
-                else if (item is not null && proposed.PrimaryImage is null && !old.Images.SequenceEqual(proposed.Images))
-                {
-                    var paths = old.Images.Zip(proposed.Images).Where(pair => pair.First.Path != pair.Second.Path)
-                        .DistinctBy(pair => pair.First.Path).ToDictionary(pair => pair.First.Path);
-                    var originals = Sources(job).ToDictionary(s => s.Id);
-                    item.SourceRegions = item.SourceRegions.Select(region =>
-                    {
-                        if (!paths.TryGetValue(region.SourceImagePath, out var pair)) return region;
-                        var crop = pair.First;
-                        var turn = originals[crop.SourceId].UploadRotation!.Degrees;
-                        return new SourceRegionEntry { SourceImagePath = pair.Second.Path,
-                            BoundingBox = region.BoundingBox is { } box ? RotateBox(box, crop.Width, crop.Height, turn) : null };
-                    }).ToList();
                     item.UpdatedAt = now;
                 }
                 published.Add(proposed with { ItemId = row.ItemId, ItemDeleted = row.ItemId.HasValue && item is null });
@@ -150,12 +136,12 @@ public sealed partial class ExtractionService
                 continue;
             }
             var collected = Rules.Collected(proposed.Question);
-            // A question published unknown before unknown ones were collected has no crops yet, and its item, if any, was
+            // A question published unknown before unknown ones were collected has no picture yet, and its item, if any, was
             // rejected only because of that judgment. The first revision that rebuilds the snapshot creates or reopens the
-            // item; one (such as a removal) that republishes the question as it is leaves it, since there are no crops.
-            var reopened = collected && proposed.Images.Count > 0
+            // item; one (such as a removal) that republishes the question as it is leaves it, since there is no picture.
+            var reopened = collected && proposed.HasImage()
                 && item is { ReviewStatus: (int)ReviewStatus.Rejected, ReviewedAt: null };
-            if (collected && row.ItemId is null && proposed.Images.Count > 0)
+            if (collected && row.ItemId is null && proposed.HasImage())
             {
                 item = new() { Id = Guid.NewGuid(), StudentId = job.StudentId, Subject = proposed.Question.Subject,
                     Grade = proposed.Question.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",

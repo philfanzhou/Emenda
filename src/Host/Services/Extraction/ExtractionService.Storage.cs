@@ -150,25 +150,11 @@ public sealed partial class ExtractionService
         }
     }
 
-    private async Task<ExtractionCrop> StoreCropAsync(Guid jobId, Guid requestKey, ExtractionSource original,
-        ExtractionRegion region, CancellationToken ct)
-    {
-        var bytes = await VerifiedSourceAsync(original, ct);
-        var crop = QuestionImage.Crop(bytes, region.X0, region.Y0, region.X1, region.Y1);
-        if (crop.Bytes.Length > Rules.MaxCropBytes) throw new ExtractionException("crop_too_large", 413);
-        var hash = Payload.HashBytes(crop.Bytes);
-        var key = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{Payload.HashJson(region)}-{hash}.png";
-        await TrackObjectAsync(jobId, key, ct);
-        await StoreAsync(key, crop.Bytes, "image/png", ct);
-        return new ExtractionCrop(key, crop.Width, crop.Height, region.SourceId, region, crop.Bytes.LongLength, hash);
-    }
-
     private async Task<ExtractionSnapshot> BuildSnapshotAsync(Guid jobId, Guid requestKey,
         List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct, IReadOnlySet<Guid>? retainedQuestions = null)
     {
         var result = new List<ExtractionQuestionView>();
-        var reusable = (prior?.Questions ?? []).Where(q => !q.ItemDeleted && Rules.Collected(q.Question))
-            .SelectMany(q => q.Images).GroupBy(i => i.Region).ToDictionary(g => g.Key, g => g.First());
+        var pages = sources.ToDictionary(s => s.Id);
         var previous = (prior?.Questions ?? []).ToDictionary(q => q.Question.Id);
         foreach (var draft in drafts)
         {
@@ -183,23 +169,16 @@ public sealed partial class ExtractionService
                 result.Add(new(draft, old?.ItemId, old?.ItemDeleted ?? false, []));
                 continue;
             }
-            var crops = new List<ExtractionCrop>();
-            foreach (var region in draft.Regions)
+            // A record from before single pictures keeps its stored images while its boxes and layout are unchanged.
+            if (old is { Images.Count: > 0 } && old.Question.Regions.SequenceEqual(draft.Regions) &&
+                Payload.HashJson(old.Question.Composition) == Payload.HashJson(draft.Composition))
             {
-                if (reusable.TryGetValue(region, out var retained))
-                {
-                    crops.Add(retained);
-                    continue;
-                }
-                var original = sources.Single(s => s.Id == region.SourceId);
-                var created = await StoreCropAsync(jobId, requestKey, original, region, ct);
-                crops.Add(created);
-                reusable.Add(region, created);
+                result.Add(new(draft, old.ItemId, false, old.Images) { PrimaryImage = old.PrimaryImage });
+                continue;
             }
-            var sameLayout = old is not null && old.Images.SequenceEqual(crops) &&
-                Payload.HashJson(old.Question.Composition) == Payload.HashJson(draft.Composition);
-            var primary = sameLayout ? old?.PrimaryImage : await ComposePrimaryAsync(jobId, requestKey, draft, crops, ct);
-            result.Add(new(draft, old?.ItemId, old?.ItemDeleted ?? false, crops) { PrimaryImage = primary });
+            var picture = PictureMatches(old, draft, pages) ? old!.PrimaryImage!
+                : await ComposeQuestionImageAsync(jobId, requestKey, draft, pages, ct);
+            result.Add(new(draft, old?.ItemId, false, []) { PrimaryImage = picture });
         }
         return new(result);
     }

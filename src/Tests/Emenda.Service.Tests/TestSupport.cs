@@ -416,3 +416,13 @@ internal sealed class FakeOssService : IOssService
     public Task<bool> CheckConnectivityAsync() => throw new NotImplementedException();
     public Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId) => throw new NotImplementedException();
 }
+
+internal static class QuestionPictures
+{
+    /// <summary>The one stored picture of a question published from v17 on; no per-region image exists.</summary>
+    public static Emenda.Service.Intake.ExtractionPrimaryImage Picture(this Emenda.Service.Intake.ExtractionQuestionView question)
+    {
+        Xunit.Assert.Empty(question.Images);
+        return Xunit.Assert.IsType<Emenda.Service.Intake.ExtractionPrimaryImage>(question.PrimaryImage);
+    }
+}

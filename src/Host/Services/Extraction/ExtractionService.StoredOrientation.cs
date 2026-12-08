@@ -130,7 +130,8 @@ public sealed partial class ExtractionService
                 if (replacements.Count > 0)
                 {
                     var prior = await CurrentSnapshotAsync(db, job, ct);
-                    var snapshot = await RotateSnapshotAsync(id, request, prior, replacements, ct);
+                    var snapshot = await RotateSnapshotAsync(id, request, prior,
+                        sources.Select(s => replacements.GetValueOrDefault(s.Id, s)).ToDictionary(s => s.Id), replacements, ct);
                     await using var tx = await db.Database.BeginTransactionAsync(ct);
                     await LockAsync(db, id.ToString(), ct);
                     await db.Entry(job).ReloadAsync(ct);
@@ -183,30 +184,21 @@ public sealed partial class ExtractionService
         return (retiring.Length, resultVersion);
     }
 
-    private static BoundingBoxEntry RotateBox(BoundingBoxEntry b, int width, int height, int turn) => turn switch
-    {
-        90 => new() { X1 = height - b.Y2, Y1 = b.X1, X2 = height - b.Y1, Y2 = b.X2 },
-        180 => new() { X1 = width - b.X2, Y1 = height - b.Y2, X2 = width - b.X1, Y2 = height - b.Y1 },
-        270 => new() { X1 = b.Y1, Y1 = width - b.X2, X2 = b.Y2, Y2 = width - b.X1 },
-        _ => throw new ArgumentOutOfRangeException(nameof(turn))
-    };
-
     private async Task<ExtractionSnapshot> RotateSnapshotAsync(Guid jobId, Guid request, ExtractionSnapshot prior,
-        Dictionary<Guid, ExtractionSource> replacements, CancellationToken ct)
+        Dictionary<Guid, ExtractionSource> pages, Dictionary<Guid, ExtractionSource> replacements, CancellationToken ct)
     {
         ExtractionRegion Turn(ExtractionRegion r) => replacements.TryGetValue(r.SourceId, out var page)
             ? WorksheetOrientation.Turn(r, page.UploadRotation!.Degrees) : r;
         var questions = new List<ExtractionQuestionView>();
         foreach (var old in prior.Questions)
         {
-            var crops = new List<ExtractionCrop>();
-            foreach (var crop in old.Images)
-                crops.Add(replacements.TryGetValue(crop.SourceId, out var page)
-                    ? await StoreCropAsync(jobId, request, page, Turn(crop.Region), ct) : crop);
             var draft = old.Question with { Regions = old.Question.Regions.Select(Turn).ToList() };
-            var primary = crops.SequenceEqual(old.Images) ? old.PrimaryImage :
-                await ComposePrimaryAsync(jobId, request, draft, crops, ct);
-            questions.Add(old with { Question = draft, Images = crops, PrimaryImage = primary });
+            // Only a stored picture cut from a turned page is redrawn; it replaces any older per-region images.
+            var turned = old.Question.Regions.Any(r => replacements.ContainsKey(r.SourceId));
+            questions.Add(turned && (old.PrimaryImage is not null || old.Images.Count > 0)
+                ? old with { Question = draft, Images = [],
+                    PrimaryImage = await ComposeQuestionImageAsync(jobId, request, draft, pages, ct) }
+                : old with { Question = draft });
         }
         return new(questions);
     }

@@ -8,7 +8,7 @@
 - 每批按卷面顺序上传，最多 30 张 JPEG/PNG，每张 15 MiB、单维 8192 像素、总像素 1600 万、单帧。重复字节照片保留第一次的来源，不重复传输推理。
 - 缺实际作答、读不清、材料不足或无法判断时，不自动创建错题。
 - 原图不修改；所有框使用 EXIF 转正后的显示帧 `[0,1]` 坐标。裁剪保留完整像素，不通过生成式模型重绘。
-- 撤回时保存该版本的识别结果、区域和有序裁图，管理端可在任务详情的“撤回记录”中查看。其余版本沿用现有回收规则；原图及接受的补图长期保留。保留删除墓碑，重放不得重新建题。
+- 撤回时保存该版本的识别结果、区域和题图（旧记录为有序裁图），管理端可在任务详情的“撤回记录”中查看。其余版本沿用现有回收规则；原图及接受的补图长期保留。保留删除墓碑，重放不得重新建题。
 - 纠偏修改当前内容版本；日志只留必要审核/错因元数据，不保存旧几何或图片地址。内容变化后的错误题重新待审核，学生撤回后，从学生端移除该错题。确认或撤回后若已无待审核题，上传任务转为 Archived；退回和分析完成均不触发归档。错题图片通过 `/api/mistakes/{id}/images/{index}` 读取。
 
 ### 跨页题目与编号
@@ -16,7 +16,7 @@
 同一题可同时引用任意试卷页面中的多个区域。模型依据题干、图形和作答的连续性组题，不按相同题号强行合并；无法确认的内容保留为 `unknown`，可补充提示请 AI 重新分析。
 
 - `question.id` 是提取任务中的稳定 UUID，`itemId` 关联生成的错题。
-- `question.regions` 数组是阅读顺序的唯一来源，支持先背面再正面，不被照片上传顺序覆盖。`images` 按相同顺序保存裁图。页面显示“第 1、2 部分”，图片 API 的 `index` 和对象 key 仍从 0 开始；原图、区域坐标和内容摘要均保留。
+- `question.regions` 数组是阅读顺序的唯一来源，支持先背面再正面，不被照片上传顺序覆盖。每道题只保存一张题图（`primaryImage`）：按此顺序从原图裁出各区域并自上而下拼接，不再为每个区域单独存图，新结果的 `images` 为 `[]`。页面显示“第 1、2 部分”，区域与图片 API 的 `index` 仍从 0 开始；原图、区域坐标和内容摘要均保留。
 - 待审核错题可用单题提示调整内容和裁图；漏题或跨页归属问题可对整次上传补充提示。版本历史记录操作者、时间和原因。
 
 提取结果逐题记录内容 `grade`（1–12）；缺失表示未知。错题记录使用题目年级，未知用 `0`，不会用上传时的学生年级代替。单题 AI 调整保留已有题目的年级。
@@ -61,12 +61,12 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | POST | `/images` | 仅接受有序 `images`/`images[]`；受信 Portal 在后端校验学生后提供短时签名凭据。返回 202 和分组任务视图；不切换旧客户端。可选查询 `start=manual`：原图保存后任务停在 `AwaitingStart`，Worker 不领取，直到调用 `/{id}/start`；不带该参数时立即排队；其他取值返回 400。重放返回已有任务的当前状态 |
 | GET | 空路径 | 可选 `studentId`、`page`；每页 20 条 |
 | GET | `/{id}` | 来源、状态、当前结果和版本列表 |
-| GET | `/{id}/summary` | 调用方自有任务，按学科（带名称）与内容年级分组；`total` 含正确、错误和无法判断，`incorrect` 只计判错；只有错题有明细和当前版裁图链接 |
+| GET | `/{id}/summary` | 调用方自有任务，按学科（带名称）与内容年级分组；`total` 含正确、错误和无法判断，`incorrect` 只计判错；只有错题有明细和当前版题图链接 |
 | POST | `/{id}/start` | 无请求体；把 `AwaitingStart` 任务转为 `Queued` 并返回任务。已开始的任务（Queued、Running、Succeeded、Failed）原样返回，可安全重复调用；仍在 `Staging` 返回 409 `start_not_available`；功能关闭时返回 503 且不改状态。管理端 `/admin/api/extractions/{id}/start` 语义相同 |
 | POST | `/{id}/retry` | `{requestKey}`；仅失败且未完成任务，用户自助最多累计 5 次尝试（含首次）；达到上限后，管理员可在管理后台手动追加一次，沿用原任务、原图与检查点。重复提交同一请求键只受理一次，超限后租约过期不会自动追加尝试 |
 | GET | `/{id}/sources/{sourceId}` | 校验摘要后读取精确原图 |
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
-| GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index 的历史 PNG 裁图 |
+| GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index：先是旧记录的各区域裁图，`images.length` 处为题图（新结果即 0） |
 | GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
 | POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
 | POST | `/{id}/questions/{questionId}/adjustment-requests` | Queue an instruction for one pending question, keeping all questions in that upload locked for review and corrections until the worker finishes. |
@@ -142,6 +142,10 @@ Multipart parsing permits three required text fields plus 30 ordered image parts
 
 Pre-merge validation: all 60 focused extraction/client/HTTP tests passed against an owned disposable PostgreSQL 15 instance, with no skips or compiler warnings. Coverage includes arbitrary caller-name collisions, foreign/admin originals and crops, denied legacy signatures and aliases, valid eight/nine-image upload admission, rejected ten-image requests, stale-version review and legacy-route bypass refusal, terminal-state conflicts, reviewer schema limits, persisted rejection reasons and the complete response consumed by the Portal client. The instance was stopped and its data removed. No production database or service was changed.
 
-## Primary question image
+## One picture per question
 
-New multi-region questions render an immutable white-background primary PNG. The worksheet snapshot keeps the raw evidence crops and normalized regions; optional composition rows address zero-based region indices. The same primary image is served through the mistake item in review and after confirmation, archive, and retained-item cleanup. One region reuses its crop; a missing primary (including legacy snapshots and canvases above the image budget) keeps the existing crop list. No DDL, destructive migration, or historical backfill is required. Release Emenda before the optional Portal reader; rolling the Portal back leaves raw task crops readable and the mistake item image intact.
+Each new collected question stores exactly one PNG picture (`primaryImage`) and its normal display-size variants. Emenda cuts the ordered regions from the verified originals in memory and stacks them top to bottom on white, 16 px apart, which works across pages without a layout from AI Tutor; an optional `composition` (rows of zero-based region indices) can place regions side by side. A single region is stored as its crop. No object is written per region: `images` is `[]` for new results, and the source ids and normalized boxes stay in `question.regions` while the task exists, so the picture can be redrawn from the originals. The pending task, the pending mistake (`sourceRegions` holds the one picture) and the confirmed mistake show the same object; confirmation, archive and retained-item cleanup keep it, and a task deletion retains it for confirmed items.
+
+A revision that changes a question's boxes, their order or the layout draws a new picture; a question whose boxes, layout and original bytes are unchanged keeps its picture. Correcting a page's orientation redraws the pictures cut from that page. A picture that exceeds the image bounds (8192 px per side, 16 MP) is scaled down uniformly to fit, but not below half of the original resolution (`MinPictureScale`). Past that it is refused with `question_image_too_large` (422 for a correction, or the task's `errorCode`), so the boxes can be recropped or clearer pages re-uploaded; Emenda never falls back to a gallery for new results.
+
+Records published earlier keep their per-region `images` (with or without the #120 composite) exactly as stored and stay readable through the same routes; no DDL, rewrite, deletion or backfill is involved. When such a record's boxes change, it is redrawn as one picture. Contract `emenda-extraction-v17` documents the shape; see [Deployment](../development/Deployment.md) for the Portal release order.

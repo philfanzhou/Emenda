@@ -15,6 +15,12 @@ internal static class Rules
 
     internal const int MaxCropBytes = 64 * 1024 * 1024;
 
+    /// <summary>
+    /// A question picture may be scaled down to fit the image bounds, but not below half of the original resolution:
+    /// smaller would no longer be legible, so publishing is refused and the boxes must be recropped or pages re-uploaded.
+    /// </summary>
+    internal const double MinPictureScale = 0.5;
+
     /// <summary>Newly covering more than this share of another question's region needs clarification.</summary>
     internal const double AdjustmentOverlapLimit = 0.2;
 

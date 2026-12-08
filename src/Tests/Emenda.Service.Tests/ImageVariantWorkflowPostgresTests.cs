@@ -25,8 +25,8 @@ public sealed class ImageVariantWorkflowPostgresTests
         await using var db = await PostgresTestDatabase.CreateAsync();
         var service = Service(db);
         var job = await Completed(service);
-        var crop = job.Questions.Single(q => q.Images.Count > 0);
-        var parents = job.Sources.Select(s => s.Path).Concat(crop.Images.Select(i => i.Path)).ToHashSet();
+        var crop = job.Questions.Single(q => q.HasImage());
+        var parents = job.Sources.Select(s => s.Path).Append(crop.Picture().Path).ToHashSet();
         Assert.Equal(parents, (await QueuedAsync(db)).ToHashSet());
 
         Assert.Equal(parents.Count, await Backlog(db).RunOnceAsync(64, default));
@@ -101,17 +101,17 @@ public sealed class ImageVariantWorkflowPostgresTests
     }
 
     [Fact]
-    public async Task RetiredCropsLoseTheirVariants_AndReplacementCropsAreQueued()
+    public async Task RetiredPicturesLoseTheirVariants_AndReplacementPicturesAreQueued()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
         var service = Service(db);
         var job = await Completed(service);
         await Backlog(db).RunOnceAsync(64, default);
-        var old = job.Questions.Single(q => q.Images.Count > 0);
-        var oldCrop = old.Images[0].Path;
+        var old = job.Questions.Single(q => q.HasImage());
+        var oldCrop = old.Picture().Path;
         var revised = await db.AdoptQuestionAsync(service, Caller, job.Id, old.Question.Id, new(Guid.NewGuid(), job.Version, "Narrow",
             old.Question with { Regions = [old.Question.Regions[0] with { X1 = .5 }, .. old.Question.Regions.Skip(1)] }));
-        var replacement = revised.Question!.Images[0].Path;
+        var replacement = revised.Question!.Picture().Path;
         Assert.NotEqual(oldCrop, replacement);
         Assert.False(await db.Files.ObjectExistsAsync(oldCrop));
         foreach (var (size, _) in ImageVariants.Sizes) Assert.False(await db.Files.ObjectExistsAsync(ImageVariants.PathFor(oldCrop, size)));
@@ -127,8 +127,8 @@ public sealed class ImageVariantWorkflowPostgresTests
         var service = Service(db);
         var job = await Completed(service);
         await Backlog(db).RunOnceAsync(64, default);
-        var mistake = job.Questions.Single(q => q.Images.Count > 0);
-        var crop = mistake.Images[0].Path;
+        var mistake = job.Questions.Single(q => q.HasImage());
+        var crop = mistake.Picture().Path;
         if (confirmed)
         {
             await using var context = db.CreateContext();

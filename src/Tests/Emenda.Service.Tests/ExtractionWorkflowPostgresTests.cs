@@ -1,5 +1,6 @@
 using Emenda.Common.Oss;
 using Emenda.Database;
+using Emenda.Database.Entities;
 using Emenda.Domain.Models;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Layout;
@@ -34,26 +35,30 @@ public sealed class ExtractionWorkflowPostgresTests
         var result = await service.GetAsync(Caller, queued.Id);
         result.Status.Should().Be("Succeeded");
         result.Questions.Select(q => q.Question.Outcome).Should().Equal("incorrect", "correct", "unknown");
-        result.Questions[0].Images.Should().HaveCount(2);
-        result.Questions[0].Images.Select(i => i.SourceId).Should().Equal(result.Sources.Select(s => s.Id));
-        // A correct question gets nothing; an unknown one is an ordinary pending mistake with its crop.
+        // Two regions on two pages make one picture: a 20x20 half page above a 40x20 page, 16px apart.
+        result.Questions[0].Question.Regions.Select(r => r.SourceId).Should().Equal(result.Sources.Select(s => s.Id));
+        var picture = result.Questions[0].Picture();
+        (picture.Width, picture.Height).Should().Be((40, 56));
+        // A correct question gets nothing; an unknown one is an ordinary pending mistake with its picture.
         result.Questions.Select(q => q.ItemId.HasValue).Should().Equal(true, false, true);
-        result.Questions[2].Images.Should().ContainSingle();
+        result.Questions[1].HasImage().Should().BeFalse();
+        var unknownPicture = result.Questions[2].Picture();
         var original = await service.ReadSourceAsync(Caller, result.Id, result.Sources[0].Id);
         original.Bytes.Should().Equal(upload.Images[0].Content);
         var crop = await service.ReadCropAsync(Caller, result.Id, result.Questions[0].Question.Id, 1, 0);
         using var decoded = new MagickImage(crop.Bytes);
-        decoded.Width.Should().Be(20);
-        decoded.Height.Should().Be(20);
+        decoded.Width.Should().Be(40);
+        decoded.Height.Should().Be(56);
+        Payload.HashBytes(crop.Bytes).Should().Be(picture.Sha256);
         await using var db = database.CreateContext();
         (await db.MistakeItems.CountAsync()).Should().Be(2);
         var item = await db.MistakeItems.SingleAsync(i => i.Id == result.Questions[0].ItemId!.Value);
         item.ReviewStatus.Should().Be(1);
         var unknown = await db.MistakeItems.SingleAsync(i => i.Id == result.Questions[2].ItemId!.Value);
         unknown.ReviewStatus.Should().Be(1);
-        unknown.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(result.Questions[2].Images.Select(i => i.Path));
+        unknown.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(unknownPicture.Path);
         MistakeSource.Analysis(unknown).Should().Contain("\"studentAnswer\":null");
-        item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(result.Questions[0].Images.Select(i => i.Path));
+        item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(picture.Path);
         item.RootCause.Should().BeNull("a comparison explanation is not a proven root cause");
         await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(new("other", "other"), result.Id));
     }
@@ -370,12 +375,11 @@ public sealed class ExtractionWorkflowPostgresTests
         var job = await service.GetAsync(Caller, queued.Id);
         job.Status.Should().Be("Succeeded", job.ErrorCode);
         var question = job.Questions.Single();
-        question.Images.Select(i => i.SourceId).Should().Equal(job.Sources[1].Id, job.Sources[0].Id);
-        var originalParts = new[]
-        {
-            (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 0)).Bytes,
-            (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 1)).Bytes
-        };
+        question.Question.Regions.Select(r => r.SourceId).Should().Equal(job.Sources[1].Id, job.Sources[0].Id);
+        var picture = question.Picture();
+        var original = (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 0)).Bytes;
+        // Two 20x20 parts stacked in reading order: rows 0-19 and 36-55.
+        var originalParts = new[] { Band(original, 0), Band(original, 36) };
         originalParts[0].Should().NotEqual(originalParts[1]);
         await using (var db = database.CreateContext())
         {
@@ -388,7 +392,7 @@ public sealed class ExtractionWorkflowPostgresTests
         var republished = await database.AdoptWorksheetAsync(service, Admin, job.Id, unchanged);
         republished.Questions.Single().Question.Id.Should().Be(question.Question.Id);
         republished.Questions.Single().ItemId.Should().Be(question.ItemId);
-        republished.Questions.Single().Images.Select(i => i.Path).Should().Equal(question.Images.Select(i => i.Path));
+        republished.Questions.Single().Picture().Should().Be(picture, "unchanged boxes keep the same picture");
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
@@ -400,8 +404,11 @@ public sealed class ExtractionWorkflowPostgresTests
         reordered.Version.Should().Be(3);
         reordered.Questions.Single().Question.Id.Should().Be(question.Question.Id);
         reordered.Questions.Single().ItemId.Should().Be(question.ItemId);
-        (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 0)).Bytes.Should().Equal(originalParts[1]);
-        (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 1)).Bytes.Should().Equal(originalParts[0]);
+        reordered.Questions.Single().Picture().Path.Should().NotBe(picture.Path, "a new reading order redraws the picture");
+        var redrawn = (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 0)).Bytes;
+        Band(redrawn, 0).Should().Equal(originalParts[1]);
+        Band(redrawn, 36).Should().Equal(originalParts[0]);
+        (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Caller, job.Id, question.Question.Id, 3, 1))).Status.Should().Be(404);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 1))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.ReadCropAsync(Caller, job.Id, question.Question.Id, 1, 0))).Status.Should().Be(410);
         (await Assert.ThrowsAsync<ExtractionException>(() => service.GetVersionAsync(Caller, job.Id, 2))).Status.Should().Be(410);
@@ -409,9 +416,75 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(reordered.Questions.Single().Images.Select(i => i.Path));
+            item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(reordered.Questions.Single().Picture().Path);
             item.ReviewStatus.Should().Be(1, "changing content order requires review again");
         }
+    }
+
+    [Fact]
+    public async Task MultiImageRecordsFromBeforeOnePicture_StayReadableAsStored_UntilTheirBoxesChange()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var analyzer = new Analyzer(request => new("test-model", [Question("incorrect",
+            [new(request.Images[1].SourceId, .5, 0, 1, 1), new(request.Images[0].SourceId, .5, 0, 1, 1)])]));
+        var service = Service(database, analyzer);
+        var queued = await service.SubmitAsync(Caller, Upload(images: 2));
+        await service.RunQueuedAsync(default);
+        var job = await service.GetAsync(Caller, queued.Id);
+        var question = job.Questions.Single();
+        var picture = question.Picture();
+
+        // Rewrite the published version into the earlier shape: one stored crop per region and no picture.
+        var crops = new List<ExtractionCrop>();
+        var cropBytes = new List<byte[]>();
+        foreach (var region in question.Question.Regions)
+        {
+            var page = (await service.ReadSourceAsync(Caller, job.Id, region.SourceId)).Bytes;
+            var crop = QuestionImage.Crop(page, region.X0, region.Y0, region.X1, region.Y1);
+            var sha = Payload.HashBytes(crop.Bytes);
+            var path = $"mistakes/extractions/{job.Id:N}/versions/{Guid.NewGuid():N}/{Payload.HashJson(region)}-{sha}.png";
+            await database.Files.UploadAsync(crop.Bytes, path.Split('/')[^1], "image/png", OssBucket.Mistakes,
+                path["mistakes/".Length..path.LastIndexOf('/')]);
+            crops.Add(new(path, crop.Width, crop.Height, region.SourceId, region, crop.Bytes.LongLength, sha));
+            cropBytes.Add(crop.Bytes);
+        }
+        await using (var db = database.CreateContext())
+        {
+            // Published revisions and bindings are immutable to the service; bypass the guards to recreate the old shape.
+            await db.Database.OpenConnectionAsync();
+            await db.Database.ExecuteSqlRawAsync("SET session_replication_role = replica");
+            foreach (var crop in crops) db.ExtractionObjects.Add(new() { Path = crop.Path, JobId = job.Id, Pending = false });
+            var revision = await db.ExtractionRevisions.SingleAsync(r => r.JobId == job.Id && r.Version == job.Version);
+            revision.SnapshotJson = Payload.Serialize(new ExtractionSnapshot([question with { Images = crops, PrimaryImage = null }]));
+            (await db.MistakeItems.SingleAsync()).SourceRegions = crops.Select(c => new SourceRegionEntry { SourceImagePath = c.Path }).ToList();
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("SET session_replication_role = origin");
+        }
+        var legacy = (await service.GetAsync(Caller, job.Id)).Questions.Single();
+        legacy.Images.Select(i => i.Path).Should().Equal(crops.Select(c => c.Path));
+        legacy.PrimaryImage.Should().BeNull();
+        for (var index = 0; index < crops.Count; index++)
+            (await service.ReadCropAsync(Caller, job.Id, question.Question.Id, job.Version, index)).Bytes.Should().Equal(cropBytes[index]);
+
+        // Republishing the same boxes keeps the stored crops; no picture is drawn for the old record.
+        var unchanged = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), job.Version, "Keep", [legacy.Question]));
+        unchanged.Questions.Single().Images.Select(i => i.Path).Should().Equal(crops.Select(c => c.Path));
+        unchanged.Questions.Single().PrimaryImage.Should().BeNull();
+        await service.RunCleanupAsync();
+        foreach (var crop in crops) (await database.Files.ObjectExistsAsync(crop.Path)).Should().BeTrue();
+        await using (var db = database.CreateContext())
+            (await db.MistakeItems.SingleAsync()).SourceRegions.Select(r => r.SourceImagePath).Should().Equal(crops.Select(c => c.Path));
+
+        // Changing a box draws one picture in place of the crops, which are then reclaimed.
+        var changed = legacy.Question with { Regions = [legacy.Question.Regions[0] with { Y1 = .5 }, legacy.Question.Regions[1]] };
+        var redrawn = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), unchanged.Version, "Narrow", [changed]));
+        var single = redrawn.Questions.Single().Picture();
+        (single.Width, single.Height).Should().Be((20, 10 + 16 + 20));
+        await service.RunCleanupAsync();
+        foreach (var crop in crops) (await database.Files.ObjectExistsAsync(crop.Path)).Should().BeFalse();
+        (await database.Files.ObjectExistsAsync(single.Path)).Should().BeTrue();
+        await using (var db = database.CreateContext())
+            (await db.MistakeItems.SingleAsync()).SourceRegions.Select(r => r.SourceImagePath).Should().Equal(single.Path);
     }
 
     [Fact]
@@ -427,15 +500,15 @@ public sealed class ExtractionWorkflowPostgresTests
         var job = await service.GetAsync(Caller, queued.Id);
         job.Status.Should().Be("Succeeded", job.ErrorCode);
         job.Questions.Should().HaveCount(2);
-        job.Questions.Should().OnlyContain(q => q.ItemId != null && q.Images.Count == 1);
+        job.Questions.Should().OnlyContain(q => q.ItemId != null && q.Images.Count == 0 && q.PrimaryImage != null);
         var target = job.Questions[0].Question;
         var joined = target with { Statement = "Complete cross-page question",
             Regions = job.Questions.SelectMany(q => q.Question.Regions).ToList() };
         var merged = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Confirmed continuation", [joined]));
         merged.Questions.Single().Question.Id.Should().Be(target.Id);
         merged.Questions.Single().Question.Regions.Select(i => i.SourceId).Should().Equal(job.Sources.Select(s => s.Id));
-        merged.Questions.Single().Images.Select(i => i.SourceId).Should().Equal(job.Sources.Select(s => s.Id),
-            "an unknown cross-page question is a mistake with every part cropped in reading order");
+        merged.Questions.Single().Picture().Height.Should().Be(20 + 16 + 20,
+            "an unknown cross-page question is a mistake whose one picture holds every part in reading order");
         merged.Questions.Single().ItemId.Should().Be(job.Questions[0].ItemId);
         var splitId = Guid.NewGuid();
         var split = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Separate unrelated second page",
@@ -513,6 +586,15 @@ public sealed class ExtractionWorkflowPostgresTests
         Evidence = "Student wrote 3; the sum is 2", Explanation = "Add one and one", Outcome = outcome, Regions = regions
     };
     private static Analyzer DefaultAnalyzer() => new(request => new("test-model", [Question("incorrect", [new(request.Images[0].SourceId, 0, 0, .5, 1)])]));
+    private static byte[] Band(byte[] png, int top)
+    {
+        using var image = new MagickImage(png);
+        image.Crop(new MagickGeometry(0, top, 20, 20));
+        image.ResetPage();
+        using var pixels = image.GetPixels();
+        return pixels.ToByteArray(PixelMapping.RGB)!;
+    }
+
     private static ExtractionUpload Upload(int images = 1) => new("student", 3, "worksheet", Enumerable.Range(0, images).Select(i =>
     {
         var ppm = System.Text.Encoding.ASCII.GetBytes("P6\n40 20\n255\n");

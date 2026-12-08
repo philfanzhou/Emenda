@@ -244,7 +244,7 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.False(await context.ExtractionObjects.AnyAsync(o => o.Path.Contains(key.ToString("N"))),
             "crops stored for the rejected publication are reclaimed at once");
         var item = await context.MistakeItems.SingleAsync(i => i.Id == target.ItemId);
-        Assert.Equal(target.Images.Select(i => i.Path), item.SourceRegions.Select(r => r.SourceImagePath));
+        Assert.Equal([target.Picture().Path], item.SourceRegions.Select(r => r.SourceImagePath));
         if (change == "confirmed") Assert.Equal((int)ReviewStatus.Confirmed, item.ReviewStatus);
     }
 
