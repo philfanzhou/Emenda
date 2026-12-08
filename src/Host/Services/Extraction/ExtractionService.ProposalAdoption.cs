@@ -19,7 +19,8 @@ public sealed partial class ExtractionService
         return new(proposalId, id, request.RequestKey, accepted.Version, accepted.Superseded);
     }
 
-    private static async Task<List<ExtractionQuestionDraft>> ProposalRevisionAsync(MistakeDbContext db, Guid jobId,
+    /// <summary>The worksheet after adoption, and the proposed questions it explicitly redraws (none for whole regrouping).</summary>
+    private static async Task<(List<ExtractionQuestionDraft> Drafts, HashSet<Guid> Corrected)> ProposalRevisionAsync(MistakeDbContext db, Guid jobId,
         int version, ExtractionSnapshot prior, Guid proposalId, CancellationToken ct)
     {
         var proposal = await db.ExtractionProposals.AsNoTracking().SingleOrDefaultAsync(p => p.Id == proposalId && p.JobId == jobId, ct)
@@ -31,7 +32,7 @@ public sealed partial class ExtractionService
         var selected = prior.Questions.Where(q => request.QuestionIds.Contains(q.Question.Id)).ToList();
         if (request.Scope == "questions" && proposed.Any(q => !selected.Any(p => p.Question.Subject == q.Subject)))
             throw new ExtractionException("proposal_scope_conflict", 409);
-        if (request.Scope == "all") return proposed;
+        if (request.Scope == "all") return (proposed, []);
         var merged = new List<ExtractionQuestionDraft>();
         var inserted = false;
         foreach (var current in prior.Questions)
@@ -40,6 +41,6 @@ public sealed partial class ExtractionService
             if (!inserted) { merged.AddRange(proposed); inserted = true; }
         }
         if (!inserted) merged.AddRange(proposed);
-        return merged;
+        return (merged, proposed.Select(q => q.Id).ToHashSet());
     }
 }

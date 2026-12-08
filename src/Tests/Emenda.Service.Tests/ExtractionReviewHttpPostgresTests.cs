@@ -207,7 +207,7 @@ public sealed class ExtractionReviewHttpPostgresTests
     [Theory]
     [InlineData(2, true)]   // 12016px tall: scaled to fit at about two thirds, still legible
     [InlineData(3, false)]  // 18032px tall: would need about 0.45, below the legible floor
-    public async Task TallQuestionIsScaledToFitOrRefusedWithoutStoringSeveralPictures(int count, bool published)
+    public async Task TallQuestionIsScaledToFitOrFlaggedWithoutStoringSeveralPictures(int count, bool published)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var factory = new ExtractionHostFixture(database.Connection);
@@ -239,10 +239,29 @@ public sealed class ExtractionReviewHttpPostgresTests
         }
         else
         {
-            Assert.Equal("Failed", result.Status);
-            Assert.Equal("question_image_too_large", result.ErrorCode);
-            Assert.Empty(result.Questions);
+            // The worksheet still publishes; the question is flagged instead of becoming a gallery or failing the task.
+            Assert.Equal("Succeeded", result.Status);
+            var question = Assert.Single(result.Questions);
+            Assert.Equal("question_image_too_large", question.ImageError);
+            Assert.False(question.HasImage());
+            Assert.Null(question.ItemId);
             Assert.Empty(stored);
+
+            // Recropping it to parts that fit draws its picture and makes it a pending mistake.
+            var admin = new ExtractionAccess("admin", "teacher", true);
+            var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+            var recropped = await database.AdoptQuestionAsync(service, admin, job.Id, question.Question.Id, new(Guid.NewGuid(),
+                result.Version, "只保留前两页", question.Question with { Regions = question.Question.Regions.Take(2).ToList() }));
+            var fixedQuestion = Assert.IsType<ExtractionQuestionView>(recropped.Question);
+            Assert.Null(fixedQuestion.ImageError);
+            Assert.InRange(fixedQuestion.Picture().Height, 8000, 8192);
+            Assert.NotNull(fixedQuestion.ItemId);
+
+            // Correcting that question back to parts that cannot be drawn is refused, and nothing is published.
+            var refused = await Assert.ThrowsAsync<ExtractionException>(() => database.AdoptQuestionAsync(service, admin, job.Id,
+                question.Question.Id, new(Guid.NewGuid(), recropped.Version, "三页都要", question.Question)));
+            Assert.Equal((422, "question_image_too_large"), (refused.Status, refused.Code));
+            Assert.Equal(recropped.Version, (await service.GetAsync(admin, job.Id)).Version);
         }
     }
 

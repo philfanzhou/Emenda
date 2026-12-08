@@ -19,6 +19,8 @@ public sealed partial class ExtractionService
         var hash = request.Hash;
         await using var jobLock = await SerializeJobAsync(id, ct);
         List<ExtractionQuestionDraft> drafts;
+        // Questions this request explicitly redraws; an undrawable one among them refuses the request.
+        HashSet<Guid> corrected = questionId is { } single ? [single] : [];
         ExtractionJobEntity initial;
         ExtractionSnapshot prior;
         await using (var db = Open())
@@ -35,7 +37,7 @@ public sealed partial class ExtractionService
             if (initial.Status is not ("Succeeded" or "Failed")) throw new ExtractionException("processing_in_progress", 409);
             prior = await CurrentSnapshotAsync(db, initial, ct);
             if (proposalId is { } candidate)
-                drafts = await ProposalRevisionAsync(db, id, initial.Version, prior, candidate, ct);
+                (drafts, corrected) = await ProposalRevisionAsync(db, id, initial.Version, prior, candidate, ct);
             else
             {
                 if (questionId.HasValue && !prior.Questions.Any(q => q.Question.Id == questionId))
@@ -63,7 +65,8 @@ public sealed partial class ExtractionService
             if (drafts.Any(q => q.Dismissed && !dismissed.Contains(q.Id)))
                 throw new ExtractionException("invalid_questions");
         }
-        var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct, retainedQuestions);
+        var snapshot = await BuildSnapshotAsync(id, request.RequestKey, drafts, Sources(initial), prior, ct, retainedQuestions,
+            corrected);
         await using var publish = Open();
         await using var tx = await publish.Database.BeginTransactionAsync(ct);
         await LockAsync(publish, id.ToString(), ct);

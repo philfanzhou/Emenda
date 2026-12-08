@@ -151,7 +151,8 @@ public sealed partial class ExtractionService
     }
 
     private async Task<ExtractionSnapshot> BuildSnapshotAsync(Guid jobId, Guid requestKey,
-        List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct, IReadOnlySet<Guid>? retainedQuestions = null)
+        List<ExtractionQuestionDraft> drafts, List<ExtractionSource> sources, ExtractionSnapshot? prior, CancellationToken ct, IReadOnlySet<Guid>? retainedQuestions = null,
+        IReadOnlySet<Guid>? corrected = null)
     {
         var result = new List<ExtractionQuestionView>();
         var pages = sources.ToDictionary(s => s.Id);
@@ -177,7 +178,16 @@ public sealed partial class ExtractionService
                 continue;
             }
             var picture = PictureMatches(old, draft, pages) ? old!.PrimaryImage!
-                : await ComposeQuestionImageAsync(jobId, requestKey, draft, pages, ct);
+                : await ComposeQuestionImageAsync(jobId, requestKey, draft, pages, Rules.MinPictureScale, ct);
+            if (picture is null)
+            {
+                // A correction aimed at this question is refused, so its boxes can be recropped at once. Anywhere else
+                // (analysis, reanalysis, whole-worksheet regrouping, another question's revision) the question is
+                // published without a picture or item and flagged, so one oversized question never blocks the rest.
+                if (corrected?.Contains(draft.Id) == true) throw new ExtractionException(PictureTooLarge, 422);
+                result.Add(new(draft, old?.ItemId, false, []) { ImageError = PictureTooLarge });
+                continue;
+            }
             result.Add(new(draft, old?.ItemId, false, []) { PrimaryImage = picture });
         }
         return new(result);

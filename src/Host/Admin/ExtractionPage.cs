@@ -345,7 +345,8 @@ summary { padding:7px 0; }
     article.append(heading, node('p', '学科代码 ' + q.subject, 'muted'));
     const evidence = node('div', null, 'evidence'), crops = node('div', null, 'crops'), text = node('div');
     crops.append(node('h4', '原图证据'));
-    if (!view.images.length && !view.primaryImage) crops.append(node('p', '此版本没有题图。', 'muted'));
+    if (view.imageError === 'question_image_too_large') crops.append(node('p', '这道题的各部分无法清晰地拼成一张题图，尚未生成错题。请缩小框选范围后重新识别，或重新上传更清晰的分页照片。', 'notice warning'));
+    else if (!view.images.length && !view.primaryImage) crops.append(node('p', '此版本没有题图。', 'muted'));
     if (view.primaryImage) {
       // One picture per question; its regions are listed below and each source page stays one click away.
       const picture = view.primaryImage, title = 'v' + version + ' 题图';

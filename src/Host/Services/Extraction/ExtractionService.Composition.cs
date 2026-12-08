@@ -7,31 +7,35 @@ public sealed partial class ExtractionService
 {
     /// <summary>
     /// The question's one stored picture, cut from the originals in region reading order. One region is stored as its
-    /// crop; several are stacked (or laid out by the optional rows). No per-region object is written.
+    /// crop; several are stacked (or laid out by the optional rows). No per-region object is written. Null when the
+    /// picture would need a scale below <paramref name="minScale"/> to fit the image bounds.
     /// </summary>
-    private async Task<ExtractionPrimaryImage> ComposeQuestionImageAsync(Guid jobId, Guid requestKey,
-        ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, CancellationToken ct)
+    private async Task<ExtractionPrimaryImage?> ComposeQuestionImageAsync(Guid jobId, Guid requestKey,
+        ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, double minScale, CancellationToken ct)
     {
-        var originals = new Dictionary<Guid, byte[]>();
-        var parts = new List<(byte[] Bytes, int Width, int Height)>();
-        foreach (var region in draft.Regions)
+        // Plan from the recorded upright page sizes, so nothing is decoded for a picture that cannot be drawn.
+        var natural = draft.Regions.Select(r => QuestionImage.CropSize(sources[r.SourceId].Width, sources[r.SourceId].Height,
+            r.X0, r.Y0, r.X1, r.Y1)).ToArray();
+        if (QuestionImage.Plan(natural, PictureRows(draft), minScale) is not { } layout) return null;
+        // One original at a time, each part cut straight at its planned size.
+        var parts = new byte[draft.Regions.Count][];
+        foreach (var page in draft.Regions.Select((region, index) => (region, index)).GroupBy(p => p.region.SourceId))
         {
-            if (!originals.TryGetValue(region.SourceId, out var original))
-                originals[region.SourceId] = original = await VerifiedSourceAsync(sources[region.SourceId], ct);
-            parts.Add(QuestionImage.Crop(original, region.X0, region.Y0, region.X1, region.Y1));
+            var original = await VerifiedSourceAsync(sources[page.Key], ct);
+            var cut = QuestionImage.CropParts(original, page.Select(p => (p.region.X0, p.region.Y0, p.region.X1, p.region.Y1,
+                layout.Sizes[p.index].Width, layout.Sizes[p.index].Height)).ToList(), ct);
+            foreach (var (part, (_, index)) in cut.Zip(page)) parts[index] = part;
         }
-        originals.Clear();
-        var image = parts.Count == 1 ? parts[0]
-            : QuestionImage.Compose(parts, PictureRows(draft), Rules.MinPictureScale, ct) is { } composed
-                ? (composed.Bytes, composed.Width, composed.Height)
-                : throw new ExtractionException("question_image_too_large", 422);
-        if (image.Bytes.Length > Rules.MaxCropBytes) throw new ExtractionException("question_image_too_large", 422);
-        var hash = Payload.HashBytes(image.Bytes);
+        var image = parts.Length == 1 ? (parts[0], layout.Width, layout.Height) : QuestionImage.Compose(parts, layout, ct);
+        if (image.Item1.Length > Rules.MaxCropBytes) return null;
+        var hash = Payload.HashBytes(image.Item1);
         var path = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{PictureKey(draft, sources)}-{hash}.png";
         await TrackObjectAsync(jobId, path, ct);
-        await StoreAsync(path, image.Bytes, "image/png", ct);
-        return new(path, image.Width, image.Height, image.Bytes.LongLength, hash);
+        await StoreAsync(path, image.Item1, "image/png", ct);
+        return new(path, image.Item2, image.Item3, image.Item1.LongLength, hash);
     }
+
+    private const string PictureTooLarge = "question_image_too_large";
 
     private static List<List<int>> PictureRows(ExtractionQuestionDraft draft) =>
         draft.Composition?.Rows ?? Enumerable.Range(0, draft.Regions.Count).Select(i => new List<int> { i }).ToList();

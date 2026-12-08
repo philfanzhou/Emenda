@@ -193,11 +193,14 @@ public sealed partial class ExtractionService
         foreach (var old in prior.Questions)
         {
             var draft = old.Question with { Regions = old.Question.Regions.Select(Turn).ToList() };
-            // Only a stored picture cut from a turned page is redrawn; it replaces any older per-region images.
+            // Only a stored picture cut from a turned page is redrawn; it replaces any older per-region images. Turning
+            // swaps a part's width and height, so the redraw may need a smaller scale than before: it is never refused,
+            // since a published question must not lose its picture and a page must not stay unturned.
             var turned = old.Question.Regions.Any(r => replacements.ContainsKey(r.SourceId));
             questions.Add(turned && (old.PrimaryImage is not null || old.Images.Count > 0)
                 ? old with { Question = draft, Images = [],
-                    PrimaryImage = await ComposeQuestionImageAsync(jobId, request, draft, pages, ct) }
+                    PrimaryImage = await ComposeQuestionImageAsync(jobId, request, draft, pages, 0, ct)
+                        ?? throw new ExtractionException(PictureTooLarge, 422) }
                 : old with { Question = draft });
         }
         return new(questions);

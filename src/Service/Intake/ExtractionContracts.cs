@@ -71,6 +71,13 @@ public sealed record ExtractionQuestionView(ExtractionQuestionDraft Question, Gu
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ExtractionPrimaryImage? PrimaryImage { get; init; }
 
+    /// <summary>
+    /// Why a collected question has no picture: <c>question_image_too_large</c> when its parts cannot be drawn legibly
+    /// within the image bounds. Such a question has no mistake item until its boxes are recropped or pages re-uploaded.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ImageError { get; init; }
+
     public bool HasImage() => PrimaryImage is not null || Images.Count > 0;
 
     public IEnumerable<string> StoredImagePaths() => Images.Select(i => i.Path)
