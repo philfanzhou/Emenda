@@ -21,6 +21,8 @@ public sealed record ExtractionSource(Guid Id, string Path, string ContentType, 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImageDisplayLinks? Links { get; init; }
 }
+public sealed record ExtractionComposition(List<List<int>> Rows);
+
 public sealed record ExtractionQuestionDraft
 {
     public Guid Id { get; init; }
@@ -36,6 +38,9 @@ public sealed record ExtractionQuestionDraft
     public string Outcome { get; init; } = "unknown";
     public string Evidence { get; init; } = "";
     public List<ExtractionRegion> Regions { get; init; } = [];
+    // Indices address the regions of this exact draft; row entries run left to right.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ExtractionComposition? Composition { get; init; }
     /// <summary>
     /// The user asked to collect this correctly answered question. Only valid with outcome <c>correct</c>; the
     /// judgment stays as recognized. Omitted when false so existing snapshots and request hashes keep their bytes.
@@ -51,10 +56,22 @@ public sealed record ExtractionCrop(string Path, int Width, int Height, Guid Sou
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImageDisplayLinks? Links { get; init; }
 }
+public sealed record ExtractionPrimaryImage(string Path, int Width, int Height, long Length, string Sha256)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImageDisplayLinks? Links { get; init; }
+}
+
 public sealed record ExtractionQuestionView(ExtractionQuestionDraft Question, Guid? ItemId, bool ItemDeleted,
     List<ExtractionCrop> Images)
 {
     public ExtractionSupplementView? Supplement { get; init; }
+    // Only multi-region composites need a distinct object. A single crop is already the primary image.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ExtractionPrimaryImage? PrimaryImage { get; init; }
+
+    public IEnumerable<string> StoredImagePaths() => Images.Select(i => i.Path)
+        .Concat(PrimaryImage is { } primary ? [primary.Path] : []);
 }
 public sealed record ExtractionSnapshot(List<ExtractionQuestionView> Questions);
 public sealed record ExtractionVersionView(int Version, Guid RequestKey, string Actor, string Reason,

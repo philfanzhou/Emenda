@@ -35,8 +35,9 @@ internal sealed class ExtractionImageResponses(string routePrefix)
         supplement.Status == "Completed" ? supplement with { Sources = Sources(job, supplement.Sources, ImageVariants.Small) } : supplement with { Sources = supplement.Sources.Select(s => s with { OrientationChecked = false, PendingTurn = null, UploadRotation = null }).ToList() };
 
     public ImageDisplayLinks Crop(Guid job, ExtractionQuestionView question, int version, int index, string size) =>
-        question.ItemId is { } itemId && !question.ItemDeleted
-            ? new($"{(routePrefix.StartsWith("/admin/", StringComparison.Ordinal) ? "/admin" : "")}/api/mistakes/{itemId:D}/images/{index}", size)
+        question.ItemId is { } itemId && !question.ItemDeleted &&
+            (question.PrimaryImage is null || index == question.Images.Count)
+            ? new($"{(routePrefix.StartsWith("/admin/", StringComparison.Ordinal) ? "/admin" : "")}/api/mistakes/{itemId:D}/images/{(question.PrimaryImage is null ? index : 0)}", size)
             : new($"{routePrefix}/{job:D}/questions/{question.Question.Id:D}/images/{version}/{index}", size);
 
     private List<ExtractionSource> Sources(Guid job, List<ExtractionSource> sources, string size) =>
@@ -45,6 +46,8 @@ internal sealed class ExtractionImageResponses(string routePrefix)
     private ExtractionQuestionView Question(Guid job, int version, ExtractionQuestionView question, string size) => question with
     {
         Images = question.Images.Select((crop, i) => crop with { Links = Crop(job, question, version, i, size) }).ToList(),
+        PrimaryImage = question.PrimaryImage is { } primary
+            ? primary with { Links = Crop(job, question, version, question.Images.Count, size) } : null,
         Supplement = question.Supplement is { } supplement ? Supplement(job, supplement) : null
     };
 }

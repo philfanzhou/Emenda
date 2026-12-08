@@ -203,7 +203,10 @@ public sealed partial class ExtractionService
             foreach (var crop in old.Images)
                 crops.Add(replacements.TryGetValue(crop.SourceId, out var page)
                     ? await StoreCropAsync(jobId, request, page, Turn(crop.Region), ct) : crop);
-            questions.Add(old with { Question = old.Question with { Regions = old.Question.Regions.Select(Turn).ToList() }, Images = crops });
+            var draft = old.Question with { Regions = old.Question.Regions.Select(Turn).ToList() };
+            var primary = crops.SequenceEqual(old.Images) ? old.PrimaryImage :
+                await ComposePrimaryAsync(jobId, request, draft, crops, ct);
+            questions.Add(old with { Question = draft, Images = crops, PrimaryImage = primary });
         }
         return new(questions);
     }

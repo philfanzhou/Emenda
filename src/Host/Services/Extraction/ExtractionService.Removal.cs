@@ -81,7 +81,8 @@ public sealed partial class ExtractionService
                         sources = Sources(job).Where(s => sourceIds.Contains(s.Id) || required.Contains(s.Id)).ToList();
                     }
                     var retained = target.Question with { IncludedByRequest = false,
-                        Dismissed = target.Question.Outcome != "correct", Regions = retainedRegions };
+                        Dismissed = target.Question.Outcome != "correct", Regions = retainedRegions,
+                        Composition = retainedRegions.Count == target.Question.Regions.Count ? target.Question.Composition : null };
                     var remaining = new ExtractionSnapshot(snapshot.Questions.Select(q => q.Question.Id == questionId
                         ? new ExtractionQuestionView(retained, null, false, []) : q).ToList());
                     var removedPages = (await db.ExtractionSupplements.Where(s => s.JobId == id && s.QuestionId == questionId)
