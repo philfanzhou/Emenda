@@ -35,7 +35,7 @@ public sealed class ExtractionImageTests
             using var image = new ImageMagick.MagickImage(p);
             return ((int)image.Width, (int)image.Height);
         }).ToArray(), rows);
-        var parts = pages.Select((page, i) => QuestionImage.CropParts(page, [(0, 0, 1, 1, layout.Sizes[i].Width, layout.Sizes[i].Height)]).Single()).ToList();
+        var parts = pages.Select((page, i) => QuestionImage.CropParts(page, [(0, 0, 1, 1, layout.Sizes[i].Width, layout.Sizes[i].Height)], layout.Scale).Single()).ToList();
         return QuestionImage.Compose(parts, layout);
     }
 
@@ -80,6 +80,27 @@ public sealed class ExtractionImageTests
         Assert.Equal(1, QuestionImage.Plan([(20, 20)], [[0]]).Scale);
         Assert.Equal(0.5, QuestionImage.Plan([(20, 20)], [[0]], 0.5).Scale);
         Assert.Equal((10, 10), (QuestionImage.Plan([(20, 20)], [[0]], 0.5).Width, QuestionImage.Plan([(20, 20)], [[0]], 0.5).Height));
+    }
+
+    [Fact]
+    public void ThinPartsThatRoundUpToOnePixelStillFit()
+    {
+        // Thirty one-pixel parts kept at one pixel would push a canvas planned exactly at the limit over it.
+        var natural = new List<(int, int)> { (100, 4100), (100, 4111) };
+        natural.AddRange(Enumerable.Repeat((100, 1), 30));
+        var plan = QuestionImage.Plan(natural, Enumerable.Range(0, natural.Count).Select(i => new List<int> { i }).ToList());
+        Assert.InRange(plan.Height, 1, 8192);
+        Assert.True((long)plan.Width * plan.Height <= 16_000_000);
+    }
+
+    [Fact]
+    public void PartsAreRefusedWhenTheRecordedPageSizeIsWrong()
+    {
+        var page = Page(ImageMagick.MagickColors.Red, 40, 20);
+        // Same shape, twice the size: the recorded page was 80x40.
+        Assert.Throws<InvalidDataException>(() => QuestionImage.CropParts(page, [(0, 0, 1, 1, 40, 20)], 0.5));
+        Assert.Throws<InvalidDataException>(() => QuestionImage.CropParts(page, [(0, 0, 1, 1, 20, 40)]));
+        Assert.Single(QuestionImage.CropParts(page, [(0, 0, 1, 1, 20, 10)], 0.5));
     }
 
     [Fact]

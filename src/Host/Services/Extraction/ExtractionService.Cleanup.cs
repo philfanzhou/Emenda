@@ -82,7 +82,7 @@ public sealed partial class ExtractionService
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await LockAsync(db, id.ToString(), ct);
             var pruned = new ExtractionSnapshot(snapshot.Questions.Select(q => q.ItemId.HasValue && !existing.Contains(q.ItemId.Value)
-                ? q with { Images = [], PrimaryImage = null, ItemDeleted = true } : q).ToList());
+                ? q with { Images = [], PrimaryImage = null, ImageWarning = null, ItemDeleted = true } : q).ToList());
             await PublishRevisionAsync(db, job, pruned, snapshot, Guid.NewGuid(), "deleted_item_cleanup",
                 "cleanup", "retire_deleted_item_crops", "cleanup", ct);
             await tx.CommitAsync(ct);

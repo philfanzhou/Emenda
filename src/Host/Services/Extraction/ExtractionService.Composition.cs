@@ -46,13 +46,13 @@ public sealed partial class ExtractionService
             try
             {
                 cut = QuestionImage.CropParts(original, page.Select(p => (p.region.X0, p.region.Y0, p.region.X1, p.region.Y1,
-                    layout.Sizes[p.index].Width, layout.Sizes[p.index].Height)).ToList(), ct);
+                    layout.Sizes[p.index].Width, layout.Sizes[p.index].Height)).ToList(), layout.Scale, ct);
             }
             catch (InvalidDataException)
             {
                 // The recorded page size disagrees with the verified original: never store a stretched picture.
                 logger.LogWarning("Question picture parts do not match their recorded page size");
-                throw new ExtractionException("source_bytes_conflict", 503);
+                throw new ExtractionException("source_size_conflict", 503);
             }
             foreach (var (part, (_, index)) in cut.Zip(page)) parts[index] = part;
         }

@@ -45,18 +45,26 @@ public static class QuestionImage
     public static PictureLayout Plan(IReadOnlyList<(int Width, int Height)> natural, IReadOnlyList<List<int>> rows,
         double maxScale = 1)
     {
-        var full = Layout(natural, rows, Gap);
-        var scale = Math.Min(maxScale, Math.Min(MaxSide / (double)full.Width, MaxSide / (double)full.Height));
-        scale = Math.Min(scale, Math.Sqrt(MaxPixels / ((double)full.Width * full.Height)));
-        // Rounding down keeps every scaled term, and so the canvas, within the bounds the scale was chosen for.
-        // Each part keeps at least one pixel, which cannot exceed the bounds for the at most 32 parts of a question.
-        var sizes = natural.Select(p => scale < 1
-            ? (Math.Max(1, (int)(p.Width * scale)), Math.Max(1, (int)(p.Height * scale))) : (p.Width, p.Height)).ToArray();
-        var gap = scale < 1 ? (int)(Gap * scale) : Gap;
-        var (width, height, _) = Layout(sizes, rows, gap);
-        if (width is < 1 or > MaxSide || height is < 1 or > MaxSide || width * height > MaxPixels)
-            throw new ArgumentException("Picture layout exceeds the image bounds.");
-        return new(scale, gap, sizes, rows, (int)width, (int)height);
+        var (width, height, _) = Layout(natural, rows, Gap);
+        var scale = maxScale;
+        // Rounding down keeps each scaled term within its share, but a part never shrinks below one pixel, so very
+        // thin parts can still push the canvas over; then lower the scale by the remaining overshoot and plan again.
+        // A layout of one-pixel parts without gaps always fits, so this ends.
+        for (var attempt = 0; ; attempt++)
+        {
+            scale = Math.Min(scale, Math.Min(MaxSide / (double)width, MaxSide / (double)height));
+            scale = Math.Min(scale, Math.Sqrt(MaxPixels / ((double)width * height)));
+            var current = scale;
+            var sizes = natural.Select(p => current < 1
+                ? (Math.Max(1, (int)(p.Width * current)), Math.Max(1, (int)(p.Height * current))) : (p.Width, p.Height)).ToArray();
+            var gap = scale < 1 ? (int)(Gap * scale) : Gap;
+            var (w, h, _) = Layout(sizes, rows, gap);
+            if (w is >= 1 and <= MaxSide && h is >= 1 and <= MaxSide && w * h <= MaxPixels)
+                return new(scale, gap, sizes, rows, (int)w, (int)h);
+            if (attempt == 64) throw new ArgumentException("Picture layout cannot fit the image bounds.");
+            (width, height) = ((long)Math.Ceiling(w / scale), (long)Math.Ceiling(h / scale));
+            scale *= 0.999;
+        }
     }
 
     /// <summary>The pixel size <see cref="Crop"/> cuts from an upright image of the given size.</summary>
@@ -72,7 +80,8 @@ public static class QuestionImage
     /// the memory for a whole picture within its canvas bounds, however large the originals are.
     /// </summary>
     public static List<byte[]> CropParts(byte[] original,
-        IReadOnlyList<(double X0, double Y0, double X1, double Y1, int Width, int Height)> parts, CancellationToken ct = default)
+        IReadOnlyList<(double X0, double Y0, double X1, double Y1, int Width, int Height)> parts, double scale = 1,
+        CancellationToken ct = default)
     {
         ImageDecoderPolicy.EnsureInitialized();
         using var image = new MagickImage(original);
@@ -87,10 +96,11 @@ public static class QuestionImage
             using var crop = image.CloneArea(new MagickGeometry((int)Math.Floor(part.X0 * image.Width),
                 (int)Math.Floor(part.Y0 * image.Height), (uint)width, (uint)height));
             crop.ResetPage();
-            // The plan comes from recorded page sizes. Rounding a scale moves each side by under a pixel, so the
-            // cross products differ by at most the longer side; more means the record does not match the image.
-            if (part.Width > 1 && part.Height > 1 &&
-                Math.Abs((long)width * part.Height - (long)height * part.Width) > Math.Max(width, height))
+            // The plan comes from recorded page sizes: the cut, at the planned scale, must give the planned size to
+            // within a rounding pixel. Anything else means the record does not match the image; never stretch it.
+            var (expectedWidth, expectedHeight) = scale < 1
+                ? (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale))) : (width, height);
+            if (Math.Abs(expectedWidth - part.Width) > 1 || Math.Abs(expectedHeight - part.Height) > 1)
                 throw new InvalidDataException("Planned part size does not match the image.");
             if (crop.Width != part.Width || crop.Height != part.Height)
                 crop.Resize(new MagickGeometry((uint)part.Width, (uint)part.Height) { IgnoreAspectRatio = true });
