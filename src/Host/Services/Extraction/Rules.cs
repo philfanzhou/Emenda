@@ -8,6 +8,11 @@ internal static class Rules
     internal const int MaxAttempts = 5;
     internal const int MaxSources = 30;
     internal const int MaxImageBytes = 15 * 1024 * 1024;
+    internal static bool ValidComposition(ExtractionComposition layout, int count) =>
+        layout.Rows is { Count: > 0 } rows && rows.Count <= count &&
+        rows.All(row => row is { Count: > 0 } && row.Count <= count) &&
+        rows.SelectMany(row => row).Order().SequenceEqual(Enumerable.Range(0, count));
+
     internal const int MaxCropBytes = 64 * 1024 * 1024;
 
     /// <summary>Newly covering more than this share of another question's region needs clarification.</summary>
@@ -170,6 +175,8 @@ internal static class Rules
                     r.Y1 > 1 || r.X0 >= r.X1 || r.Y0 >= r.Y1)
                     throw new ExtractionException("invalid_region");
             }
+            if (q.Composition is { } composition && !ValidComposition(composition, q.Regions.Count))
+                throw new ExtractionException("invalid_composition");
             if (q.Regions.Distinct().Count() != q.Regions.Count) throw new ExtractionException("duplicate_region");
         }
         if (automatic && questions.Count > 0 && !sourceIds.SetEquals(questions.SelectMany(q => q.Regions).Select(r => r.SourceId)))

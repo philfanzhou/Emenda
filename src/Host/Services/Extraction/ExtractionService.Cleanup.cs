@@ -59,7 +59,9 @@ public sealed partial class ExtractionService
     private static Task<List<string>> WithdrawalPathsAsync(MistakeDbContext db, Guid jobId, CancellationToken ct) =>
         db.Database.SqlQuery<string>($"""
             SELECT DISTINCT image->>'path' AS "Value" FROM extraction_revision r,
-                jsonb_array_elements(r.withdrawal_json->'images') image
+                jsonb_array_elements((r.withdrawal_json->'images') ||
+                    CASE WHEN jsonb_typeof(r.withdrawal_json->'primaryImage') = 'object'
+                         THEN jsonb_build_array(r.withdrawal_json->'primaryImage') ELSE '[]'::jsonb END) image
             WHERE r.job_id={jobId} AND r.withdrawal_json IS NOT NULL
             """).ToListAsync(ct);
 
@@ -80,13 +82,13 @@ public sealed partial class ExtractionService
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await LockAsync(db, id.ToString(), ct);
             var pruned = new ExtractionSnapshot(snapshot.Questions.Select(q => q.ItemId.HasValue && !existing.Contains(q.ItemId.Value)
-                ? q with { Images = [], ItemDeleted = true } : q).ToList());
+                ? q with { Images = [], PrimaryImage = null, ItemDeleted = true } : q).ToList());
             await PublishRevisionAsync(db, job, pruned, snapshot, Guid.NewGuid(), "deleted_item_cleanup",
                 "cleanup", "retire_deleted_item_crops", "cleanup", ct);
             await tx.CommitAsync(ct);
             snapshot = pruned;
         }
-        var referenced = snapshot.Questions.SelectMany(q => q.Images).Select(i => i.Path)
+        var referenced = snapshot.Questions.SelectMany(q => q.StoredImagePaths())
             .Concat(job is null ? [] : SourceAndAnalysisPaths(job)).ToHashSet(StringComparer.Ordinal);
         if (job is not null) referenced.UnionWith(await WithdrawalPathsAsync(db, id, ct));
         var prefix = JobStoragePrefix(id);

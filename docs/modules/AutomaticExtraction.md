@@ -141,3 +141,7 @@ Originals and retained crops are read only through the authenticated extraction 
 Multipart parsing permits three required text fields plus 30 ordered image parts. A 31st image is rejected before a job is created.
 
 Pre-merge validation: all 60 focused extraction/client/HTTP tests passed against an owned disposable PostgreSQL 15 instance, with no skips or compiler warnings. Coverage includes arbitrary caller-name collisions, foreign/admin originals and crops, denied legacy signatures and aliases, valid eight/nine-image upload admission, rejected ten-image requests, stale-version review and legacy-route bypass refusal, terminal-state conflicts, reviewer schema limits, persisted rejection reasons and the complete response consumed by the Portal client. The instance was stopped and its data removed. No production database or service was changed.
+
+## Primary question image
+
+New multi-region questions render an immutable white-background primary PNG. The worksheet snapshot keeps the raw evidence crops and normalized regions; optional composition rows address zero-based region indices. The same primary image is served through the mistake item in review and after confirmation, archive, and retained-item cleanup. One region reuses its crop; a missing primary (including legacy snapshots and canvases above the image budget) keeps the existing crop list. No DDL, destructive migration, or historical backfill is required. Release Emenda before the optional Portal reader; rolling the Portal back leaves raw task crops readable and the mistake item image intact.

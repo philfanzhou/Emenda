@@ -229,7 +229,7 @@ public sealed partial class ExtractionService(
             .Where(s => questionIds.Contains(s.QuestionId) && s.Status == "Requested").ToListAsync(ct) : [];
         return new(snapshot.Questions.Select(q =>
         {
-            var current = q.ItemId.HasValue && !existing.Contains(q.ItemId.Value) ? q with { ItemDeleted = true, Images = [] } : q;
+            var current = q.ItemId.HasValue && !existing.Contains(q.ItemId.Value) ? q with { ItemDeleted = true, Images = [], PrimaryImage = null } : q;
             var supplement = pending.SingleOrDefault(s => s.QuestionId == q.Question.Id);
             return current with { Supplement = supplement is null ? null : SupplementView(supplement) };
         }).ToList());

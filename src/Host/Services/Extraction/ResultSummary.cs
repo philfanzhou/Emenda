@@ -23,8 +23,10 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
                     new ResultMistake(q.Question.Id, q.ItemId, q.ItemDeleted,
                         q.Question.Statement, q.Question.StudentAnswer, q.Question.ReferenceAnswer,
                         q.Question.Explanation, q.Question.Evidence,
-                        q.Images.Select((_, index) =>
-                            images.Crop(job.Id, q, job.Version, index, ImageVariants.Thumbnail)).ToArray(),
+                        q.PrimaryImage is not null
+                            ? [images.Crop(job.Id, q, job.Version, q.Images.Count, ImageVariants.Thumbnail)]
+                            : q.Images.Select((_, index) =>
+                                images.Crop(job.Id, q, job.Version, index, ImageVariants.Thumbnail)).ToArray(),
                         q.Question.IncludedByRequest))
                     .ToArray();
                 return new ResultGroup(new ResultCounts(group.Key.Subject,

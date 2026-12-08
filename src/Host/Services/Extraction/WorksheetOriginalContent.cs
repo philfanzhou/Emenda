@@ -16,7 +16,11 @@ internal sealed class WorksheetOriginalContent(QuestionAnalysisRequest request, 
 
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken ct)
     {
-        var manifest = new { request.Grade, request.Revision, Pages = request.Images.Select(i => new { i.Width, i.Height }) };
+        // Previous layout is not needed to re-read the originals. Omit it from revision context
+        // so an older analysis provider can still respond during a rolling deployment or rollback.
+        var revision = request.Revision is { } previousRevision
+            ? previousRevision with { Questions = previousRevision.Questions.Select(q => q with { Composition = null }).ToList() } : null;
+        var manifest = new { request.Grade, Revision = revision, Pages = request.Images.Select(i => new { i.Width, i.Height }) };
         await JsonSerializer.SerializeAsync(stream, manifest, json, ct);
         await stream.WriteAsync(NewLine, ct);
         foreach (var image in request.Images)

@@ -133,6 +133,75 @@ public sealed class ExtractionReviewHttpPostgresTests
             Assert.Empty(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task ReviewAndArchiveKeepTheSamePrimaryImageWithoutRewritingRawCrops(int count)
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var caller = factory.CreateClient();
+        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var pages = Enumerable.Range(0, count).Select(i =>
+        {
+            using var image = new ImageMagick.MagickImage(i switch { 0 => ImageMagick.MagickColors.Red, 1 => ImageMagick.MagickColors.Blue, _ => ImageMagick.MagickColors.Green }, 80, 30);
+            return image.ToByteArray(ImageMagick.MagickFormat.Png);
+        }).ToArray();
+        using var upload = Upload("primary-image", pages);
+        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
+
+        var taskPath = $"/api/intake/extractions/{job.Id}";
+        var ready = await Data<ExtractionJobView>(await caller.GetAsync(taskPath));
+        Assert.Equal("Succeeded", ready.Status);
+        var question = Assert.Single(ready.Questions);
+        Assert.Equal(count, question.Images.Count);
+        var itemId = question.ItemId!.Value;
+        var itemPath = $"/api/mistakes/{itemId}";
+        var before = await caller.GetByteArrayAsync($"{itemPath}/images/0");
+        if (count > 1)
+        {
+            var primary = Assert.IsType<ExtractionPrimaryImage>(question.PrimaryImage);
+            Assert.Equal(122, primary.Height);
+            Assert.Equal(80, primary.Width);
+            Assert.Equal(primary.Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(before)));
+            var part = await caller.GetByteArrayAsync($"{taskPath}/questions/{question.Question.Id}/images/{ready.Version}/0");
+            Assert.NotEqual(before, part);
+            Assert.True(await scope.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>().ObjectExistsAsync(primary.Path));
+        }
+        else
+        {
+            Assert.Null(question.PrimaryImage);
+            Assert.Equal(question.Images[0].Sha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(before)));
+        }
+
+        var summary = await Data<JsonElement>(await caller.GetAsync(taskPath + "/summary"));
+        var group = Assert.Single(summary.GetProperty("groups").EnumerateArray());
+        var mistake = Assert.Single(group.GetProperty("mistakes").EnumerateArray());
+        Assert.Single(mistake.GetProperty("images").EnumerateArray());
+        var item = await Data<JsonElement>(await caller.GetAsync(itemPath));
+        Assert.Single(item.GetProperty("content").GetProperty("images").EnumerateArray());
+
+        var review = await Data<JsonElement>(await caller.PostAsJsonAsync(
+            $"{taskPath}/questions/{question.Question.Id}/review", new ExtractionReviewRequest(ready.Version, itemId, 2, "teacher", null)));
+        Assert.True(review.GetProperty("jobArchived").GetBoolean());
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunCleanupAsync();
+        Assert.Equal(before, await caller.GetByteArrayAsync($"{itemPath}/images/0"));
+        using var thumb = await caller.GetAsync($"{itemPath}/images/0?size=thumbnail");
+        Assert.Equal(HttpStatusCode.OK, thumb.StatusCode);
+        Assert.Equal("image/jpeg", thumb.Content.Headers.ContentType?.MediaType);
+
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        var deletion = await service.DeleteAsync(new ExtractionAccess("admin", "teacher", true), job.Id);
+        Assert.Equal(1, deletion.RetainedConfirmed);
+        await service.RunCleanupAsync();
+        Assert.Equal(before, await caller.GetByteArrayAsync($"{itemPath}/images/0"));
+        if (count > 1)
+            foreach (var crop in question.Images)
+                Assert.False(await scope.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>().ObjectExistsAsync(crop.Path));
+    }
+
     private static MultipartFormDataContent Upload(string key, byte[][] pages)
     {
         var form = new MultipartFormDataContent();
