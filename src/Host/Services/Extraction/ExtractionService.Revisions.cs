@@ -12,6 +12,23 @@ public sealed partial class ExtractionService
     private sealed record AnalysisRevision(Guid RequestKey, int ExpectedVersion, string Reason,
         List<ExtractionQuestionDraft> Questions, string Hash, string Model);
 
+    /// <summary>
+    /// Emenda: the preconditions every revision request shares before it may publish: the job is idle,
+    /// the request key is unused, extraction is enabled, the expected version is current, no supplement awaits
+    /// orientation and the job has succeeded. Returns the job's current snapshot.
+    /// </summary>
+    private async Task<ExtractionSnapshot> RequireRevisionReadyAsync(MistakeDbContext db, Guid id, ExtractionJobEntity job,
+        Guid requestKey, int expectedVersion, Guid? executing, CancellationToken ct)
+    {
+        await RequireIdleAsync(db, id, ct, executing);
+        await EnsureKeyAvailableAsync(db, id, requestKey, ct);
+        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        if (job.Version != expectedVersion) throw new ExtractionException("version_conflict", 409);
+        await RequireOrientedSupplementsAsync(db, id, ct);
+        if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
+        return await CurrentSnapshotAsync(db, job, ct);
+    }
+
     private async Task<ExtractionJobView> ReviseCoreAsync(ExtractionAccess access, Guid id,
         AnalysisRevision request, Guid? questionId, CancellationToken ct, Guid? proposalId = null,
         List<(Guid QuestionId, Guid ItemId)>? pending = null, Guid? executing = null, IReadOnlySet<Guid>? retainedQuestions = null)
