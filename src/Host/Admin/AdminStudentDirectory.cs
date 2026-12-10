@@ -5,6 +5,33 @@ namespace Emenda.Host.Admin;
 
 internal sealed class AdminStudentDirectory(HttpClient client, IConfiguration config)
 {
+    /// <summary>The timeout of one student-directory search.</summary>
+    private const int RequestTimeoutSeconds = 5;
+
+    /// <summary>The response buffer the student-directory client may hold.</summary>
+    private const int MaxResponseBufferBytes = 64 * 1024;
+
+    /// <summary>The longest search keyword a request may carry.</summary>
+    private const int MaxKeywordLength = 100;
+
+    /// <summary>The longest student name a directory entry may carry.</summary>
+    private const int MaxNameLength = 100;
+
+    /// <summary>The lowest page number a search may request, and the page a request without one reads.</summary>
+    private const int MinPage = 1;
+
+    /// <summary>The highest page number a search may request.</summary>
+    private const int MaxPage = 100000;
+
+    /// <summary>The number of directory entries one page may carry.</summary>
+    private const int MaxPageItems = 20;
+
+    /// <summary>The shortest admin API key the directory service accepts.</summary>
+    private const int MinApiKeyLength = 32;
+
+    /// <summary>The longest admin API key the directory service accepts.</summary>
+    private const int MaxApiKeyLength = 4096;
+
     private sealed record Candidate(Guid Id, string Name, int Grade);
     private sealed record DirectoryPage(Candidate[] Items, int? NextPage);
     private sealed record Reply(bool Success, DirectoryPage? Data);
@@ -12,21 +39,21 @@ internal sealed class AdminStudentDirectory(HttpClient client, IConfiguration co
     internal static void Register(IServiceCollection services) =>
         services.AddHttpClient<AdminStudentDirectory>(http =>
         {
-            http.Timeout = TimeSpan.FromSeconds(5);
-            http.MaxResponseContentBufferSize = 64 * 1024;
+            http.Timeout = TimeSpan.FromSeconds(RequestTimeoutSeconds);
+            http.MaxResponseContentBufferSize = MaxResponseBufferBytes;
         }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 
     internal async Task<IResult> SearchAsync(string? q, int? page, CancellationToken ct)
     {
         var keyword = q?.Trim();
-        var current = page ?? 1;
-        if (string.IsNullOrEmpty(keyword) || keyword.Length > 100 || current is < 1 or > 100000)
+        var current = page ?? MinPage;
+        if (string.IsNullOrEmpty(keyword) || keyword.Length > MaxKeywordLength || current is < MinPage or > MaxPage)
             return Results.BadRequest(new { message = "请输入 1 至 100 个字符的姓名关键字和有效页码。" });
 
         var settings = config.GetSection("Emenda:Admin:StudentDirectory");
         var key = settings["ApiKey"];
-        if (string.IsNullOrWhiteSpace(key) || key.Length is < 32 or > 4096 || key.Any(c => c < '!' || c > '~') ||
+        if (string.IsNullOrWhiteSpace(key) || key.Length is < MinApiKeyLength or > MaxApiKeyLength || key.Any(c => c < '!' || c > '~') ||
             !Uri.TryCreate(settings["BaseUrl"], UriKind.Absolute, out var origin) ||
             origin.Scheme is not ("http" or "https") || origin.Host.Length == 0 || origin.UserInfo.Length != 0 ||
             origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0)
@@ -41,9 +68,9 @@ internal sealed class AdminStudentDirectory(HttpClient client, IConfiguration co
             using var response = await client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode) return Unavailable();
             var reply = await response.Content.ReadFromJsonAsync<Reply>(ct);
-            if (reply is not { Success: true, Data.Items: { Length: <= 20 } items } ||
-                items.Any(s => s is null || s.Id == Guid.Empty || string.IsNullOrWhiteSpace(s.Name) || s.Name.Length > 100) ||
-                (reply.Data.NextPage is int next && (next != current + 1 || next > 100000)))
+            if (reply is not { Success: true, Data.Items: { Length: <= MaxPageItems } items } ||
+                items.Any(s => s is null || s.Id == Guid.Empty || string.IsNullOrWhiteSpace(s.Name) || s.Name.Length > MaxNameLength) ||
+                (reply.Data.NextPage is int next && (next != current + 1 || next > MaxPage)))
                 return Unavailable();
 
             return Results.Ok(new { success = true, data = reply.Data });
