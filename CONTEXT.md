@@ -28,3 +28,6 @@ _Avoid_: Error Type、Process Log
 
 **Extraction Supplement**:
 绑定原 Extraction Job、原题和原 Mistake Item 的补图请求及接收回执。使用 PendingReview 和可读说明表示待补资料；接受补图不新增错题，也不自动确认审核。
+
+**Exam Archive**:
+A learner's dated paper, optional score and ordered immutable worksheet pages. Emenda owns the page registry, private originals and display variants. Saving an exam does not start extraction. An explicit analysis binds the paper to an extraction job. Job cleanup preserves the archive and its originals.
