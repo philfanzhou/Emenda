@@ -23,6 +23,24 @@ public sealed class StructaDocLayoutOptions
     /// <summary>The default bound on one accepted layout response body.</summary>
     public const int DefaultMaxResponseBytes = 4 * 1024 * 1024;
 
+    /// <summary>Emenda: the lowest accepted per-image budget, in seconds.</summary>
+    internal const int MinAcceptedPerImageBudgetSeconds = 1;
+
+    /// <summary>Emenda: the highest accepted per-image budget, in seconds.</summary>
+    internal const int MaxAcceptedPerImageBudgetSeconds = 3600;
+
+    /// <summary>Emenda: the lowest accepted number of concurrent layout exchanges.</summary>
+    internal const int MinAcceptedConcurrentExchanges = 1;
+
+    /// <summary>Emenda: the highest accepted number of concurrent layout exchanges.</summary>
+    internal const int MaxAcceptedConcurrentExchanges = 16;
+
+    /// <summary>Emenda: the lowest accepted layout response body size, in bytes.</summary>
+    internal const int MinAcceptedResponseBytes = 4096;
+
+    /// <summary>Emenda: the highest accepted layout response body size, in bytes.</summary>
+    internal const int MaxAcceptedResponseBytes = 64 * 1024 * 1024;
+
     /// <summary>Root base URL of the StructaDoc deployment (the service root; the client
     /// appends <c>api/v1/layout/detect</c>). Required when the capability is enabled.</summary>
     public string? BaseUrl { get; set; }
@@ -50,12 +68,12 @@ public sealed class StructaDocLayoutOptions
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();
-        if (PerImageBudgetSeconds is < 1 or > 3600)
-            errors.Add($"{SectionName}:PerImageBudgetSeconds must be an integer from 1 to 3600.");
-        if (MaxConcurrentExchanges is < 1 or > 16)
-            errors.Add($"{SectionName}:MaxConcurrentExchanges must be an integer from 1 to 16.");
-        if (MaxResponseBytes is < 4096 or > 64 * 1024 * 1024)
-            errors.Add($"{SectionName}:MaxResponseBytes must be from 4096 to 67108864 bytes.");
+        if (PerImageBudgetSeconds is < MinAcceptedPerImageBudgetSeconds or > MaxAcceptedPerImageBudgetSeconds)
+            errors.Add($"{SectionName}:PerImageBudgetSeconds must be an integer from {MinAcceptedPerImageBudgetSeconds} to {MaxAcceptedPerImageBudgetSeconds}.");
+        if (MaxConcurrentExchanges is < MinAcceptedConcurrentExchanges or > MaxAcceptedConcurrentExchanges)
+            errors.Add($"{SectionName}:MaxConcurrentExchanges must be an integer from {MinAcceptedConcurrentExchanges} to {MaxAcceptedConcurrentExchanges}.");
+        if (MaxResponseBytes is < MinAcceptedResponseBytes or > MaxAcceptedResponseBytes)
+            errors.Add($"{SectionName}:MaxResponseBytes must be from {MinAcceptedResponseBytes} to {MaxAcceptedResponseBytes} bytes.");
         return errors;
     }
 }
