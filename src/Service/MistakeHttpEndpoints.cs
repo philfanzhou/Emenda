@@ -180,6 +180,8 @@ public static partial class MistakeHttpEndpoints
             && string.Equals(segments[1], folder, StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool IsWorksheetPagePath(string path) => IsInFolder(Uri.UnescapeDataString(path), "worksheets");
+
     /// <summary>
     /// The prefix retired conversation collection wrote to. No row references these objects since schema v31;
     /// they hold other callers' evidence until the operator removes them, so nothing reads or signs them.
@@ -200,6 +202,7 @@ public static partial class MistakeHttpEndpoints
         // One size vocabulary for every image; unknown names are refused instead of creating unmanaged objects.
         if (ImageVariants.Normalize(request.Size) is not { } size)
             return ErrorKind("invalid_size", 400);
+        if (IsWorksheetPagePath(request.ObjectPath)) return ErrorKind("worksheet_read_endpoint_required", 403);
         if (IsRetiredConversationPath(request.ObjectPath))
             return MistakeHttpResponse.NotFound($"Object not found: {request.ObjectPath}");
         if (request.ObjectPath.StartsWith("mistakes/extractions/", StringComparison.Ordinal) || IsInFolder(request.ObjectPath, "extractions"))

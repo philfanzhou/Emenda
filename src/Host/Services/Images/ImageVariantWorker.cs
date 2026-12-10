@@ -110,6 +110,11 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
     private async Task<string?> ExpectedDigestAsync(string path, CancellationToken ct)
     {
         var parts = path.Split('/');
+        if (parts.Length == 4 && parts[1] == "worksheets")
+        {
+            var hash = Path.GetFileNameWithoutExtension(parts[3]);
+            return hash.Length == 64 && hash.All(char.IsAsciiHexDigitLower) ? hash : "";
+        }
         if (parts.Length < 4 || parts[1] != "extractions") return null;
         if (parts.Contains("versions"))
         {

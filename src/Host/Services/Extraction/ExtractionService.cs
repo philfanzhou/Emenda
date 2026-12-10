@@ -28,7 +28,7 @@ public sealed partial class ExtractionService(
         foreach (var source in sources)
         {
             if (StudentOriginalReference.From(source.Path) is { } shared) shared.CheckOwner(job.Id, job.StudentId);
-            else if (!IsJobObjectPath(job.Id, source.Path)) throw StudentOriginalReference.Invalid();
+            else if (!IsJobObjectPath(job.Id, source.Path) && source.Path != PagePath(job.StudentId, source.Sha256, source.ContentType)) throw StudentOriginalReference.Invalid();
         }
         return sources;
     }
@@ -83,12 +83,10 @@ public sealed partial class ExtractionService(
         if (ids is not { Length: >= 1 and <= Rules.MaxWorksheetPages } || ids.Contains(Guid.Empty))
             throw new ExtractionException("invalid_page_reference");
         if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
-        var pages = await References.ResolveAsync(studentId, ids, null, ct);
+        await using var db = Open();
+        var pages = await ResolvePagesAsync(db, studentId, ids, ct);
         return await SubmitCoreAsync(access, studentId, null, null, [], manualStart, ct, pages);
     }
-
-    private IWorksheetReferences References => studentOriginals as IWorksheetReferences
-        ?? throw new ExtractionException("student_original_unavailable", 503);
 
     private async Task<ExtractionJobView> SubmitCoreAsync(ExtractionAccess access, string studentId, int? grade,
         string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct, WorksheetPage[]? pages = null)
@@ -144,7 +142,7 @@ public sealed partial class ExtractionService(
                     if (pages != null)
                     {
                         var page = pages[i];
-                        var path = new StudentOriginalReference(studentId, jobId, false, page.ImageId).Path;
+                        var path = PagePath(studentId, page.Sha256, page.ContentType);
                         originals.Add(new(Guid.NewGuid(), path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation));
                         continue;
                     }
@@ -158,7 +156,7 @@ public sealed partial class ExtractionService(
                 db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? ImagesSourceKey(jobId, manualStart, pages != null),
                     PayloadHash = payloadHash, ContentHash = contentHash, StudentId = studentId, Grade = grade,
                     SourcesJson = Payload.Serialize(originals), CreatedAt = now, UpdatedAt = now, Status = "Staging" });
-                db.ExtractionObjects.AddRange(originals.Where(s => StudentOriginalReference.From(s.Path) is null).Select(s => new ExtractionObjectEntity
+                db.ExtractionObjects.AddRange(originals.Where(s => IsJobObjectPath(jobId, s.Path)).Select(s => new ExtractionObjectEntity
                     { JobId = jobId, Path = s.Path, Pending = true, NextAttempt = now }));
                 await db.SaveChangesAsync(ct);
             }
@@ -173,44 +171,18 @@ public sealed partial class ExtractionService(
         if (job.Status == "Archived") throw new ExtractionException("job_archived", 410);
         if (job.Status != "Staging") return await ViewAsync(staged, job, null, ct);
         var sources = Sources(job);
-        if (job.SourceKey.Contains(":pages:", StringComparison.Ordinal))
+        for (var i = 0; i < sources.Count; i++)
         {
-            // The manifest persisted the exact hold intents before contacting Studia.
-            // A retry through either client protocol completes those same intents.
-            var ids = sources.Select(s => StudentOriginalReference.From(s.Path)!.Image).ToArray();
-            await References.ResolveAsync(studentId, ids, jobId, ct);
-        }
-        else
-        {
-            for (var i = 0; i < sources.Count; i++)
+            var source = sources[i];
+            if (IsWorksheetPath(source.Path)) continue;
+            var index = identity.FindIndex(input => MatchesInput(source, input.Hash, input.ContentType));
+            var bytes = pages == null ? images[index].Content :
+                await VerifiedSourceAsync(PageSource(studentId, pages[index]), ct);
+            sources[i] = await StoreSourceAsync(source, bytes, ct);
+            if (sources[i] != source)
             {
-                var source = sources[i];
-                var index = identity.FindIndex(input => MatchesInput(source, input.Hash, input.ContentType));
-                if (pages == null)
-                    sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
-                else
-                {
-                    // A legacy Staging job can resume with references. Register each
-                    // hold in the cleanup ledger before the remote pin can succeed.
-                    var page = pages[index];
-                    var shared = new StudentOriginalReference(studentId, jobId, false, page.ImageId);
-                    await TrackObjectAsync(jobId, shared.Path, ct);
-                    await References.ResolveAsync(studentId, [page.ImageId], jobId, ct);
-                    if (StudentOriginalReference.From(source.Path) != null)
-                        sources[i] = source with { Path = shared.Path };
-                    else
-                    {
-                        var bytes = await SharedOriginals.ReadAsync(studentId, jobId, page.ImageId, source, ct);
-                        await StoreSourceAsync(source, bytes, ct);
-                        await SharedOriginals.ReleaseAsync(studentId, jobId, page.ImageId, ct);
-                        await staged.ExtractionObjects.Where(o => o.JobId == jobId && o.Path == shared.Path).ExecuteDeleteAsync(ct);
-                    }
-                }
-                if (sources[i] != source)
-                {
-                    job.SourcesJson = Payload.Serialize(sources);
-                    await staged.SaveChangesAsync(ct);
-                }
+                job.SourcesJson = Payload.Serialize(sources);
+                await staged.SaveChangesAsync(ct);
             }
         }
         await using var queue = Open();

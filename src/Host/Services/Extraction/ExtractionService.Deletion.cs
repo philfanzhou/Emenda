@@ -62,6 +62,7 @@ public sealed partial class ExtractionService
                 throw new ExtractionException("retained_analysis_unavailable", 409);
             MistakeSource.SetAnalysis(item, SerializeAnalysis(question, job.Version));
         }
+        await PreserveExamResultAsync(db, job, ct);
         await RetainFilesAsync(db, job, retained, ct);
         await db.SaveChangesAsync(ct);
         await db.MistakeItems.Where(i => deleted.Contains(i.Id)).ExecuteDeleteAsync(ct);
@@ -151,7 +152,7 @@ public sealed partial class ExtractionService
     // record for replay instead of reporting a successful deletion or guessing a hold.
     private static IEnumerable<string> CleanupSourcePaths(IEnumerable<ExtractionSource> sources) => sources.Select(s =>
         s.PendingTurn.HasValue || StudentOriginalReference.From(s.Path) is { Image: var image } && image == Guid.Empty
-            ? throw new ExtractionException("original_attach_pending", 409) : s.Path);
+            ? throw new ExtractionException("original_attach_pending", 409) : s.Path).Where(path => !IsWorksheetPath(path));
 
     private static void RequireDeletionAccess(ExtractionAccess access)
     {

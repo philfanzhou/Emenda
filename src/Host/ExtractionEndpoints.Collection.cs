@@ -1,0 +1,154 @@
+using Emenda.Database;
+using Emenda.Host.Security;
+using Emenda.Host.Services.Extraction;
+using Emenda.Service.Intake;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace Emenda.Host;
+
+public static partial class ExtractionEndpoints
+{
+    private sealed record ExamScore(decimal? Score, decimal? MaxScore)
+    {
+        public bool Valid => Score is null && MaxScore is null || MaxScore > 0 && Score >= 0 && Score <= MaxScore;
+    }
+
+    private sealed record Paper(string Title, int Subject, DateOnly ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages);
+    private sealed record Exam(Guid Id, string Title, int Subject, DateOnly ExamDate, decimal? Score, decimal? MaxScore,
+        int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain);
+
+    private static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
+        SELECT id AS "Id", title AS "Title", subject AS "Subject", exam_date AS "ExamDate",
+          score AS "Score", max_score AS "MaxScore", cardinality(pages) AS "PageCount", analysis_job AS "AnalysisJob",
+          result_total AS "ResultTotal", result_incorrect AS "ResultIncorrect", result_uncertain AS "ResultUncertain"
+        FROM student_exam WHERE student_id={student}
+        """);
+
+    private static void MapCollection(WebApplication app)
+    {
+        var group = app.MapGroup("/api/intake/extractions/collection/{student:guid}");
+        MapErrors(group);
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            if (!PortalStudentAssertion.VerifyCollection(http, app.Configuration, http.Request.RouteValues["student"]!.ToString()!))
+                throw new ExtractionException("student_assertion_invalid", 403);
+            return await next(context);
+        });
+        group.MapPut("/worksheet-pages", async (string student, HttpRequest request, ExtractionService service, CancellationToken ct) =>
+        {
+            if (request.ContentType is not ("image/jpeg" or "image/png")) throw new ExtractionException("unsupported_image", 415);
+            if (request.ContentLength > Rules.MaxImageBytes) throw new ExtractionException("image_too_large", 413);
+            using var memory = new MemoryStream();
+            var buffer = new byte[81920];
+            int count;
+            while ((count = await request.Body.ReadAsync(buffer, ct)) != 0)
+            {
+                if (memory.Length + count > Rules.MaxImageBytes) throw new ExtractionException("image_too_large", 413);
+                memory.Write(buffer, 0, count);
+            }
+            var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct);
+            return Ok(new { imageId });
+        }).WithMetadata(new RequestSizeLimitAttribute(Rules.MaxImageBytes));
+        var exams = group.MapGroup("/exams");
+        exams.MapGet("", async (string student, int? page, int? subject, MistakeDbContext db, CancellationToken ct) =>
+        {
+            if (page is < 1 or > 100000 || subject is < 1 or > 9) throw new ExtractionException("invalid_filter");
+            var query = Exams(db, student);
+            var subjects = await query.Select(e => e.Subject).Distinct().Order().ToListAsync(ct);
+            if (subject.HasValue) query = query.Where(e => e.Subject == subject);
+            var rows = await query.OrderByDescending(e => e.ExamDate).ThenBy(e => e.Id)
+                .Skip(((page ?? 1) - 1) * 20).Take(21).ToListAsync(ct);
+            return Ok(new { items = rows.Take(20), subjects, hasMore = rows.Count > 20 });
+        });
+        exams.MapGet("/{id:guid}", async (string student, Guid id, MistakeDbContext db, CancellationToken ct) =>
+            Ok(await ExamAsync(db, student, id, ct)));
+        exams.MapPut("/{id:guid}", SaveExamAsync).WithMetadata(new RequestSizeLimitAttribute(8192));
+        exams.MapPut("/{id:guid}/score", async (string student, Guid id, ExamScore score, MistakeDbContext db, CancellationToken ct) =>
+        {
+            if (!score.Valid) throw new ExtractionException("invalid_score");
+            var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE student_exam SET score={score.Score}, max_score={score.MaxScore} WHERE student_id={student} AND id={id}
+                """, ct);
+            return count == 1 ? Ok(new { id }) : Error("exam_not_found", 404);
+        }).WithMetadata(new RequestSizeLimitAttribute(1024));
+        exams.MapGet("/{id:guid}/pages/{position:int}", async (HttpContext http, string student, Guid id, int position, string? size,
+            MistakeDbContext db, ExtractionService service, CancellationToken ct) =>
+        {
+            var page = await db.Database.SqlQuery<Guid?>($"""
+                SELECT pages[{position}] AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
+                """).SingleOrDefaultAsync(ct);
+            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct), mutable: true) : Error("page_not_found", 404);
+        });
+        exams.MapPost("/{id:guid}/analysis", AnalyzeExamAsync);
+        exams.MapGet("/{id:guid}/analysis", ExamResultAsync);
+    }
+
+    private static async Task<Exam> ExamAsync(MistakeDbContext db, string student, Guid id, CancellationToken ct) =>
+        await Exams(db, student).SingleOrDefaultAsync(e => e.Id == id, ct) ?? throw new ExtractionException("exam_not_found", 404);
+
+    private static async Task<IResult> SaveExamAsync(string student, Guid id, Paper paper, MistakeDbContext db, CancellationToken ct)
+    {
+        var title = paper.Title?.Trim();
+        if (id == Guid.Empty || title is not { Length: >= 1 and <= 100 } || paper.Subject is < 1 or > 9 ||
+            paper.ExamDate == default || !new ExamScore(paper.Score, paper.MaxScore).Valid ||
+            paper.Pages is not { Length: >= 1 and <= Rules.MaxWorksheetPages }) throw new ExtractionException("invalid_exam");
+        await ExtractionService.ResolvePagesAsync(db, student, paper.Pages, ct);
+        var hash = Payload.HashJson(paper with { Title = title });
+        var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,pages,admission_hash)
+            VALUES({student},{id},{title},{paper.Subject},{paper.ExamDate},{paper.Score},{paper.MaxScore},{paper.Pages},{hash})
+            ON CONFLICT (student_id,id) DO NOTHING
+            """, ct);
+        if (inserted == 0 && !await db.Database.SqlQuery<string>($"""
+            SELECT admission_hash AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
+            """).AnyAsync(value => value == hash, ct)) throw new ExtractionException("exam_conflict", 409);
+        return Ok(new { id });
+    }
+
+    private static async Task<IResult> AnalyzeExamAsync(HttpContext http, string student, Guid id, MistakeDbContext db,
+        ExtractionService service, CancellationToken ct)
+    {
+        var access = Access(http, false);
+        var exam = await ExamAsync(db, student, id, ct);
+        var jobId = exam.AnalysisJob;
+        if (!jobId.HasValue)
+        {
+            var pages = await db.Database.SqlQuery<Guid[]>($"""
+                SELECT pages AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
+                """).SingleAsync(ct);
+            var admitted = await service.SubmitPagesAsync(access, student, pages, true, ct);
+            jobId = await ExtractionService.BindExamJobAsync(db, student, id, admitted.Id, ct);
+        }
+        var job = await service.StartAsync(access, jobId.Value, ct);
+        return Ok(new { job.Id, job.Status });
+    }
+
+    private static async Task<IResult> ExamResultAsync(HttpContext http, string student, Guid id, MistakeDbContext db,
+        ExtractionService service, CancellationToken ct)
+    {
+        var exam = await ExamAsync(db, student, id, ct);
+        if (exam.AnalysisJob is not Guid bound) return Error("analysis_not_found", 404);
+        try
+        {
+            var job = await service.GetAsync(Access(http, false), bound, ct);
+            if (job.StudentId != student) throw new ExtractionException("invalid_exam_binding", 503);
+            var counts = ExtractionService.ExamCounts(job);
+            if (counts != null)
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE student_exam SET result_version={job.Version}, result_total={counts.Total},
+                        result_incorrect={counts.Incorrect}, result_uncertain={counts.Uncertain}
+                    WHERE student_id={student} AND id={id} AND analysis_job={bound}
+                      AND (result_version IS NULL OR result_version < {job.Version})
+                    """, ct);
+            return Ok(new { job.Status, summary = counts });
+        }
+        catch (ExtractionException error) when (error.Status == 404)
+        {
+            exam = await ExamAsync(db, student, id, ct);
+            return Ok(new { status = "Closed", summary = exam.ResultTotal.HasValue
+                ? new { total = exam.ResultTotal, incorrect = exam.ResultIncorrect, uncertain = exam.ResultUncertain } : null });
+        }
+    }
+}

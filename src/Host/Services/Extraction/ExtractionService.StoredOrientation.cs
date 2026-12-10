@@ -98,8 +98,9 @@ public sealed partial class ExtractionService
                         (old.OrientationChecked || !options.Value.AutoOrientPages)) continue;
                     var shared = StudentOriginalReference.From(old.Path);
                     var fileId = Payload.Identity($"{id:N}:{old.Id:N}:{old.Sha256}:orientation");
+                    var directory = IsWorksheetPath(old.Path) ? JobStoragePrefix(id) + "originals" : old.Path[..old.Path.LastIndexOf('/')];
                     string Destination(string type) => shared is null
-                        ? $"{old.Path[..old.Path.LastIndexOf('/')]}/{fileId:N}.{(type == "image/png" ? "png" : "jpg")}"
+                        ? $"{directory}/{fileId:N}.{(type == "image/png" ? "png" : "jpg")}"
                         : (shared with { Image = Guid.Empty }).Path;
                     var corrected = await OrientStoredPageAsync(db, old, requireDetector: lease is null && !supplementWork && revision == null, ct);
                     if (corrected is not { } turn)
@@ -147,7 +148,7 @@ public sealed partial class ExtractionService
                     var supplements = await db.ExtractionSupplements.Where(s => s.JobId == id && (s.Status == "Completed" || s.Status == "Queued")).ToListAsync(ct);
                     foreach (var row in supplements)
                         row.SourcesJson = Payload.Serialize(Replace(Sources(job, row.SourcesJson)));
-                    var oldPaths = replacements.Values.Select(s => s.UploadRotation!.PreviousPath!).Distinct().ToArray();
+                    var oldPaths = replacements.Values.Select(s => s.UploadRotation!.PreviousPath!).Where(p => !IsWorksheetPath(p)).Distinct().ToArray();
                     await RegisterJobObjectsAsync(db, id, oldPaths, ct);
                     await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_object SET legacy=false,pending=true,next_attempt=clock_timestamp() WHERE job_id={id} AND path=ANY({oldPaths})", ct);
                     var currentPaths = replacements.Values.Select(s => s.Path).ToArray();

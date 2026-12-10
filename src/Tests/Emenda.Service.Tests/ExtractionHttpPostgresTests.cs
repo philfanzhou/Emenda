@@ -140,6 +140,78 @@ public sealed class ExtractionHttpPostgresTests
     }
 
     [Fact]
+    public async Task CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var signer = RSA.Create(2048);
+        using var root = new ExtractionHostFixture(database.Connection);
+        const string trust = "Emenda:Security:PortalStudentAssertions:0:";
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [trust + "CallerName"] = "http-tests", [trust + "Issuer"] = "https://portal.example",
+                [trust + "Audience"] = "emenda-images", [trust + "PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem()
+            })));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var student = Guid.NewGuid().ToString();
+        var rootPath = "/api/intake/extractions/collection/" + student;
+        var examPath = rootPath + "/exams/" + Guid.NewGuid();
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, HttpContent? body = null, string? routeClaim = null)
+        {
+            using var request = new HttpRequestMessage(method, path) { Content = body };
+            var claims = PortalStudentAssertionTests.Claims();
+            claims["sub"] = student; claims["caller"] = "http-tests";
+            claims["purpose"] = "worksheet-collection:" + method.Method;
+            claims["route"] = routeClaim ?? path.Split('?')[0];
+            request.Headers.Add(PortalStudentAssertion.HeaderName, PortalStudentAssertionTests.Sign(signer, claims));
+            return await client.SendAsync(request);
+        }
+        var originalBytes = ExtractionTestImages.Png();
+        var page = new ByteArrayContent(originalBytes);
+        page.Headers.ContentType = new("image/png");
+        var receipt = await Data<JsonElement>(await Send(HttpMethod.Put, rootPath + "/worksheet-pages", page));
+        var image = receipt.GetProperty("imageId").GetGuid();
+        using var privateRead = await client.PostAsJsonAsync("/api/mistakes/presigned-url",
+            new { objectPath = "mistakes/worksheets/example/page.jpg" });
+        Assert.Equal(HttpStatusCode.Forbidden, privateRead.StatusCode);
+        var paper = new { title = "Math", subject = 2, examDate = "2026-12-01", pages = new[] { image, image } };
+        (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, examPath, routeClaim: examPath + "/analysis")).StatusCode);
+        (await Send(HttpMethod.Put, examPath + "/score", JsonContent.Create(new { score = 82.5, maxScore = 100 }))).EnsureSuccessStatusCode();
+        (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
+        var saved = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
+        Assert.Equal(82.5m, saved.GetProperty("score").GetDecimal());
+        Assert.Equal(2, saved.GetProperty("pageCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("analysisJob").ValueKind);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, examPath + "/pages/3")).StatusCode);
+        using var preview = await Send(HttpMethod.Get, examPath + "/pages/2?size=medium");
+        preview.EnsureSuccessStatusCode();
+        Assert.Equal("image/jpeg", preview.Content.Headers.ContentType!.MediaType);
+        await using var db = database.CreateContext();
+        Assert.Empty(await db.ExtractionJobs.ToListAsync());
+        var runs = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+            await Data<JsonElement>(await Send(HttpMethod.Post, examPath + "/analysis"))));
+        Assert.Equal(runs[0].GetProperty("id").GetGuid(), runs[1].GetProperty("id").GetGuid());
+        Assert.Single(await db.ExtractionJobs.ToListAsync());
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        await service.RunQueuedAsync(default);
+        var result = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
+        Assert.Equal("Succeeded", result.GetProperty("status").GetString());
+        var counts = result.GetProperty("summary");
+        var observed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
+        Assert.Equal(counts.GetProperty("total").GetInt32(), observed.GetProperty("resultTotal").GetInt32());
+        await service.DeleteAsync(new("admin", "admin", true), runs[0].GetProperty("id").GetGuid());
+        var closed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
+        Assert.Equal("Closed", closed.GetProperty("status").GetString());
+        Assert.Equal(counts.GetRawText(), closed.GetProperty("summary").GetRawText());
+        var original = await Send(HttpMethod.Get, examPath + "/pages/1");
+        original.EnsureSuccessStatusCode();
+        Assert.Equal(originalBytes, await original.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
     public async Task ImagesOnly_UsesSignedStudentAndDeduplicatesOnlyWithinThatStudent()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

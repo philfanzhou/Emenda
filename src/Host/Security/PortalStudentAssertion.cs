@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Emenda.Host.Security;
 
-/// <summary>Resolves a Portal-attested student after product caller authentication, for the images-only upload only.</summary>
+/// <summary>Resolves a Portal-attested student after product caller authentication, for a route-bound learner operation.</summary>
 public static class PortalStudentAssertion
 {
     public const string UploadPath = "/api/intake/extractions/images";
@@ -21,8 +21,18 @@ public static class PortalStudentAssertion
     public static bool TryResolveStudentId(HttpContext http, IConfiguration configuration,
         [NotNullWhen(true)] out string? studentId)
     {
+        return Verify(http, configuration, HttpMethods.Post, UploadPath, Purpose, out studentId);
+    }
+
+    internal static bool VerifyCollection(HttpContext http, IConfiguration configuration, string student) =>
+        Verify(http, configuration, http.Request.Method, http.Request.Path.Value!, "worksheet-collection:" + http.Request.Method,
+            out var asserted) && asserted == student;
+
+    private static bool Verify(HttpContext http, IConfiguration configuration, string method, string path, string purpose,
+        [NotNullWhen(true)] out string? studentId)
+    {
         studentId = null;
-        if (http.Request.Method != HttpMethods.Post || http.Request.Path.Value != UploadPath ||
+        if (http.Request.Method != method || http.Request.Path.Value != path ||
             !http.Items.TryGetValue(ProductCallerAuthenticationMiddleware.CallerNameItemKey, out var item) ||
             item is not string caller || string.IsNullOrWhiteSpace(caller))
             return false;
@@ -83,7 +93,7 @@ public static class PortalStudentAssertion
             using var payload = JsonDocument.Parse(Base64Url.DecodeFromChars(token.AsSpan(firstDot + 1, lastDot - firstDot - 1)), StrictJson);
             var claims = payload.RootElement;
             if (claims.ValueKind != JsonValueKind.Object || !Matches(claims, "iss", issuer) || !Matches(claims, "aud", audience) ||
-                !Matches(claims, "caller", caller) || !Matches(claims, "purpose", Purpose) || !Matches(claims, "route", UploadPath))
+                !Matches(claims, "caller", caller) || !Matches(claims, "purpose", purpose) || !Matches(claims, "route", path))
                 return false;
 
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

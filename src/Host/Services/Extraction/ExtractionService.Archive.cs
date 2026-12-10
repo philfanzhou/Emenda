@@ -17,6 +17,7 @@ public sealed partial class ExtractionService
                       where question.JobId == job.Id && question.Active && item.ReviewStatus == (int)ReviewStatus.PendingReview
                       select item.Id;
         if (await pending.AnyAsync(ct)) return false;
+        await PreserveExamResultAsync(db, job, ct);
         job.Status = "Archived";
         job.UpdatedAt = await NowAsync(db, ct);
         job.ArchivedAt = job.UpdatedAt;

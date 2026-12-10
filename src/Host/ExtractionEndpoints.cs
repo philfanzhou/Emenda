@@ -42,6 +42,7 @@ public static partial class ExtractionEndpoints
         const string intake = "/api/intake/extractions";
         const string admin = "/admin/api/extractions";
         MapGroup(app.MapGroup(intake), new(intake), administrator: false);
+        MapCollection(app);
         var operations = app.MapGroup("/api/ops/extractions");
         MapErrors(operations);
         MapOperations(operations, administrator: false);

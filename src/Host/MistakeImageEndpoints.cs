@@ -51,7 +51,7 @@ public static class MistakeImageEndpoints
             }
             if (path.StartsWith(ManagedLegacyImageSchema.Prefix, StringComparison.Ordinal))
                 return await managed.ReadAsync(db, path, display, ct);
-            if (!path.StartsWith("mistakes/", StringComparison.Ordinal) || path.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
+            if (MistakeHttpEndpoints.IsWorksheetPagePath(path) || !path.StartsWith("mistakes/", StringComparison.Ordinal) || path.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
                 || ThumbnailHelper.IsThumbnailPath(path))
                 return Error("not_found", 404);
             // Retired conversation evidence belongs to other callers; a legacy row cannot be pointed at it.
