@@ -48,8 +48,9 @@ public sealed class StructaDocLayoutClient : ILayoutDetectionClient
         _httpClient = httpClient;
         _capability = capability;
         _options = options;
-        _exchangeGate = new SemaphoreSlim(
-            Math.Clamp(options.MaxConcurrentExchanges, 1, 16), Math.Clamp(options.MaxConcurrentExchanges, 1, 16));
+        var concurrency = Math.Clamp(options.MaxConcurrentExchanges,
+            StructaDocLayoutOptions.MinAcceptedConcurrentExchanges, StructaDocLayoutOptions.MaxAcceptedConcurrentExchanges);
+        _exchangeGate = new SemaphoreSlim(concurrency, concurrency);
         _logger = logger;
     }
 
