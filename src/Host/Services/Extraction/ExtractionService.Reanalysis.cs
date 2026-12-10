@@ -29,13 +29,8 @@ public sealed partial class ExtractionService
         {
             job = await FindAsync(db, access, id, ct);
             if (await ReanalysisReplayAsync(db, job, request.RequestKey, hash, ct) is { } replay) return replay;
-            await RequireIdleAsync(db, id, ct, executing);
-            await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
-            if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
-            if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
-            await RequireOrientedSupplementsAsync(db, id, ct);
-            if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
-            snapshot = await CurrentSnapshotAsync(db, job, ct);
+            snapshot = await RequireRevisionReadyAsync(db, id, job, request.RequestKey,
+                request.ExpectedVersion, executing, ct);
             var itemIds = snapshot.Questions.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
             var items = await db.MistakeItems.AsNoTracking().Where(i => itemIds.Contains(i.Id))
                 .Select(i => new { i.Id, i.ReviewStatus }).ToListAsync(ct);

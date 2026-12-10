@@ -46,13 +46,8 @@ public sealed partial class ExtractionService
                 if (replay.PayloadHash != hash) throw new ExtractionException("request_payload_conflict", 409);
                 return QuestionResult(await ViewAsync(db, job, replay.Version, ct), questionId);
             }
-            await RequireIdleAsync(db, id, ct, executing);
-            await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
-            if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
-            if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
-            await RequireOrientedSupplementsAsync(db, id, ct);
-            if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
-            snapshot = await CurrentSnapshotAsync(db, job, ct);
+            snapshot = await RequireRevisionReadyAsync(db, id, job, request.RequestKey,
+                request.ExpectedVersion, executing, ct);
             await RequirePendingAsync(db, job, snapshot, questionId, request.ItemId, ct);
         }
         // The model runs without the job lock; publication rechecks version and the live item.
