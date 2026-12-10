@@ -37,15 +37,6 @@
         "responses": {
           "200": {
             "description": "Student-scoped imageId receipt. One JPEG/PNG, up to 15 MiB."
-          },
-          "400": {
-            "description": "invalid_image: invalid image data."
-          },
-          "413": {
-            "description": "image_too_large: raw byte limit exceeded."
-          },
-          "422": {
-            "description": "image_dimensions_exceeded: raw image dimension limit exceeded."
           }
         },
         "requestBody": {
@@ -3047,87 +3038,6 @@
                   "maxScore": {
                     "type": "number",
                     "nullable": true
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/intake/extractions/collection/{student}/worksheet-pages/policy": {
-      "parameters": [
-        {
-          "in": "path",
-          "name": "student",
-          "required": true,
-          "schema": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        {
-          "in": "header",
-          "name": "X-Emenda-Student-Assertion",
-          "required": true,
-          "description": "RS256 assertion bound to the exact path, student, caller and worksheet-collection:{uppercase HTTP method} purpose.",
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "get": {
-        "operationId": "getWorksheetUploadPolicy",
-        "responses": {
-          "200": {
-            "description": "Effective single-page limits in data: maxUploadBytes, maxInputEdge, maxInputPixels, targetEdge and targetPixels (positive integers).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "success",
-                    "data"
-                  ],
-                  "properties": {
-                    "success": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    },
-                    "data": {
-                      "type": "object",
-                      "required": [
-                        "maxUploadBytes",
-                        "maxInputEdge",
-                        "maxInputPixels",
-                        "targetEdge",
-                        "targetPixels"
-                      ],
-                      "properties": {
-                        "maxUploadBytes": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxInputEdge": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxInputPixels": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "targetEdge": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "targetPixels": {
-                          "type": "integer",
-                          "minimum": 1
-                        }
-                      }
-                    }
                   }
                 }
               }
