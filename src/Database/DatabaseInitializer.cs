@@ -57,6 +57,7 @@ public static partial class DatabaseInitializer
         FinalRemovalReceipt.MigrationId,
         ArchiveReviewedExtractions.MigrationId,
         WorksheetArchive.MigrationId,
+        OptionalExamDetails.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -461,6 +462,14 @@ public static partial class DatabaseInitializer
             "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
         if (version >= 36) expectedColumns.UnionWith(WorksheetArchive.Columns);
+        if (version >= 37)
+        {
+            foreach (var column in new[] { "student_exam|title|text", "student_exam|subject|integer", "student_exam|exam_date|date" })
+            {
+                expectedColumns.Remove(column + "|N");
+                expectedColumns.Add(column + "|Y");
+            }
+        }
         if (version >= 23) expectedColumns.UnionWith(ImageVariantSchema.Columns);
         if (version >= 32) expectedColumns.UnionWith(["managed_legacy_image|path|text|N", "managed_legacy_image|store|text|N",
             "managed_legacy_image|sha256|text|N", "managed_legacy_image|media_type|text|N", "managed_legacy_image|item_count|integer|N",

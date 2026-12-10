@@ -175,12 +175,28 @@ public sealed class ExtractionHttpPostgresTests
         using var privateRead = await client.PostAsJsonAsync("/api/mistakes/presigned-url",
             new { objectPath = "mistakes/worksheets/example/page.jpg" });
         Assert.Equal(HttpStatusCode.Forbidden, privateRead.StatusCode);
-        var paper = new { title = "Math", subject = 2, examDate = "2026-12-01", pages = new[] { image, image } };
+        var paper = new { pages = new[] { image, image } };
         (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, examPath, routeClaim: examPath + "/analysis")).StatusCode);
+        var unclassified = await Data<JsonElement>(await Send(HttpMethod.Get, rootPath + "/exams"));
+        Assert.Empty(unclassified.GetProperty("subjects").EnumerateArray());
+        var only = Assert.Single(unclassified.GetProperty("items").EnumerateArray());
+        foreach (var field in new[] { "title", "subject", "examDate", "score", "maxScore" })
+            Assert.Equal(JsonValueKind.Null, only.GetProperty(field).ValueKind);
+        var details = new { title = " Math ", subject = 2, examDate = "2026-12-01", score = 0 };
+        var detailsPath = examPath + "/details";
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(new { subject = 10 }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(new { score = 12, maxScore = 10 }))).StatusCode);
+        (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(details))).EnsureSuccessStatusCode();
+        var filtered = await Data<JsonElement>(await Send(HttpMethod.Get, rootPath + "/exams?subject=2"));
+        var edited = Assert.Single(filtered.GetProperty("items").EnumerateArray());
+        Assert.Equal(0, edited.GetProperty("score").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, edited.GetProperty("maxScore").ValueKind);
         (await Send(HttpMethod.Put, examPath + "/score", JsonContent.Create(new { score = 82.5, maxScore = 100 }))).EnsureSuccessStatusCode();
         (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         var saved = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
+        Assert.Equal("Math", saved.GetProperty("title").GetString());
+        Assert.Equal("2026-12-01", saved.GetProperty("examDate").GetString());
         Assert.Equal(82.5m, saved.GetProperty("score").GetDecimal());
         Assert.Equal(2, saved.GetProperty("pageCount").GetInt32());
         Assert.Equal(JsonValueKind.Null, saved.GetProperty("analysisJob").ValueKind);
@@ -206,6 +222,14 @@ public sealed class ExtractionHttpPostgresTests
         var closed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
         Assert.Equal("Closed", closed.GetProperty("status").GetString());
         Assert.Equal(counts.GetRawText(), closed.GetProperty("summary").GetRawText());
+        (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(new { maxScore = 100 }))).EnsureSuccessStatusCode();
+        var cleared = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("title").ValueKind);
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("subject").ValueKind);
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("examDate").ValueKind);
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("score").ValueKind);
+        Assert.Equal(100, cleared.GetProperty("maxScore").GetDecimal());
+        Assert.Equal(observed.GetProperty("analysisJob").GetGuid(), cleared.GetProperty("analysisJob").GetGuid());
         var original = await Send(HttpMethod.Get, examPath + "/pages/1");
         original.EnsureSuccessStatusCode();
         Assert.Equal(originalBytes, await original.Content.ReadAsByteArrayAsync());
