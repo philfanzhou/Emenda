@@ -25,9 +25,39 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
 
     public async Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default)
     {
+        ValidateRequest(request, Rules.MaxWorksheetPages);
+        if (request.Images.Count <= Rules.MaxSources) return await AnalyzeBatchAsync(request, ct);
+        // Include the page on either side of a boundary. Only the batch that owns
+        // the earliest cited page publishes the question, including its continuation.
+        const int primaryPages = Rules.MaxSources - 2;
+        var questions = new List<ExtractionQuestionDraft>();
+        var positions = request.Images.Select((image, i) => (image.SourceId, i)).ToDictionary(p => p.SourceId, p => p.i);
+        string? model = null;
+        for (var start = 0; start < request.Images.Count; start += primaryPages)
+        {
+            var end = Math.Min(start + primaryPages, request.Images.Count);
+            var first = Math.Max(start - 1, 0);
+            var last = Math.Min(end + 1, request.Images.Count);
+            var images = request.Images.GetRange(first, last - first);
+            var scope = images.Select(image => image.SourceId).ToHashSet();
+            var revision = request.Revision;
+            if (revision != null)
+                revision = revision with { Questions = revision.Questions.Where(q => q.Regions.All(r => scope.Contains(r.SourceId))).ToList() };
+            var result = await AnalyzeBatchAsync(request with { Images = images, Revision = revision }, ct);
+            model ??= result.Model;
+            foreach (var question in result.Questions)
+            {
+                var page = question.Regions.Min(r => positions[r.SourceId]);
+                if (page >= start && page < end) questions.Add(question);
+            }
+        }
+        return new(model!, questions);
+    }
+
+    private async Task<QuestionAnalysisResult> AnalyzeBatchAsync(QuestionAnalysisRequest request, CancellationToken ct)
+    {
         var settings = options.Value;
         if (!settings.IsConfigured) throw new ExtractionException("analysis_unavailable", 503);
-        ValidateRequest(request);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.OperationTimeoutSeconds));
@@ -119,9 +149,9 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
         && double.IsFinite(r.X1) && double.IsFinite(r.Y1)
         && r.X0 >= 0 && r.Y0 >= 0 && r.X1 <= 1 && r.Y1 <= 1 && r.X0 < r.X1 && r.Y0 < r.Y1;
 
-    private static void ValidateRequest(QuestionAnalysisRequest request)
+    private static void ValidateRequest(QuestionAnalysisRequest request, int maxPages)
     {
-        if (request is null || request.Grade is < 1 or > 12 || request.Images is null || request.Images.Count is < 1 or > Rules.MaxSources)
+        if (request is null || request.Grade is < 1 or > 12 || request.Images is null || (request.Images.Count < 1 || request.Images.Count > maxPages))
             throw new ExtractionException("invalid_analysis_request");
         var sources = request.Images.Where(i => i is not null).Select(i => i.SourceId).ToHashSet();
         if (sources.Contains(Guid.Empty) || sources.Count != request.Images.Count || request.Images.Any(i => i is null

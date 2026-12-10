@@ -16,6 +16,7 @@ namespace Emenda.Host;
 public static partial class ExtractionEndpoints
 {
     private const long UploadBudget = (long)Rules.MaxSources * Rules.MaxImageBytes + 65536;
+    private sealed record PageManifest(Guid[] Pages);
     private const int JsonBudget = 2 * 1024 * 1024;
 
     public static IServiceCollection AddExtraction(this IServiceCollection services, IConfiguration configuration)
@@ -84,6 +85,12 @@ public static partial class ExtractionEndpoints
                 if (!PortalStudentAssertion.TryResolveStudentId(http, configuration, out var studentId))
                     throw new ExtractionException("student_assertion_invalid", 403);
                 var manualStart = ManualStart(http.Request.Query);
+                if (http.Request.HasJsonContentType())
+                {
+                    var pages = await BodyAsync<PageManifest>(http, ct);
+                    var admission = await service.SubmitPagesAsync(access, studentId!, pages.Pages, manualStart, ct);
+                    return Results.Json(new { success = true, data = ResultSummary.From(admission, images) }, statusCode: StatusCodes.Status202Accepted);
+                }
                 var form = await ReadUploadFormAsync(http, ct);
                 if (form.Keys.Count != 0) throw new ExtractionException("invalid_request");
                 var job = await service.SubmitImagesAsync(access, studentId!, await ReadImagesAsync(form, ct), manualStart, ct);

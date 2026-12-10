@@ -54,7 +54,7 @@ public sealed partial class ExtractionService(
     // The images-only route keeps the start mode chosen at creation in its internal source key, so a replay that
     // resumes a Staging upload cannot change it. The colon keeps these keys outside the caller-supplied alphabet.
     private const string ManualImagesKeyPrefix = "images-manual:";
-    private static string ImagesSourceKey(Guid jobId, bool manualStart) => (manualStart ? ManualImagesKeyPrefix : "images:") + jobId.ToString("N");
+    private static string ImagesSourceKey(Guid jobId, bool manualStart, bool references) => (manualStart ? ManualImagesKeyPrefix : "images:") + (references ? "pages:" : "") + jobId.ToString("N");
     private static bool StartsManually(ExtractionJobEntity job) => job.SourceKey.StartsWith(ManualImagesKeyPrefix, StringComparison.Ordinal);
 
     private static Task LockAdmissionAsync(MistakeDbContext db, string studentId, CancellationToken ct) =>
@@ -77,12 +77,26 @@ public sealed partial class ExtractionService(
         return SubmitCoreAsync(access, studentId, null, null, images, manualStart, ct);
     }
 
+    public async Task<ExtractionJobView> SubmitPagesAsync(ExtractionAccess access, string studentId, Guid[]? ids,
+        bool manualStart, CancellationToken ct)
+    {
+        if (ids is not { Length: >= 1 and <= Rules.MaxWorksheetPages } || ids.Contains(Guid.Empty))
+            throw new ExtractionException("invalid_page_reference");
+        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        var pages = await References.ResolveAsync(studentId, ids, null, ct);
+        return await SubmitCoreAsync(access, studentId, null, null, [], manualStart, ct, pages);
+    }
+
+    private IWorksheetReferences References => studentOriginals as IWorksheetReferences
+        ?? throw new ExtractionException("student_original_unavailable", 503);
+
     private async Task<ExtractionJobView> SubmitCoreAsync(ExtractionAccess access, string studentId, int? grade,
-        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct)
+        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct, WorksheetPage[]? pages = null)
     {
         if (string.IsNullOrWhiteSpace(access.Caller)) throw new ExtractionException("caller_required", 401);
         var owner = Owner(access);
-        var identity = images.Select(i => new UploadImageIdentity(i.ContentType, Payload.HashBytes(i.Content))).ToList();
+        var identity = pages?.Select(p => new UploadImageIdentity(p.ContentType, p.Sha256)).ToList()
+            ?? images.Select(i => new UploadImageIdentity(i.ContentType, Payload.HashBytes(i.Content))).ToList();
         var contentHash = Payload.HashJson(new { StudentId = studentId, Images = identity.Select(i => i.Hash) });
         // Earlier SourcesJson removes duplicate pages and later includes supplements. Only the
         // original payload digest can identify the exact historical input with multiplicity/order.
@@ -123,10 +137,17 @@ public sealed partial class ExtractionService(
                 if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
                 jobId = Guid.NewGuid();
                 var originals = new List<ExtractionSource>();
-                for (var i = 0; i < images.Count; i++)
+                for (var i = 0; i < identity.Count; i++)
                 {
                     var input = identity[i];
                     if (originals.Any(s => MatchesInput(s, input.Hash, input.ContentType))) continue;
+                    if (pages != null)
+                    {
+                        var page = pages[i];
+                        var path = new StudentOriginalReference(studentId, jobId, false, page.ImageId).Path;
+                        originals.Add(new(Guid.NewGuid(), path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation));
+                        continue;
+                    }
                     // Only the assertion-verified images route can enroll a shared original.
                     string PathFor(Guid sourceId, string type) => grade is null && studentOriginals?.Enrolled(studentId) == true
                         ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Path
@@ -134,7 +155,7 @@ public sealed partial class ExtractionService(
                     originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
                 }
                 var now = await NowAsync(db, ct);
-                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? ImagesSourceKey(jobId, manualStart),
+                db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? ImagesSourceKey(jobId, manualStart, pages != null),
                     PayloadHash = payloadHash, ContentHash = contentHash, StudentId = studentId, Grade = grade,
                     SourcesJson = Payload.Serialize(originals), CreatedAt = now, UpdatedAt = now, Status = "Staging" });
                 db.ExtractionObjects.AddRange(originals.Where(s => StudentOriginalReference.From(s.Path) is null).Select(s => new ExtractionObjectEntity
@@ -152,11 +173,24 @@ public sealed partial class ExtractionService(
         if (job.Status == "Archived") throw new ExtractionException("job_archived", 410);
         if (job.Status != "Staging") return await ViewAsync(staged, job, null, ct);
         var sources = Sources(job);
+        if (pages != null)
+            await References.ResolveAsync(studentId, pages.Select(p => p.ImageId).ToArray(), jobId, ct);
         for (var i = 0; i < sources.Count; i++)
         {
             var source = sources[i];
             var index = identity.FindIndex(input => MatchesInput(source, input.Hash, input.ContentType));
-            sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
+            if (pages == null)
+                sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
+            else if (StudentOriginalReference.From(source.Path) is { } reference)
+                sources[i] = source with { Path = (reference with { Image = pages[index].ImageId }).Path };
+            else
+            {
+                // Resume a pre-upgrade local-storage Staging job one verified page at a time.
+                var page = pages[index];
+                var bytes = await SharedOriginals.ReadAsync(studentId, jobId, page.ImageId, source, ct);
+                await StoreSourceAsync(source, bytes, ct);
+                await SharedOriginals.ReleaseAsync(studentId, jobId, page.ImageId, ct);
+            }
             if (sources[i] != source)
             {
                 job.SourcesJson = Payload.Serialize(sources);

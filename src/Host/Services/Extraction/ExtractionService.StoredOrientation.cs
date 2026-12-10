@@ -66,7 +66,7 @@ public sealed partial class ExtractionService
                 await RequireIdleAsync(db, id, ct, revision.Executing);
                 await EnsureKeyAvailableAsync(db, id, revision.Key, ct);
                 await RequireOrientedSupplementsAsync(db, id, ct);
-                if (revision.QuestionId is null && Sources(job).Count > Rules.MaxSources)
+                if (revision.QuestionId is null && Sources(job).Count > Rules.MaxWorksheetPages)
                     throw new ExtractionException("analysis_request_too_large", 413);
                 if (revision.QuestionId is { } question)
                 {
