@@ -23,6 +23,18 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
     private const int MaxParentBytes = 64 * 1024 * 1024;
     private const int MaxAttempts = 8;
 
+    /// <summary>Emenda: the chunk size a stored image is read through.</summary>
+    private const int ReadBufferBytes = 81920;
+
+    /// <summary>Emenda: the longest delay a failing variant task waits before its next attempt, in seconds.</summary>
+    private const int MaxRetryDelaySeconds = 3600;
+
+    /// <summary>Emenda: the base of the exponential retry delay, in seconds.</summary>
+    private const int RetryDelayBaseSeconds = 15;
+
+    /// <summary>Emenda: the highest exponent the retry delay is scaled by.</summary>
+    private const int MaxRetryDelayExponent = 8;
+
     private MistakeDbContext Open() => new(databaseOptions);
 
     private sealed class Claim
@@ -60,7 +72,8 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
             if (done) await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM image_variant_task WHERE path={claim.Path} AND next_attempt={claim.LeaseUntil} AND attempts={claim.Attempts}", ct);
             else
             {
-                var delay = TimeSpan.FromSeconds(Math.Min(3600, 15 * (1 << Math.Min(claim.Attempts, 8))));
+                var delay = TimeSpan.FromSeconds(Math.Min(MaxRetryDelaySeconds,
+                    RetryDelayBaseSeconds * (1 << Math.Min(claim.Attempts, MaxRetryDelayExponent))));
                 await db.Database.ExecuteSqlInterpolatedAsync(
                     $"UPDATE image_variant_task SET next_attempt=clock_timestamp()+{delay} WHERE path={claim.Path} AND next_attempt={claim.LeaseUntil} AND attempts={claim.Attempts}", ct);
             }
@@ -80,7 +93,7 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
         await using (var stream = await oss.DownloadAsync(path).WaitAsync(ct))
         using (var memory = new MemoryStream())
         {
-            var buffer = new byte[81920];
+            var buffer = new byte[ReadBufferBytes];
             int count;
             while ((count = await stream.ReadAsync(buffer, ct)) > 0)
             {
@@ -141,6 +154,21 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
 public sealed class ImageVariantWorker(IServiceProvider services, ImageVariantOptions options,
     ILogger<ImageVariantWorker> logger) : BackgroundService
 {
+    /// <summary>Emenda: the smallest accepted variant batch size.</summary>
+    private const int MinBatchSize = 1;
+
+    /// <summary>Emenda: the largest accepted variant batch size.</summary>
+    private const int MaxBatchSize = 64;
+
+    /// <summary>Emenda: the wait after an iteration that claimed no task, in seconds.</summary>
+    private const int IdleDelaySeconds = 5;
+
+    /// <summary>Emenda: the wait after an iteration that claimed a task, in milliseconds.</summary>
+    private const int BusyDelayMilliseconds = 200;
+
+    /// <summary>Emenda: the wait after a failed iteration, in seconds.</summary>
+    private const int FailureDelaySeconds = 30;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!options.Enabled) return;
@@ -152,14 +180,14 @@ public sealed class ImageVariantWorker(IServiceProvider services, ImageVariantOp
             {
                 using var scope = services.CreateScope();
                 var backlog = scope.ServiceProvider.GetRequiredService<ImageVariantBacklog>();
-                var claimed = await backlog.RunOnceAsync(Math.Clamp(options.BatchSize, 1, 64), stoppingToken);
-                await Task.Delay(claimed == 0 ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(200), stoppingToken);
+                var claimed = await backlog.RunOnceAsync(Math.Clamp(options.BatchSize, MinBatchSize, MaxBatchSize), stoppingToken);
+                await Task.Delay(claimed == 0 ? TimeSpan.FromSeconds(IdleDelaySeconds) : TimeSpan.FromMilliseconds(BusyDelayMilliseconds), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
             catch (Exception error)
             {
                 logger.LogWarning("Image variant worker iteration failed {ErrorType}", error.GetType().Name);
-                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(FailureDelaySeconds), stoppingToken);
             }
         }
     }
