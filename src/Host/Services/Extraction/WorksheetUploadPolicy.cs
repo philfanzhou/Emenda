@@ -6,16 +6,22 @@ namespace Emenda.Host.Services.Extraction;
 
 internal sealed class WorksheetUploadPolicy
 {
+    /// <summary>Emenda: the largest edge in pixels an uploaded worksheet page may have.</summary>
+    private const int MaxInputEdgeLimit = 16384;
+
+    /// <summary>Emenda: the largest pixel count an uploaded worksheet page may have.</summary>
+    private const int MaxInputPixelsLimit = 48_000_000;
+
     public int MaxUploadBytes { get; init; } = Rules.MaxImageBytes;
-    public int MaxInputEdge { get; init; } = 16384;
-    public int MaxInputPixels { get; init; } = 48_000_000;
+    public int MaxInputEdge { get; init; } = MaxInputEdgeLimit;
+    public int MaxInputPixels { get; init; } = MaxInputPixelsLimit;
     public int TargetEdge { get; init; } = QuestionImage.MaxSide;
     public int TargetPixels { get; init; } = (int)QuestionImage.MaxPixels;
 
     public void Validate()
     {
         if (MaxUploadBytes is <= 0 or > Rules.MaxImageBytes ||
-            MaxInputEdge is <= 0 or > 16384 || MaxInputPixels is <= 0 or > 48_000_000 ||
+            MaxInputEdge is <= 0 or > MaxInputEdgeLimit || MaxInputPixels is <= 0 or > MaxInputPixelsLimit ||
             TargetEdge is <= 0 or > QuestionImage.MaxSide || TargetEdge > MaxInputEdge ||
             TargetPixels is <= 0 or > (int)QuestionImage.MaxPixels || TargetPixels > MaxInputPixels)
             throw new InvalidOperationException("Invalid Emenda:WorksheetUpload limits.");
