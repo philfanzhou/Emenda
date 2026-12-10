@@ -43,21 +43,24 @@ public static partial class ExtractionEndpoints
                 throw new ExtractionException("student_assertion_invalid", 403);
             return await next(context);
         });
+        var policy = app.Configuration.GetSection("Emenda:WorksheetUpload").Get<WorksheetUploadPolicy>() ?? new();
+        policy.Validate();
+        group.MapGet("/worksheet-pages/policy", () => Ok(policy));
         group.MapPut("/worksheet-pages", async (string student, HttpRequest request, ExtractionService service, CancellationToken ct) =>
         {
             if (request.ContentType is not ("image/jpeg" or "image/png")) throw new ExtractionException("unsupported_image", 415);
-            if (request.ContentLength > Rules.MaxImageBytes) throw new ExtractionException("image_too_large", 413);
+            if (request.ContentLength > policy.MaxUploadBytes) throw new ExtractionException("image_too_large", 413);
             using var memory = new MemoryStream();
             var buffer = new byte[81920];
             int count;
             while ((count = await request.Body.ReadAsync(buffer, ct)) != 0)
             {
-                if (memory.Length + count > Rules.MaxImageBytes) throw new ExtractionException("image_too_large", 413);
+                if (memory.Length + count > policy.MaxUploadBytes) throw new ExtractionException("image_too_large", 413);
                 memory.Write(buffer, 0, count);
             }
-            var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct);
+            var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct, policy);
             return Ok(new { imageId });
-        }).WithMetadata(new RequestSizeLimitAttribute(Rules.MaxImageBytes));
+        }).WithMetadata(new RequestSizeLimitAttribute(policy.MaxUploadBytes));
         var exams = group.MapGroup("/exams");
         exams.MapGet("", async (string student, int? page, int? subject, MistakeDbContext db, CancellationToken ct) =>
         {

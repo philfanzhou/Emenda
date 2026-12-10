@@ -7,7 +7,10 @@ public static class QuestionImage
 {
     public sealed record Metadata(int Width, int Height, int DisplayWidth, int DisplayHeight, int? Orientation);
 
-    public static Metadata Inspect(byte[] bytes, string contentType, int maxEncodedBytes = 15 * 1024 * 1024)
+    public static Metadata Inspect(byte[] bytes, string contentType, int maxEncodedBytes = 15 * 1024 * 1024) =>
+        Inspect(bytes, contentType, maxEncodedBytes, MaxSide, MaxPixels);
+
+    public static Metadata Inspect(byte[] bytes, string contentType, int maxEncodedBytes, int maxEdge, long maxPixels)
     {
         if (bytes.Length == 0 || bytes.Length > maxEncodedBytes) throw new ArgumentException("Invalid image size.");
         var png = bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
@@ -19,8 +22,8 @@ public static class QuestionImage
         images.Ping(bytes, new MagickReadSettings { FrameCount = 2 });
         if (images.Count != 1) throw new ArgumentException("Exactly one image frame is required.");
         var image = images[0];
-        if (image.Width is 0 or > 8192 || image.Height is 0 or > 8192 || (long)image.Width * image.Height > 16_000_000)
-            throw new ArgumentException("Image exceeds pixel bounds.");
+        if (image.Width == 0 || image.Height == 0 || image.Width > maxEdge || image.Height > maxEdge || (long)image.Width * image.Height > maxPixels)
+            throw new PixelBoundsException();
         var orientation = image.Orientation == Orientation.Undefined ? (int?)null : (int)image.Orientation;
         if (orientation is < 1 or > 8) throw new ArgumentException("Invalid image orientation.");
         var w = checked((int)image.Width);
@@ -28,8 +31,10 @@ public static class QuestionImage
         return new(w, h, orientation is >= 5 and <= 8 ? h : w, orientation is >= 5 and <= 8 ? w : h, orientation);
     }
 
-    private const int MaxSide = 8192;
-    private const long MaxPixels = 16_000_000;
+    public sealed class PixelBoundsException() : ArgumentException("Image exceeds pixel bounds.");
+
+    public const int MaxSide = 8192;
+    public const long MaxPixels = 16_000_000;
     private const int Gap = 16;
 
     /// <summary>A part's cut disagrees with the page size it was planned from; carries the decoded upright size.</summary>

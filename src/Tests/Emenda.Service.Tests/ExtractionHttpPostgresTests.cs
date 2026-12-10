@@ -149,6 +149,7 @@ public sealed class ExtractionHttpPostgresTests
         using var factory = root.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Emenda:WorksheetUpload:TargetPixels"] = "100",
                 [trust + "CallerName"] = "http-tests", [trust + "Issuer"] = "https://portal.example",
                 [trust + "Audience"] = "emenda-images", [trust + "PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem()
             })));
@@ -166,6 +167,25 @@ public sealed class ExtractionHttpPostgresTests
             claims["route"] = routeClaim ?? path.Split('?')[0];
             request.Headers.Add(PortalStudentAssertion.HeaderName, PortalStudentAssertionTests.Sign(signer, claims));
             return await client.SendAsync(request);
+        }
+        var policyPath = rootPath + "/worksheet-pages/policy";
+        var policy = await Data<JsonElement>(await Send(HttpMethod.Get, policyPath));
+        Assert.Equal(100, policy.GetProperty("targetPixels").GetInt32());
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, policyPath, routeClaim: examPath)).StatusCode);
+        var oversized = ExtractionTestImages.Page(1);
+        async Task<Guid> UploadOversized()
+        {
+            using var content = new ByteArrayContent(oversized.Content);
+            content.Headers.ContentType = new(oversized.ContentType);
+            var result = await Data<JsonElement>(await Send(HttpMethod.Put, rootPath + "/worksheet-pages", content));
+            return result.GetProperty("imageId").GetGuid();
+        }
+        var normalizedId = await UploadOversized();
+        Assert.Equal(normalizedId, await UploadOversized());
+        using (var stored = database.CreateContext())
+        {
+            var pixels = await stored.Database.SqlQuery<int>($"SELECT width * height AS \"Value\" FROM worksheet_page WHERE id={normalizedId}").SingleAsync();
+            Assert.InRange(pixels, 1, 100);
         }
         var originalBytes = ExtractionTestImages.Png();
         var page = new ByteArrayContent(originalBytes);
