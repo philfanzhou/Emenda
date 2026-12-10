@@ -11,11 +11,18 @@ public static partial class ExtractionEndpoints
 {
     private sealed record ExamScore(decimal? Score, decimal? MaxScore)
     {
-        public bool Valid => Score is null && MaxScore is null || MaxScore > 0 && Score >= 0 && Score <= MaxScore;
+        public bool Valid => Score is not < 0 && MaxScore is not <= 0 && !(Score > MaxScore);
     }
 
-    private sealed record Paper(string Title, int Subject, DateOnly ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages);
-    private sealed record Exam(Guid Id, string Title, int Subject, DateOnly ExamDate, decimal? Score, decimal? MaxScore,
+    private sealed record Paper(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages);
+    private sealed record ExamDetails(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore)
+    {
+        public string? NormalizedTitle => string.IsNullOrWhiteSpace(Title) ? null : Title.Trim();
+        public bool Valid => NormalizedTitle is not { Length: > 100 } && Subject is not (< 1 or > 9)
+            && ExamDate != DateOnly.MinValue && new ExamScore(Score, MaxScore).Valid;
+    }
+
+    private sealed record Exam(Guid Id, string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
         int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain);
 
     private static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
@@ -56,15 +63,24 @@ public static partial class ExtractionEndpoints
         {
             if (page is < 1 or > 100000 || subject is < 1 or > 9) throw new ExtractionException("invalid_filter");
             var query = Exams(db, student);
-            var subjects = await query.Select(e => e.Subject).Distinct().Order().ToListAsync(ct);
+            var subjects = await query.Where(e => e.Subject.HasValue).Select(e => e.Subject!.Value).Distinct().Order().ToListAsync(ct);
             if (subject.HasValue) query = query.Where(e => e.Subject == subject);
-            var rows = await query.OrderByDescending(e => e.ExamDate).ThenBy(e => e.Id)
+            var rows = await query.OrderByDescending(e => e.ExamDate.HasValue).ThenByDescending(e => e.ExamDate).ThenBy(e => e.Id)
                 .Skip(((page ?? 1) - 1) * 20).Take(21).ToListAsync(ct);
             return Ok(new { items = rows.Take(20), subjects, hasMore = rows.Count > 20 });
         });
         exams.MapGet("/{id:guid}", async (string student, Guid id, MistakeDbContext db, CancellationToken ct) =>
             Ok(await ExamAsync(db, student, id, ct)));
         exams.MapPut("/{id:guid}", SaveExamAsync).WithMetadata(new RequestSizeLimitAttribute(8192));
+        exams.MapPut("/{id:guid}/details", async (string student, Guid id, ExamDetails details, MistakeDbContext db, CancellationToken ct) =>
+        {
+            if (!details.Valid) throw new ExtractionException("invalid_exam");
+            var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE student_exam SET title={details.NormalizedTitle}, subject={details.Subject}, exam_date={details.ExamDate},
+                    score={details.Score}, max_score={details.MaxScore} WHERE student_id={student} AND id={id}
+                """, ct);
+            return count == 1 ? Ok(new { id }) : Error("exam_not_found", 404);
+        }).WithMetadata(new RequestSizeLimitAttribute(2048));
         exams.MapPut("/{id:guid}/score", async (string student, Guid id, ExamScore score, MistakeDbContext db, CancellationToken ct) =>
         {
             if (!score.Valid) throw new ExtractionException("invalid_score");
@@ -90,9 +106,9 @@ public static partial class ExtractionEndpoints
 
     private static async Task<IResult> SaveExamAsync(string student, Guid id, Paper paper, MistakeDbContext db, CancellationToken ct)
     {
-        var title = paper.Title?.Trim();
-        if (id == Guid.Empty || title is not { Length: >= 1 and <= 100 } || paper.Subject is < 1 or > 9 ||
-            paper.ExamDate == default || !new ExamScore(paper.Score, paper.MaxScore).Valid ||
+        var details = new ExamDetails(paper.Title, paper.Subject, paper.ExamDate, paper.Score, paper.MaxScore);
+        var title = details.NormalizedTitle;
+        if (id == Guid.Empty || !details.Valid ||
             paper.Pages is not { Length: >= 1 and <= Rules.MaxWorksheetPages }) throw new ExtractionException("invalid_exam");
         await ExtractionService.ResolvePagesAsync(db, student, paper.Pages, ct);
         var hash = Payload.HashJson(paper with { Title = title });
