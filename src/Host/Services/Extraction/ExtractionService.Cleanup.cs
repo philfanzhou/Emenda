@@ -7,6 +7,27 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
+    /// <summary>Emenda: the jobs one cleanup pass claims.</summary>
+    private const int CleanupJobBatchSize = 20;
+
+    /// <summary>Emenda: the storage objects one job cleanup claims.</summary>
+    private const int CleanupObjectBatchSize = 100;
+
+    /// <summary>Emenda: the minutes a deferred cleanup entry waits before its next attempt.</summary>
+    private const int CleanupRetryDelayMinutes = 1;
+
+    /// <summary>Emenda: the most attempts a cleanup entry records before its delay stops growing.</summary>
+    private const int MaxCleanupAttempts = 20;
+
+    /// <summary>Emenda: the longest delay a failing cleanup entry waits before its next attempt, in seconds.</summary>
+    private const int MaxCleanupRetryDelaySeconds = 3600;
+
+    /// <summary>Emenda: the base of the exponential cleanup retry delay, in seconds.</summary>
+    private const int CleanupRetryDelayBaseSeconds = 5;
+
+    /// <summary>Emenda: the highest exponent the cleanup retry delay is scaled by.</summary>
+    private const int MaxCleanupRetryDelayExponent = 9;
+
     private async Task<IAsyncDisposable> SerializeJobAsync(Guid id, CancellationToken ct)
     {
         var db = Open();
@@ -41,7 +62,7 @@ public sealed partial class ExtractionService
         await using var db = Open();
         var now = await NowAsync(db, ct);
         var jobs = await db.ExtractionObjects.Where(o => o.NextAttempt <= now && (!o.Legacy || options.Value.CleanupLegacyObjects))
-            .GroupBy(o => o.JobId).OrderBy(g => g.Min(o => o.NextAttempt)).Select(g => g.Key).Take(20).ToListAsync(ct);
+            .GroupBy(o => o.JobId).OrderBy(g => g.Min(o => o.NextAttempt)).Select(g => g.Key).Take(CleanupJobBatchSize).ToListAsync(ct);
         foreach (var id in jobs) await CollectJobAsync(id, ct);
     }
 
@@ -95,7 +116,7 @@ public sealed partial class ExtractionService
         var now = await NowAsync(db, ct);
         var eligible = db.ExtractionObjects.Where(o => o.JobId == id && (!o.Legacy || options.Value.CleanupLegacyObjects));
         var objects = requestedPaths is null
-            ? await eligible.Where(o => o.NextAttempt <= now).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(100).ToListAsync(ct)
+            ? await eligible.Where(o => o.NextAttempt <= now).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(CleanupObjectBatchSize).ToListAsync(ct)
             : await eligible.Where(o => requestedPaths.Contains(o.Path)).ToListAsync(ct);
         var retiring = job is null ? [] : Sources(job).Select(s => s.UploadRotation?.PreviousPath).OfType<string>().ToHashSet();
         var unresolvedAttach = job is not null && Sources(job).Any(s => s.PendingTurn.HasValue && StudentOriginalReference.From(s.Path) is not null);
@@ -120,7 +141,7 @@ public sealed partial class ExtractionService
             if (unresolvedAttach && StudentOriginalReference.From(entry.Path) is not null)
             {
                 entry.Pending = true;
-                entry.NextAttempt = now.AddMinutes(1);
+                entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
                 await db.SaveChangesAsync(ct);
                 await objectTransaction.CommitAsync(ct);
                 continue;
@@ -130,7 +151,7 @@ public sealed partial class ExtractionService
             {
                 if (job?.Status != "Staging") entry.Pending = false;
                 entry.Attempts = 0;
-                entry.NextAttempt = now.AddMinutes(1);
+                entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
                 await db.SaveChangesAsync(ct);
                 await objectTransaction.CommitAsync(ct);
                 continue;
@@ -163,8 +184,9 @@ public sealed partial class ExtractionService
             if (removed) db.ExtractionObjects.Remove(entry);
             else
             {
-                entry.Attempts = Math.Min(entry.Attempts + 1, 20);
-                entry.NextAttempt = (await NowAsync(db, ct)).AddSeconds(Math.Min(3600, 5 * (1 << Math.Min(entry.Attempts, 9))));
+                entry.Attempts = Math.Min(entry.Attempts + 1, MaxCleanupAttempts);
+                entry.NextAttempt = (await NowAsync(db, ct)).AddSeconds(Math.Min(MaxCleanupRetryDelaySeconds,
+                    CleanupRetryDelayBaseSeconds * (1 << Math.Min(entry.Attempts, MaxCleanupRetryDelayExponent))));
             }
             await db.SaveChangesAsync(ct);
         }
