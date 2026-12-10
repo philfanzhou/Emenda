@@ -127,9 +127,7 @@ public static class AdminConsoleEndpoints
     private static async Task<IResult> RevealSecret(
         string name, CallerRegistry registry, CancellationToken ct)
     {
-        var entries = await registry.ListAsync(ct).ConfigureAwait(false);
-        var entry = entries.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+        var entry = await FindCallerAsync(registry, name, ct).ConfigureAwait(false);
         if (entry is null)
             return CallerNotFound();
         if (entry.Source != CallerEntrySource.Dynamic)
@@ -145,8 +143,7 @@ public static class AdminConsoleEndpoints
         var store = registry.DynamicStore;
         if (store is null)
             return StoreUnavailable();
-        var existing = (await registry.ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+        var existing = await FindCallerAsync(registry, name, ct).ConfigureAwait(false);
         if (existing is null)
             return CallerNotFound();
         var rotated = await store.UpsertAsync(existing.Name, GenerateKey(), Actor(http), existing.Note, ct)
@@ -160,8 +157,7 @@ public static class AdminConsoleEndpoints
         var store = registry.DynamicStore;
         if (store is null)
             return StoreUnavailable();
-        if ((await registry.ListAsync(ct).ConfigureAwait(false)).Any(entry =>
-            string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase) && entry.Source == CallerEntrySource.Configuration))
+        if (await IsConfigurationManagedAsync(registry, name, ct).ConfigureAwait(false))
             return ConfigurationManaged();
         using var body = await ReadJsonBody(http, ct).ConfigureAwait(false);
         if (body is null || body.RootElement.ValueKind != JsonValueKind.Object)
@@ -188,14 +184,23 @@ public static class AdminConsoleEndpoints
         var store = registry.DynamicStore;
         if (store is null)
             return StoreUnavailable();
-        if ((await registry.ListAsync(ct).ConfigureAwait(false)).Any(entry =>
-            string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase) && entry.Source == CallerEntrySource.Configuration))
+        if (await IsConfigurationManagedAsync(registry, name, ct).ConfigureAwait(false))
             return ConfigurationManaged();
         var removed = await store.RemoveAsync(name, ct).ConfigureAwait(false);
         return removed is null
             ? CallerNotFound()
             : Results.Json(new { success = true, data = new { name = removed.Name } });
     }
+
+    /// <summary>The effective caller entry carrying this name, matched case-insensitively.</summary>
+    private static async Task<EffectiveCallerEntry?> FindCallerAsync(CallerRegistry registry, string name, CancellationToken ct) =>
+        (await registry.ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when a static configuration entry holds this name, so the console must not manage it.</summary>
+    private static async Task<bool> IsConfigurationManagedAsync(CallerRegistry registry, string name, CancellationToken ct) =>
+        (await registry.ListAsync(ct).ConfigureAwait(false)).Any(entry =>
+            string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase) && entry.Source == CallerEntrySource.Configuration);
 
     private static IResult StoreUnavailable() => Results.Json(
         new { success = false, message = "未配置动态凭据文件（Emenda:Security:DynamicCallers:Path）。" },
