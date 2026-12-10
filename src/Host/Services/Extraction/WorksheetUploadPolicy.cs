@@ -27,7 +27,9 @@ internal sealed class WorksheetUploadPolicy
         try
         {
             var info = QuestionImage.Inspect(input.Content, input.ContentType, MaxUploadBytes, MaxInputEdge, MaxInputPixels);
-            var scale = Math.Min(TargetEdge / (double)Math.Max(info.Width, info.Height),
+            // Even a one-pixel-wide page must fit the total pixel budget.
+            var maxEdge = Math.Min(TargetEdge, TargetPixels);
+            var scale = Math.Min(maxEdge / (double)Math.Max(info.Width, info.Height),
                 Math.Sqrt(TargetPixels / ((double)info.Width * info.Height)));
             if (scale >= 1) return input;
 

@@ -44,6 +44,10 @@ public sealed class ExtractionImageTests
         var info = QuestionImage.Inspect(prepared.Content, prepared.ContentType);
         Assert.True(info.Width <= 80 && info.Width * info.Height <= 4000);
         Assert.Equal(prepared.Content, policy.Prepare(large).Content);
+        var thin = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 1, 200), ContentType = "image/png" };
+        var narrowPolicy = new Host.Services.Extraction.WorksheetUploadPolicy { TargetPixels = 10 };
+        var narrow = narrowPolicy.Prepare(thin);
+        Assert.Equal(10, QuestionImage.Inspect(narrow.Content, narrow.ContentType).Height);
         var excessive = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 150, 100), ContentType = "image/png" };
         Assert.Equal("image_dimensions_exceeded", Assert.Throws<Service.Intake.ExtractionException>(() => policy.Prepare(excessive)).Code);
     }
