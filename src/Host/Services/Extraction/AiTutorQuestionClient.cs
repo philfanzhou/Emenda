@@ -178,12 +178,12 @@ public sealed class AiTutorQuestionClient(HttpClient client, IOptions<Extraction
             || result.Questions is null)
             throw new ExtractionException("invalid_analysis_response", 502);
         foreach (var q in result.Questions)
-            if (q is null || q.Subject is < 1 or > 9 || q.Grade is < 1 or > 12 || string.IsNullOrWhiteSpace(q.Statement) || q.Statement.Length > 8000
-                || q.StudentAnswer?.Length > 8000 || q.ReferenceAnswer is null || q.ReferenceAnswer.Length > 16000
-                || q.Explanation is null || q.Explanation.Length > 16000 || q.Evidence is null || q.Evidence.Length > 16000
+            if (q is null || q.Subject is < 1 or > Rules.MaxSubject || q.Grade is < 1 or > Rules.MaxGrade || string.IsNullOrWhiteSpace(q.Statement) || q.Statement.Length > Rules.MaxQuestionTextLength
+                || q.StudentAnswer?.Length > Rules.MaxQuestionTextLength || q.ReferenceAnswer is null || q.ReferenceAnswer.Length > Rules.MaxAnswerTextLength
+                || q.Explanation is null || q.Explanation.Length > Rules.MaxAnswerTextLength || q.Evidence is null || q.Evidence.Length > Rules.MaxAnswerTextLength
                 || q.Outcome is not ("correct" or "incorrect" or "unknown")
                 || q.Outcome != "unknown" && (string.IsNullOrWhiteSpace(q.StudentAnswer) || string.IsNullOrWhiteSpace(q.ReferenceAnswer) || string.IsNullOrWhiteSpace(q.Evidence))
-                || q.Regions is null || q.Regions.Count is < 1 or > 32 || q.Regions.Any(r => !ValidRegion(r, sources)))
+                || q.Regions is null || q.Regions.Count is < 1 or > Rules.MaxQuestionRegions || q.Regions.Any(r => !ValidRegion(r, sources)))
                 throw new ExtractionException("invalid_analysis_response", 502);
     }
 }

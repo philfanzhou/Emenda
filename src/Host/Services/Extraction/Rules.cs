@@ -9,6 +9,22 @@ internal static class Rules
     internal const int MaxSources = 30;
     internal const int MaxWorksheetPages = 60;
     internal const int MaxImageBytes = 15 * 1024 * 1024;
+
+    /// <summary>The highest subject number a question may carry.</summary>
+    internal const int MaxSubject = 9;
+
+    /// <summary>The highest grade a question may carry.</summary>
+    internal const int MaxGrade = 12;
+
+    /// <summary>The longest statement or student answer a question may carry.</summary>
+    internal const int MaxQuestionTextLength = 8000;
+
+    /// <summary>The longest reference answer, explanation or evidence a question may carry.</summary>
+    internal const int MaxAnswerTextLength = 16000;
+
+    /// <summary>The most regions a question may carry.</summary>
+    internal const int MaxQuestionRegions = 32;
+
     internal static bool ValidComposition(ExtractionComposition layout, int count) =>
         layout.Rows is { Count: > 0 } rows && rows.Count <= count &&
         rows.All(row => row is { Count: > 0 } && row.Count <= count) &&
@@ -164,13 +180,13 @@ internal static class Rules
         var sourceIds = sources.Select(s => s.Id).ToHashSet();
         foreach (var q in questions)
         {
-            if (q.Id == Guid.Empty || q.Subject is < 1 or > 9 || q.Grade is < 1 or > 12 || string.IsNullOrWhiteSpace(q.Statement) ||
-                q.Statement.Length > 8000 || q.StudentAnswer?.Length > 8000 ||
-                q.ReferenceAnswer is null || q.ReferenceAnswer.Length > 16000 ||
-                q.Explanation is null || q.Explanation.Length > 16000 || q.Evidence is null || q.Evidence.Length > 16000 ||
+            if (q.Id == Guid.Empty || q.Subject is < 1 or > MaxSubject || q.Grade is < 1 or > MaxGrade || string.IsNullOrWhiteSpace(q.Statement) ||
+                q.Statement.Length > MaxQuestionTextLength || q.StudentAnswer?.Length > MaxQuestionTextLength ||
+                q.ReferenceAnswer is null || q.ReferenceAnswer.Length > MaxAnswerTextLength ||
+                q.Explanation is null || q.Explanation.Length > MaxAnswerTextLength || q.Evidence is null || q.Evidence.Length > MaxAnswerTextLength ||
                 automatic && q.Dismissed || q.Dismissed && q.IncludedByRequest ||
                 q.Outcome is not ("correct" or "incorrect" or "unknown") || q.IncludedByRequest && q.Outcome != "correct" ||
-                q.Regions is null || q.Regions.Count is < 1 or > 32)
+                q.Regions is null || q.Regions.Count is < 1 or > MaxQuestionRegions)
                 throw new ExtractionException("invalid_questions");
             if (q.Outcome != "unknown" && (string.IsNullOrWhiteSpace(q.StudentAnswer) ||
                 string.IsNullOrWhiteSpace(q.ReferenceAnswer) || string.IsNullOrWhiteSpace(q.Evidence)))
