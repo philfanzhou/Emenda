@@ -173,28 +173,44 @@ public sealed partial class ExtractionService(
         if (job.Status == "Archived") throw new ExtractionException("job_archived", 410);
         if (job.Status != "Staging") return await ViewAsync(staged, job, null, ct);
         var sources = Sources(job);
-        if (pages != null)
-            await References.ResolveAsync(studentId, pages.Select(p => p.ImageId).ToArray(), jobId, ct);
-        for (var i = 0; i < sources.Count; i++)
+        if (job.SourceKey.Contains(":pages:", StringComparison.Ordinal))
         {
-            var source = sources[i];
-            var index = identity.FindIndex(input => MatchesInput(source, input.Hash, input.ContentType));
-            if (pages == null)
-                sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
-            else if (StudentOriginalReference.From(source.Path) is { } reference)
-                sources[i] = source with { Path = (reference with { Image = pages[index].ImageId }).Path };
-            else
+            // The manifest persisted the exact hold intents before contacting Studia.
+            // A retry through either client protocol completes those same intents.
+            var ids = sources.Select(s => StudentOriginalReference.From(s.Path)!.Image).ToArray();
+            await References.ResolveAsync(studentId, ids, jobId, ct);
+        }
+        else
+        {
+            for (var i = 0; i < sources.Count; i++)
             {
-                // Resume a pre-upgrade local-storage Staging job one verified page at a time.
-                var page = pages[index];
-                var bytes = await SharedOriginals.ReadAsync(studentId, jobId, page.ImageId, source, ct);
-                await StoreSourceAsync(source, bytes, ct);
-                await SharedOriginals.ReleaseAsync(studentId, jobId, page.ImageId, ct);
-            }
-            if (sources[i] != source)
-            {
-                job.SourcesJson = Payload.Serialize(sources);
-                await staged.SaveChangesAsync(ct);
+                var source = sources[i];
+                var index = identity.FindIndex(input => MatchesInput(source, input.Hash, input.ContentType));
+                if (pages == null)
+                    sources[i] = await StoreSourceAsync(source, images[index].Content, ct);
+                else
+                {
+                    // A legacy Staging job can resume with references. Register each
+                    // hold in the cleanup ledger before the remote pin can succeed.
+                    var page = pages[index];
+                    var shared = new StudentOriginalReference(studentId, jobId, false, page.ImageId);
+                    await TrackObjectAsync(jobId, shared.Path, ct);
+                    await References.ResolveAsync(studentId, [page.ImageId], jobId, ct);
+                    if (StudentOriginalReference.From(source.Path) != null)
+                        sources[i] = source with { Path = shared.Path };
+                    else
+                    {
+                        var bytes = await SharedOriginals.ReadAsync(studentId, jobId, page.ImageId, source, ct);
+                        await StoreSourceAsync(source, bytes, ct);
+                        await SharedOriginals.ReleaseAsync(studentId, jobId, page.ImageId, ct);
+                        await staged.ExtractionObjects.Where(o => o.JobId == jobId && o.Path == shared.Path).ExecuteDeleteAsync(ct);
+                    }
+                }
+                if (sources[i] != source)
+                {
+                    job.SourcesJson = Payload.Serialize(sources);
+                    await staged.SaveChangesAsync(ct);
+                }
             }
         }
         await using var queue = Open();

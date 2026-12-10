@@ -23,14 +23,17 @@ public sealed class ExtractionDeletionPostgresTests
     private static readonly ExtractionAccess Admin = new("admin", "synthetic-admin", true);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    [Fact]
-    public async Task PageManifestResumesAfterLostPinResponseAndReusesManualAdmission()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PageManifestResumesAfterLostPinResponseAndReusesManualAdmission(bool legacyRetry)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var originals = new Mock<IStudentOriginals>(MockBehavior.Strict);
         var references = originals.As<IWorksheetReferences>();
-        var pages = Enumerable.Range(1, 60).Select(n => new WorksheetPage(Guid.NewGuid(), n.ToString("x64"),
-            "image/png", 20, 1, 1, null)).ToArray();
+        var images = Enumerable.Range(1, legacyRetry ? 2 : 60).Select(Image).ToList();
+        var pages = images.Select(i => new WorksheetPage(Guid.NewGuid(), Convert.ToHexStringLower(SHA256.HashData(i.Content)),
+            i.ContentType, i.Content.Length, 20, 10, null)).ToArray();
         var ids = pages.Select(p => p.ImageId).ToArray();
         var attempts = 0;
         references.Setup(s => s.ResolveAsync("student", ids, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
@@ -43,7 +46,8 @@ public sealed class ExtractionDeletionPostgresTests
             database.Oss.Object, new Analyzer(0), new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }),
             NullLogger<ExtractionService>.Instance, originals.Object);
         await Assert.ThrowsAsync<ExtractionException>(() => service.SubmitPagesAsync(Caller, "student", ids, true, default));
-        var admitted = await service.SubmitPagesAsync(Caller, "student", ids, true, default);
+        var admitted = legacyRetry ? await service.SubmitImagesAsync(Caller, "student", images, true)
+            : await service.SubmitPagesAsync(Caller, "student", ids, true, default);
         Assert.Equal("AwaitingStart", admitted.Status);
         Assert.Equal(pages.Select(p => p.Sha256), admitted.Sources.Select(s => s.Sha256));
         Assert.Equal(admitted.Id, (await service.SubmitPagesAsync(Caller, "student", ids, true, default)).Id);
