@@ -7,6 +7,7 @@ internal static class Rules
 {
     internal const int MaxAttempts = 5;
     internal const int MaxSources = 30;
+    internal const int MaxWorksheetPages = 60;
     internal const int MaxImageBytes = 15 * 1024 * 1024;
     internal static bool ValidComposition(ExtractionComposition layout, int count) =>
         layout.Rows is { Count: > 0 } rows && rows.Count <= count &&

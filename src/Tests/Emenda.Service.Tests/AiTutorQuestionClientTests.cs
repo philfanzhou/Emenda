@@ -17,6 +17,25 @@ public sealed class AiTutorQuestionClientTests
     private static ExtractionOptions Settings() => new() { Enabled = true, TutorBaseUrl = "http://localhost:8787", TutorApiKey = new string('k', 32) };
 
     [Fact]
+    public async Task SixtyPagesKeepOneBoundaryQuestionAcrossBoundedAnalysisRequests()
+    {
+        var images = Enumerable.Range(0, 60).Select(_ => Request().Images[0] with { SourceId = Guid.NewGuid(), Regions = [] }).ToList();
+        var batches = new List<int>();
+        var boundary = Draft() with { Regions = [Region with { SourceId = images[27].SourceId }, Region with { SourceId = images[28].SourceId }] };
+        var client = Client(async (message, ct) =>
+        {
+            var lines = (await message.Content!.ReadAsStringAsync(ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var ids = lines.Skip(1).Select(line => JsonDocument.Parse(line).RootElement.GetProperty("sourceId").GetGuid()).ToHashSet();
+            batches.Add(ids.Count);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new QuestionAnalysisResult("vision",
+                boundary.Regions.All(r => ids.Contains(r.SourceId)) ? [boundary] : [])) };
+        });
+        var result = await client.AnalyzeAsync(Request() with { Images = images });
+        Assert.Equal(new[] { 29, 30, 5 }, batches);
+        Assert.Equal(boundary.Regions, Assert.Single(result.Questions).Regions);
+    }
+
+    [Fact]
     public async Task SendsExactContractAndPreservesCrossImageUnknown()
     {
         var draft = Draft() with { Regions = [Region with { SourceId = Other }, Region] };

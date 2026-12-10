@@ -73,7 +73,7 @@ public sealed partial class ExtractionService
             var selected = request.SourceIds.Count == 0 ? available.Select(s => s.Id).ToHashSet()
                 : request.SourceIds.Concat(context.SelectMany(q => q.Regions).Select(r => r.SourceId)).ToHashSet();
             sources = available.Where(s => selected.Contains(s.Id)).ToList();
-            if (sources.Count is < 1 or > Rules.MaxSources) throw new ExtractionException("analysis_request_too_large", 413);
+            if (sources.Count is < 1 or > Rules.MaxWorksheetPages) throw new ExtractionException("analysis_request_too_large", 413);
             foreach (var region in request.Regions)
                 Rules.ValidateQuestions([new() { Id = Guid.NewGuid(), Subject = 1, Statement = "region hint", Regions = [region] }], sources, automatic: false);
             proposalId = retained?.Id ?? Guid.NewGuid();
@@ -149,7 +149,7 @@ public sealed partial class ExtractionService
     private async Task<QuestionAnalysisResult> AnalyzeRevisionAsync(ExtractionJobEntity job, List<ExtractionSource> sources,
         List<ExtractionQuestionDraft> context, string instruction, string scope, List<ExtractionRegion> regions, CancellationToken ct, bool refreshLayout = false)
     {
-        if (sources.Count is < 1 or > Rules.MaxSources) throw new ExtractionException("analysis_request_too_large", 413);
+        if (sources.Count is < 1 or > Rules.MaxWorksheetPages) throw new ExtractionException("analysis_request_too_large", 413);
         var inputs = new List<QuestionAnalysisImage>();
         foreach (var source in sources)
         {
