@@ -111,9 +111,6 @@ public static partial class ExtractionEndpoints
         ExtractionService service, CancellationToken ct)
     {
         var access = Access(http, false);
-        // Serialize repeated starts for this exam. The job is idempotently admitted before binding and starting it.
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({Payload.LockKey($"exam:{student}:{id}")})", ct);
         var exam = await ExamAsync(db, student, id, ct);
         var jobId = exam.AnalysisJob;
         if (!jobId.HasValue)
@@ -122,12 +119,8 @@ public static partial class ExtractionEndpoints
                 SELECT pages AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
                 """).SingleAsync(ct);
             var admitted = await service.SubmitPagesAsync(access, student, pages, true, ct);
-            jobId = admitted.Id;
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE student_exam SET analysis_job={jobId} WHERE student_id={student} AND id={id}
-                """, ct);
+            jobId = await ExtractionService.BindExamJobAsync(db, student, id, admitted.Id, ct);
         }
-        await tx.CommitAsync(ct);
         var job = await service.StartAsync(access, jobId.Value, ct);
         return Ok(new { job.Id, job.Status });
     }

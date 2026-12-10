@@ -56,6 +56,24 @@ public sealed partial class ExtractionService
         return (await VariantAsync(source.Path, display, token => VerifiedSourceAsync(source, token), ct), ImageVariants.ContentType);
     }
 
+    internal static async Task<Guid> BindExamJobAsync(MistakeDbContext db, string student, Guid examId, Guid admitted, CancellationToken ct)
+    {
+        // Admission already deduplicates immutable page manifests. Only hold a connection and the
+        // job lifecycle lock for the binding, so cleanup observes it or the caller can retry.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockAsync(db, admitted.ToString(), ct);
+        if (!await db.ExtractionJobs.AnyAsync(j => j.Id == admitted && j.StudentId == student && j.Status != "Archived", ct))
+            throw new ExtractionException("analysis_binding_changed", 409);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE student_exam SET analysis_job={admitted} WHERE student_id={student} AND id={examId} AND analysis_job IS NULL
+            """, ct);
+        var bound = await db.Database.SqlQuery<Guid>($"""
+            SELECT analysis_job AS "Value" FROM student_exam WHERE student_id={student} AND id={examId}
+            """).SingleAsync(ct);
+        await tx.CommitAsync(ct);
+        return bound;
+    }
+
     internal sealed record ExamSummary(int Total, int Incorrect, int Uncertain);
 
     internal static ExamSummary? ExamCounts(ExtractionJobView job)
