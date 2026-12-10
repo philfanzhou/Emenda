@@ -167,6 +167,10 @@ public sealed class ExtractionHttpPostgresTests
             request.Headers.Add(PortalStudentAssertion.HeaderName, PortalStudentAssertionTests.Sign(signer, claims));
             return await client.SendAsync(request);
         }
+        var policyPath = rootPath + "/worksheet-pages/policy";
+        var policy = await Data<JsonElement>(await Send(HttpMethod.Get, policyPath));
+        Assert.Equal(16_000_000, policy.GetProperty("targetPixels").GetInt32());
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, policyPath, routeClaim: examPath)).StatusCode);
         var originalBytes = ExtractionTestImages.Png();
         var page = new ByteArrayContent(originalBytes);
         page.Headers.ContentType = new("image/png");

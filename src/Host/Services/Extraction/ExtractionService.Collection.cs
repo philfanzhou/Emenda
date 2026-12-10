@@ -16,8 +16,13 @@ public sealed partial class ExtractionService
     private static ExtractionSource PageSource(string student, WorksheetPage page) => new(page.ImageId,
         PagePath(student, page.Sha256, page.ContentType), page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation);
 
-    internal async Task<Guid> UploadPageAsync(string student, ExtractionImage input, CancellationToken ct)
+    private static readonly SemaphoreSlim PagePreparationSlots = new(2);
+
+    internal async Task<Guid> UploadPageAsync(string student, ExtractionImage input, CancellationToken ct, WorksheetUploadPolicy? policy = null)
     {
+        await PagePreparationSlots.WaitAsync(ct);
+        try { input = (policy ?? new WorksheetUploadPolicy()).Prepare(input); }
+        finally { PagePreparationSlots.Release(); }
         Rules.ValidateImages(student, [input]);
         var hash = Payload.HashBytes(input.Content);
         var id = Payload.Identity($"worksheet:{student}:{hash}");

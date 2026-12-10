@@ -28,6 +28,26 @@ public sealed class ExtractionImageTests
         return image.ToByteArray(ImageMagick.MagickFormat.Png);
     }
 
+    [Fact]
+    public void WorksheetUploadPreservesSmallImagesAndNormalizesOnlyOversizedPages()
+    {
+        var policy = new Host.Services.Extraction.WorksheetUploadPolicy
+        {
+            MaxInputPixels = 10000, MaxInputEdge = 200, TargetEdge = 80, TargetPixels = 4000
+        };
+        policy.Validate();
+        var small = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 40, 40), ContentType = "image/png" };
+        Assert.Same(small, policy.Prepare(small));
+        var large = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 120, 80), ContentType = "image/png" };
+        var prepared = policy.Prepare(large);
+        Assert.Equal("image/jpeg", prepared.ContentType);
+        var info = QuestionImage.Inspect(prepared.Content, prepared.ContentType);
+        Assert.True(info.Width <= 80 && info.Width * info.Height <= 4000);
+        Assert.Equal(prepared.Content, policy.Prepare(large).Content);
+        var excessive = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 150, 100), ContentType = "image/png" };
+        Assert.Equal("image_dimensions_exceeded", Assert.Throws<Service.Intake.ExtractionException>(() => policy.Prepare(excessive)).Code);
+    }
+
     private static (byte[] Bytes, int Width, int Height) Draw(IReadOnlyList<byte[]> pages, List<List<int>> rows)
     {
         var layout = QuestionImage.Plan(pages.Select(p =>
