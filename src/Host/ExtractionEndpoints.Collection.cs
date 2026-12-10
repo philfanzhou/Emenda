@@ -9,6 +9,36 @@ namespace Emenda.Host;
 
 public static partial class ExtractionEndpoints
 {
+    /// <summary>The longest exam title a saved exam or an exam-details update may carry.</summary>
+    private const int MaxExamTitleLength = 100;
+
+    /// <summary>The lowest subject number an exam may carry.</summary>
+    private const int MinExamSubject = 1;
+
+    /// <summary>The highest subject number an exam may carry.</summary>
+    private const int MaxExamSubject = 9;
+
+    /// <summary>The lowest page number an exam list may request, and the page a request without one reads.</summary>
+    private const int MinExamPage = 1;
+
+    /// <summary>The highest page number an exam list may request.</summary>
+    private const int MaxExamPage = 100000;
+
+    /// <summary>The number of exams one exam list page carries.</summary>
+    private const int ExamPageSize = 20;
+
+    /// <summary>The request body budget of the exam save endpoint.</summary>
+    private const int ExamRequestBudgetBytes = 8192;
+
+    /// <summary>The request body budget of the exam details endpoint.</summary>
+    private const int ExamDetailsRequestBudgetBytes = 2048;
+
+    /// <summary>The request body budget of the exam score endpoint.</summary>
+    private const int ExamScoreRequestBudgetBytes = 1024;
+
+    /// <summary>The chunk size a worksheet page upload is read in.</summary>
+    private const int ReadBufferBytes = 81920;
+
     private sealed record ExamScore(decimal? Score, decimal? MaxScore)
     {
         public bool Valid => Score is not < 0 && MaxScore is not <= 0 && !(Score > MaxScore);
@@ -18,7 +48,7 @@ public static partial class ExtractionEndpoints
     private sealed record ExamDetails(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore)
     {
         public string? NormalizedTitle => string.IsNullOrWhiteSpace(Title) ? null : Title.Trim();
-        public bool Valid => NormalizedTitle is not { Length: > 100 } && Subject is not (< 1 or > 9)
+        public bool Valid => NormalizedTitle is not { Length: > MaxExamTitleLength } && Subject is not (< MinExamSubject or > MaxExamSubject)
             && ExamDate != DateOnly.MinValue && new ExamScore(Score, MaxScore).Valid;
     }
 
@@ -51,7 +81,7 @@ public static partial class ExtractionEndpoints
             if (request.ContentType is not ("image/jpeg" or "image/png")) throw new ExtractionException("unsupported_image", 415);
             if (request.ContentLength > policy.MaxUploadBytes) throw new ExtractionException("image_too_large", 413);
             using var memory = new MemoryStream();
-            var buffer = new byte[81920];
+            var buffer = new byte[ReadBufferBytes];
             int count;
             while ((count = await request.Body.ReadAsync(buffer, ct)) != 0)
             {
@@ -64,17 +94,17 @@ public static partial class ExtractionEndpoints
         var exams = group.MapGroup("/exams");
         exams.MapGet("", async (string student, int? page, int? subject, MistakeDbContext db, CancellationToken ct) =>
         {
-            if (page is < 1 or > 100000 || subject is < 1 or > 9) throw new ExtractionException("invalid_filter");
+            if (page is < MinExamPage or > MaxExamPage || subject is < MinExamSubject or > MaxExamSubject) throw new ExtractionException("invalid_filter");
             var query = Exams(db, student);
             var subjects = await query.Where(e => e.Subject.HasValue).Select(e => e.Subject!.Value).Distinct().Order().ToListAsync(ct);
             if (subject.HasValue) query = query.Where(e => e.Subject == subject);
             var rows = await query.OrderByDescending(e => e.ExamDate.HasValue).ThenByDescending(e => e.ExamDate).ThenBy(e => e.Id)
-                .Skip(((page ?? 1) - 1) * 20).Take(21).ToListAsync(ct);
-            return Ok(new { items = rows.Take(20), subjects, hasMore = rows.Count > 20 });
+                .Skip(((page ?? MinExamPage) - 1) * ExamPageSize).Take(ExamPageSize + 1).ToListAsync(ct);
+            return Ok(new { items = rows.Take(ExamPageSize), subjects, hasMore = rows.Count > ExamPageSize });
         });
         exams.MapGet("/{id:guid}", async (string student, Guid id, MistakeDbContext db, CancellationToken ct) =>
             Ok(await ExamAsync(db, student, id, ct)));
-        exams.MapPut("/{id:guid}", SaveExamAsync).WithMetadata(new RequestSizeLimitAttribute(8192));
+        exams.MapPut("/{id:guid}", SaveExamAsync).WithMetadata(new RequestSizeLimitAttribute(ExamRequestBudgetBytes));
         exams.MapPut("/{id:guid}/details", async (string student, Guid id, ExamDetails details, MistakeDbContext db, CancellationToken ct) =>
         {
             if (!details.Valid) throw new ExtractionException("invalid_exam");
@@ -83,7 +113,7 @@ public static partial class ExtractionEndpoints
                     score={details.Score}, max_score={details.MaxScore} WHERE student_id={student} AND id={id}
                 """, ct);
             return count == 1 ? Ok(new { id }) : Error("exam_not_found", 404);
-        }).WithMetadata(new RequestSizeLimitAttribute(2048));
+        }).WithMetadata(new RequestSizeLimitAttribute(ExamDetailsRequestBudgetBytes));
         exams.MapPut("/{id:guid}/score", async (string student, Guid id, ExamScore score, MistakeDbContext db, CancellationToken ct) =>
         {
             if (!score.Valid) throw new ExtractionException("invalid_score");
@@ -91,7 +121,7 @@ public static partial class ExtractionEndpoints
                 UPDATE student_exam SET score={score.Score}, max_score={score.MaxScore} WHERE student_id={student} AND id={id}
                 """, ct);
             return count == 1 ? Ok(new { id }) : Error("exam_not_found", 404);
-        }).WithMetadata(new RequestSizeLimitAttribute(1024));
+        }).WithMetadata(new RequestSizeLimitAttribute(ExamScoreRequestBudgetBytes));
         exams.MapGet("/{id:guid}/pages/{position:int}", async (HttpContext http, string student, Guid id, int position, string? size,
             MistakeDbContext db, ExtractionService service, CancellationToken ct) =>
         {
