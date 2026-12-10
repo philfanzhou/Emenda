@@ -200,6 +200,8 @@ public sealed class ExtractionHttpPostgresTests
         var result = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
         Assert.Equal("Succeeded", result.GetProperty("status").GetString());
         var counts = result.GetProperty("summary");
+        var observed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
+        Assert.Equal(counts.GetProperty("total").GetInt32(), observed.GetProperty("resultTotal").GetInt32());
         await service.DeleteAsync(new("admin", "admin", true), runs[0].GetProperty("id").GetGuid());
         var closed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
         Assert.Equal("Closed", closed.GetProperty("status").GetString());

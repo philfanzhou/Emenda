@@ -68,7 +68,7 @@ public sealed partial class ExtractionService
 
     private static async Task PreserveExamResultAsync(MistakeDbContext db, Emenda.Database.Entities.ExtractionJobEntity job, CancellationToken ct)
     {
-        if (job.Version == 0 || !await db.Database.SqlQuery<int>($"""
+        if (job.Status == "Archived" || job.Version == 0 || !await db.Database.SqlQuery<int>($"""
             SELECT 1 AS "Value" FROM student_exam WHERE student_id={job.StudentId} AND analysis_job={job.Id}
             """).AnyAsync(ct)) return;
         var counts = ExamCounts(await ViewAsync(db, job, null, ct))!;

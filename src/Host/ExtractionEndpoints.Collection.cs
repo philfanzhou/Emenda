@@ -142,6 +142,13 @@ public static partial class ExtractionEndpoints
             var job = await service.GetAsync(Access(http, false), bound, ct);
             if (job.StudentId != student) throw new ExtractionException("invalid_exam_binding", 503);
             var counts = ExtractionService.ExamCounts(job);
+            if (counts != null)
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE student_exam SET result_version={job.Version}, result_total={counts.Total},
+                        result_incorrect={counts.Incorrect}, result_uncertain={counts.Uncertain}
+                    WHERE student_id={student} AND id={id} AND analysis_job={bound}
+                      AND (result_version IS NULL OR result_version < {job.Version})
+                    """, ct);
             return Ok(new { job.Status, summary = counts });
         }
         catch (ExtractionException error) when (error.Status == 404)
