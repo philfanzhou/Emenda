@@ -15,6 +15,12 @@ internal static class StandardOidc
     private const string SignedOutPage = AdminConsoleConstants.ConsolePath + "?authResult=signedOut";
     private const string LogoutHandle = "Emenda.LogoutReturn";
 
+    /// <summary>The lifetime of an admin console session cookie.</summary>
+    private const int SessionLifetimeMinutes = 30;
+
+    /// <summary>The clock skew tolerated when an identity token is validated.</summary>
+    private const int TokenClockSkewSeconds = 30;
+
     public static IServiceCollection Add(IServiceCollection services, AdminConsoleSettings settings)
     {
         var httpCallback = new Uri(settings.RedirectUri).Scheme == Uri.UriSchemeHttp;
@@ -28,10 +34,10 @@ internal static class StandardOidc
                 options.Cookie.Name = AdminConsoleConstants.SessionCookie;
                 options.Cookie.Path = "/admin";
                 options.Cookie.SecurePolicy = cookieSecurity;
-                options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+                options.ExpireTimeSpan = TimeSpan.FromMinutes(SessionLifetimeMinutes);
                 options.SlidingExpiration = false;
-                options.Events.OnRedirectToLogin = context => Status(context.Response, 401);
-                options.Events.OnRedirectToAccessDenied = context => Status(context.Response, 403);
+                options.Events.OnRedirectToLogin = context => Status(context.Response, StatusCodes.Status401Unauthorized);
+                options.Events.OnRedirectToAccessDenied = context => Status(context.Response, StatusCodes.Status403Forbidden);
             })
             .AddOpenIdConnect(Protocol, options =>
             {
@@ -43,7 +49,7 @@ internal static class StandardOidc
                 options.ResponseMode = OpenIdConnectResponseMode.Query;
                 options.UsePkce = true;
                 options.DisableTelemetry = true;
-                options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+                options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(TokenClockSkewSeconds);
                 options.RequireHttpsMetadata = authority.Scheme == Uri.UriSchemeHttps;
                 options.CorrelationCookie.SameSite = SameSiteMode.Lax;
                 options.CorrelationCookie.SecurePolicy = cookieSecurity;
@@ -207,7 +213,8 @@ internal static class StandardOidc
     private static Task Status(HttpResponse response, int status)
     {
         response.StatusCode = status;
-        return response.WriteAsJsonAsync(new { success = false, message = status == 401 ? "请先登录。" : "需要管理员权限。" });
+        return response.WriteAsJsonAsync(new { success = false, message = status == StatusCodes.Status401Unauthorized
+            ? "请先登录。" : "需要管理员权限。" });
     }
 }
 
