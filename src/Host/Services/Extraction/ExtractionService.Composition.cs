@@ -5,6 +5,12 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
+    /// <summary>The most times a picture is redrawn smaller to fit the image byte budget.</summary>
+    private const int MaxByteRetries = 8;
+
+    /// <summary>The share of the planned scale a picture keeps after each byte-budget retry.</summary>
+    private const double ByteRetryScaleFactor = 0.7;
+
     /// <summary>
     /// The question's one stored picture, cut from the originals in region reading order. One region is stored as its
     /// crop; several are stacked (or laid out by the optional rows). No per-region object is written. A picture is
@@ -52,8 +58,8 @@ public sealed partial class ExtractionService
                 return (new(path, image.Width, image.Height, image.Bytes.LongLength, hash), layout.Scale < Rules.MinPictureScale);
             }
             // A PNG over the byte limit within the pixel bounds is unusual (noisy photos); draw it smaller, a few times.
-            if (++byteRetries > 8) throw new ExtractionException("crop_too_large", 413);
-            maxScale = layout.Scale * 0.7;
+            if (++byteRetries > MaxByteRetries) throw new ExtractionException("crop_too_large", 413);
+            maxScale = layout.Scale * ByteRetryScaleFactor;
         }
     }
 
