@@ -230,16 +230,28 @@ public sealed class ExtractionHttpPostgresTests
         var runs = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
             await Data<JsonElement>(await Send(HttpMethod.Post, examPath + "/analysis"))));
         Assert.Equal(runs[0].GetProperty("id").GetGuid(), runs[1].GetProperty("id").GetGuid());
+        // Creating the analysis binds the task and leaves it waiting; only an explicit start queues it.
+        Assert.Equal("AwaitingStart", runs[0].GetProperty("status").GetString());
+        Assert.Equal("AwaitingStart", runs[1].GetProperty("status").GetString());
         Assert.Single(await db.ExtractionJobs.ToListAsync());
         using var scope = factory.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        await service.RunQueuedAsync(default);
+        var waiting = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
+        Assert.Equal("AwaitingStart", waiting.GetProperty("status").GetString());
+        var jobId = runs[0].GetProperty("id").GetGuid();
+        Assert.Equal("Queued", (await Data<ExtractionJobView>(await client.PostAsync($"/api/intake/extractions/{jobId}/start", null))).Status);
+        // A replay after the start returns the started task and never queues a second run.
+        var replay = await Data<JsonElement>(await Send(HttpMethod.Post, examPath + "/analysis"));
+        Assert.Equal(jobId, replay.GetProperty("id").GetGuid());
+        Assert.Equal("Queued", replay.GetProperty("status").GetString());
+        Assert.Single(await db.ExtractionJobs.ToListAsync());
         await service.RunQueuedAsync(default);
         var result = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
         Assert.Equal("Succeeded", result.GetProperty("status").GetString());
         var counts = result.GetProperty("summary");
         var observed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
         Assert.Equal(counts.GetProperty("total").GetInt32(), observed.GetProperty("resultTotal").GetInt32());
-        var jobId = runs[0].GetProperty("id").GetGuid();
         var items = await db.MistakeItems.AsNoTracking().Where(i => i.SourceExamId == examId).ToListAsync();
         Assert.NotEmpty(items);
         var item = items[0];
@@ -252,7 +264,10 @@ public sealed class ExtractionHttpPostgresTests
         (await Send(HttpMethod.Put, otherPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         var otherJob = await Data<JsonElement>(await Send(HttpMethod.Post, otherPath + "/analysis"));
         Assert.NotEqual(jobId, otherJob.GetProperty("id").GetGuid());
-        await service.DeleteAsync(new("admin", "admin", true), otherJob.GetProperty("id").GetGuid());
+        Assert.Equal("AwaitingStart", otherJob.GetProperty("status").GetString());
+        var otherJobId = otherJob.GetProperty("id").GetGuid();
+        Assert.Equal("Queued", (await Data<ExtractionJobView>(await client.PostAsync($"/api/intake/extractions/{otherJobId}/start", null))).Status);
+        await service.DeleteAsync(new("admin", "admin", true), otherJobId);
         var cancelled = await Data<JsonElement>(await Send(HttpMethod.Get, otherPath + "/analysis"));
         Assert.False(cancelled.GetProperty("reviewed").GetBoolean());
         Assert.Equal("Queued", cancelled.GetProperty("statusBeforeDeletion").GetString());
