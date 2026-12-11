@@ -245,6 +245,7 @@ public sealed class ExtractionHttpPostgresTests
         var replay = await Data<JsonElement>(await Send(HttpMethod.Post, examPath + "/analysis"));
         Assert.Equal(jobId, replay.GetProperty("id").GetGuid());
         Assert.Equal("Queued", replay.GetProperty("status").GetString());
+        Assert.Single(await db.ExtractionJobs.ToListAsync());
         await service.RunQueuedAsync(default);
         var result = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
         Assert.Equal("Succeeded", result.GetProperty("status").GetString());
