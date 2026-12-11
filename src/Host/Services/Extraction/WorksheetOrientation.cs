@@ -7,6 +7,24 @@ namespace Emenda.Host.Services.Extraction;
 
 internal static class WorksheetOrientation
 {
+    /// <summary>The OSD output line prefix that carries the detected turn.</summary>
+    private const string RotatePrefix = "Rotate: ";
+
+    /// <summary>The OSD output line prefix that carries the orientation confidence.</summary>
+    private const string ConfidencePrefix = "Orientation confidence: ";
+
+    /// <summary>The lowest OSD confidence margin that is accepted as a usable orientation.</summary>
+    private const double MinimumConfidence = 8;
+
+    /// <summary>The longest edge, in pixels, the sampled page is scaled down to before detection.</summary>
+    private const int SampleEdgeLimit = 2560;
+
+    /// <summary>The seconds one orientation detection may take before it is abandoned.</summary>
+    private const int DetectionTimeoutSeconds = 20;
+
+    /// <summary>The JPEG quality steps tried, in order, until the rotated page fits the image budget.</summary>
+    private static readonly uint[] JpegQualityLadder = { 100, 98, 95, 90, 85, 80, 70 };
+
     // Tesseract's OSD score is a confidence margin, not a probability.
     internal static int ReadTurn(string output)
     {
@@ -14,12 +32,12 @@ internal static class WorksheetOrientation
         double confidence = 0;
         foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
         {
-            if (line.StartsWith("Rotate: ", StringComparison.Ordinal))
-                int.TryParse(line.AsSpan(8), CultureInfo.InvariantCulture, out turn);
-            if (line.StartsWith("Orientation confidence: ", StringComparison.Ordinal))
-                double.TryParse(line.AsSpan(24), CultureInfo.InvariantCulture, out confidence);
+            if (line.StartsWith(RotatePrefix, StringComparison.Ordinal))
+                int.TryParse(line.AsSpan(RotatePrefix.Length), CultureInfo.InvariantCulture, out turn);
+            if (line.StartsWith(ConfidencePrefix, StringComparison.Ordinal))
+                double.TryParse(line.AsSpan(ConfidencePrefix.Length), CultureInfo.InvariantCulture, out confidence);
         }
-        return double.IsFinite(confidence) && confidence >= 8 && turn is 90 or 180 or 270 ? turn : 0;
+        return double.IsFinite(confidence) && confidence >= MinimumConfidence && turn is 90 or 180 or 270 ? turn : 0;
     }
 
     internal static async Task<int> DetectAsync(byte[] original, CancellationToken ct)
@@ -27,11 +45,11 @@ internal static class WorksheetOrientation
         // Intake already validates dimensions and initializes the bounded Magick policy.
         using var sample = new MagickImage(original);
         sample.AutoOrient();
-        sample.Resize(new MagickGeometry(2560, 2560) { Greater = true });
+        sample.Resize(new MagickGeometry(SampleEdgeLimit, SampleEdgeLimit) { Greater = true });
         sample.ColorType = ColorType.Grayscale;
         var png = sample.ToByteArray(MagickFormat.Png);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        deadline.CancelAfter(TimeSpan.FromSeconds(DetectionTimeoutSeconds));
         using var process = new Process { StartInfo = new("tesseract") {
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
             RedirectStandardError = true, CreateNoWindow = true,
@@ -81,7 +99,7 @@ internal static class WorksheetOrientation
         var bytes = page.ToByteArray(MagickFormat.Png);
         if (bytes.Length <= Rules.MaxImageBytes) return (bytes, "image/png");
         // Stay within the existing wire budget for unusually noisy full-resolution pages.
-        foreach (var quality in new uint[] { 100, 98, 95, 90, 85, 80, 70 })
+        foreach (var quality in JpegQualityLadder)
         {
             page.Quality = quality;
             bytes = page.ToByteArray(MagickFormat.Jpeg);
