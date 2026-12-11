@@ -16,6 +16,15 @@ public static class PortalStudentAssertion
     private const string TokenType = "emenda-student-assertion+jwt";
     private const int MaxLifetimeSeconds = 120;
     private const int MaxTokenLength = 4096;
+
+    /// <summary>The smallest accepted RSA key size in bits.</summary>
+    private const int MinRsaKeySizeBits = 2048;
+
+    /// <summary>The shortest accepted student identifier.</summary>
+    private const int MinSubjectLength = 1;
+
+    /// <summary>The longest accepted student identifier.</summary>
+    private const int MaxSubjectLength = 36;
     private static readonly JsonDocumentOptions StrictJson = new() { AllowDuplicateProperties = false };
 
     public static bool TryResolveStudentId(HttpContext http, IConfiguration configuration,
@@ -81,7 +90,7 @@ public static class PortalStudentAssertion
             if (!Convert.TryFromBase64Chars(pem[key.Base64Data], publicKey, out var keyLength) || keyLength != publicKey.Length)
                 return false;
             rsa.ImportSubjectPublicKeyInfo(publicKey, out var consumed);
-            if (consumed != publicKey.Length || rsa.KeySize < 2048) return false;
+            if (consumed != publicKey.Length || rsa.KeySize < MinRsaKeySizeBits) return false;
 
             Span<byte> signingInput = stackalloc byte[lastDot];
             Encoding.ASCII.GetBytes(token.AsSpan(0, lastDot), signingInput);
@@ -104,7 +113,7 @@ public static class PortalStudentAssertion
                 return false;
 
             if (!claims.TryGetProperty("sub", out var subject) || subject.ValueKind != JsonValueKind.String ||
-                subject.GetString() is not { Length: >= 1 and <= 36 } id || !char.IsAsciiLetterOrDigit(id[0]))
+                subject.GetString() is not { Length: >= MinSubjectLength and <= MaxSubjectLength } id || !char.IsAsciiLetterOrDigit(id[0]))
                 return false;
             foreach (var c in id)
                 if (!char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')) return false;
