@@ -38,6 +38,12 @@ public sealed record AdminConsoleSettings(
     string PostLogoutRedirectUri,
     string RequiredRole = "admin")
 {
+    /// <summary>The longest a configured redirect URI may be.</summary>
+    private const int MaxRedirectUriLength = 500;
+
+    /// <summary>The highest character code a configured redirect URI may carry.</summary>
+    private const int MaxUriCharCode = 127;
+
     public IReadOnlyList<string> MissingKeys { get; init; } = [];
     public string RoleClaim { get; init; } = "role";
 
@@ -64,11 +70,13 @@ public sealed record AdminConsoleSettings(
         if (!IsSafeUri(authority, out _)) throw new InvalidOperationException("Emenda:Admin:Oidc:Authority");
         if (!IsSafeUri(redirect, out var redirectUri)
             || redirectUri!.AbsolutePath != AdminConsoleConstants.CallbackPath
-            || redirectUri.AbsoluteUri != redirect || redirect.Length > 500 || redirect.Any(c => c > 127))
+            || redirectUri.AbsoluteUri != redirect || redirect.Length > MaxRedirectUriLength
+            || redirect.Any(c => c > MaxUriCharCode))
             throw new InvalidOperationException("Emenda:Admin:Oidc:RedirectUri");
         if (!IsSafeUri(postLogout, out var postLogoutUri)
             || postLogoutUri!.AbsolutePath != AdminConsoleConstants.LogoutReturnPath
-            || postLogoutUri.AbsoluteUri != postLogout || postLogout.Length > 500 || postLogout.Any(c => c > 127)
+            || postLogoutUri.AbsoluteUri != postLogout || postLogout.Length > MaxRedirectUriLength
+            || postLogout.Any(c => c > MaxUriCharCode)
             || postLogoutUri.GetLeftPart(UriPartial.Authority) != redirectUri.GetLeftPart(UriPartial.Authority))
             throw new InvalidOperationException("Emenda:Admin:Oidc:PostLogoutRedirectUri");
         var requireHttps = configuration["Emenda:Admin:Oidc:Provider"]?.ToLowerInvariant() switch
