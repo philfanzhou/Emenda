@@ -1,5 +1,4 @@
 using Emenda.Domain.Models;
-using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host.Services.Extraction;
@@ -9,9 +8,7 @@ public sealed partial class ExtractionService
     // Cross-caller read: the endpoint must authorize the operator before calling.
     public async Task<ExtractionSummaryPage> ListSummariesAsync(int page = 1, CancellationToken ct = default, string? studentId = null)
     {
-        const int pageSize = 20;
-        const int maxPage = 100000;
-        if (page is < 1 or > maxPage || studentId?.Length > 36) throw new ExtractionException("invalid_request");
+        EnsureValidPage(page, studentId);
         studentId = string.IsNullOrWhiteSpace(studentId) ? null : studentId;
         await using var db = Open();
         // Publication clears reviewed_at when rejecting a non-incorrect projection.
@@ -22,7 +19,7 @@ public sealed partial class ExtractionService
                 FROM extraction_job
                 WHERE ({studentId}::text IS NULL OR student_id = {studentId})
                 ORDER BY created_at DESC, id
-                LIMIT {pageSize + 1} OFFSET {(page - 1) * pageSize}
+                LIMIT {PageSize + 1} OFFSET {(page - 1) * PageSize}
             )
             SELECT j.id AS "Id", j.caller AS "Caller", j.student_id AS "StudentId",
                    j.created_at AS "CreatedAt", j.status AS "Status",
@@ -42,8 +39,8 @@ public sealed partial class ExtractionService
             ORDER BY j.created_at DESC, j.id
             """).ToListAsync(ct);
 
-        var hasMore = rows.Count > pageSize;
-        if (hasMore) rows.RemoveAt(pageSize);
-        return new(rows, hasMore && page < maxPage ? page + 1 : null);
+        var hasMore = rows.Count > PageSize;
+        if (hasMore) rows.RemoveAt(PageSize);
+        return new(rows, hasMore && page < MaxPage ? page + 1 : null);
     }
 }
