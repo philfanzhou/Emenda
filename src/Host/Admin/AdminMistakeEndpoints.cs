@@ -50,7 +50,9 @@ internal static class AdminMistakeEndpoints
             .Select(i => new { i.Id, i.StudentId, i.Subject, i.ReviewStatus, i.CreatedAt, i.SourceKind, i.Content })
             .ToListAsync(ct);
         var items = rows.Take(size).Select(i => new { i.Id, i.StudentId, i.Subject, i.ReviewStatus, i.CreatedAt, i.SourceKind,
-            statement = i.SourceKind == MistakeSourceKinds.Extraction && i.ReviewStatus is not (1 or 2) ? null : Preview(i.Content) });
+            statement = i.SourceKind == MistakeSourceKinds.Extraction &&
+                i.ReviewStatus is not ((int)ReviewStatus.PendingReview or (int)ReviewStatus.Confirmed)
+                    ? null : Preview(i.Content) });
         return Results.Ok(new { success = true, data = new { items, nextPage = rows.Count > size && current < 100000 ? current + 1 : (int?)null } });
     }
 
