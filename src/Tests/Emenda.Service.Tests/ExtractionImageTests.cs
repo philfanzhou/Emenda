@@ -1,4 +1,5 @@
 using Emenda.Common.Oss;
+using Emenda.TestFixtures;
 
 namespace Emenda.Service.Tests;
 
@@ -24,7 +25,7 @@ public sealed class ExtractionImageTests
 
     private static byte[] Page(ImageMagick.IMagickColor<byte> color, int width, int height)
     {
-        using var image = new ImageMagick.MagickImage(color, (uint)width, (uint)height);
+        using var image = RasterFixture.Solid(color, width, height);
         return image.ToByteArray(ImageMagick.MagickFormat.Png);
     }
 
@@ -73,6 +74,22 @@ public sealed class ExtractionImageTests
         Assert.Equal("#0000FF", pixels.GetPixel(0, 0).ToColor()!.ToHexString());
         Assert.Equal("#FFFFFF", pixels.GetPixel(3, 0).ToColor()!.ToHexString());
         Assert.Equal("#FF0000", pixels.GetPixel(19, 1).ToColor()!.ToHexString());
+    }
+
+    [Fact]
+    public void CrossPageCompositionFlattensTransparentRegionsOntoWhite()
+    {
+        // Pre-encoded PNG so fixture creation does not initialize ImageMagick before the decoder policy.
+        var part = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGNgYPj//z8DAwMADvoC/n68pVoAAAAASUVORK5CYII=");
+        var layout = QuestionImage.Plan([(2, 1), (2, 1)], [[0], [1]]);
+        var result = QuestionImage.Compose([part, part], layout);
+        using var image = new ImageMagick.MagickImage(result.Bytes);
+        Assert.Equal((2u, 18u), (image.Width, image.Height));
+        using var pixels = image.GetPixels();
+        Assert.Equal("#0000FF", pixels.GetPixel(0, 0).ToColor()!.ToHexString());
+        Assert.Equal("#FFFFFF", pixels.GetPixel(1, 0).ToColor()!.ToHexString());
+        Assert.Equal("#FFFFFF", pixels.GetPixel(0, 1).ToColor()!.ToHexString());
+        Assert.Equal("#0000FF", pixels.GetPixel(0, 17).ToColor()!.ToHexString());
     }
 
     [Fact]
