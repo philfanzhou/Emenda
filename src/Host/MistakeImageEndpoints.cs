@@ -17,6 +17,9 @@ public static class MistakeImageEndpoints
 {
     private const int MaxLegacyBytes = 15 * 1024 * 1024;
 
+    /// <summary>The chunk size a legacy mistake image is read in.</summary>
+    private const int ReadBufferBytes = 81920;
+
     public static WebApplication MapMistakeImageEndpoints(this WebApplication app)
     {
         app.MapGet("/api/mistakes/{id:guid}/images/{index:int}", ReadImageAsync);
@@ -74,7 +77,7 @@ public static class MistakeImageEndpoints
     {
         await using var stream = await oss.DownloadAsync(path).WaitAsync(ct);
         using var memory = new MemoryStream();
-        var buffer = new byte[81920];
+        var buffer = new byte[ReadBufferBytes];
         int count;
         while ((count = await stream.ReadAsync(buffer, ct)) > 0)
         {

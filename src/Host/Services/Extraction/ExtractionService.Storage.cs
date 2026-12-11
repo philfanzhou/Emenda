@@ -6,6 +6,9 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
+    /// <summary>The chunk size a stored object is read in.</summary>
+    private const int ReadBufferBytes = 81920;
+
     private async Task<byte[]> ReadObjectAsync(string path, int limit, CancellationToken ct)
     {
         var pending = oss.DownloadAsync(path);
@@ -20,7 +23,7 @@ public sealed partial class ExtractionService
         {
             if (stream.CanSeek && stream.Length > limit) throw new ExtractionException("image_too_large", 503);
             using var memory = new MemoryStream();
-            var buffer = new byte[81920];
+            var buffer = new byte[ReadBufferBytes];
             while (true)
             {
                 var count = await stream.ReadAsync(buffer, ct);
