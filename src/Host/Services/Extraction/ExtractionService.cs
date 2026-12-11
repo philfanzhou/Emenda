@@ -15,6 +15,25 @@ public sealed partial class ExtractionService(
     private const string AdministratorOwner = "admin:";
     private static string Owner(ExtractionAccess access) => access.Administrator ? AdministratorOwner : "caller:" + access.Caller;
 
+    /// <summary>The lowest page number a listing request may carry.</summary>
+    private const int MinPage = 1;
+
+    /// <summary>The highest page number a listing request may carry.</summary>
+    private const int MaxPage = 100000;
+
+    /// <summary>The longest student identifier a listing request may filter by.</summary>
+    private const int MaxStudentIdLength = 36;
+
+    /// <summary>The number of rows one listing page carries.</summary>
+    private const int PageSize = 20;
+
+    /// <summary>Rejects a page number or student identifier outside the accepted bounds.</summary>
+    private static void EnsureValidPage(int page, string? studentId)
+    {
+        if (page is < MinPage or > MaxPage || studentId?.Length > MaxStudentIdLength)
+            throw new ExtractionException("invalid_request");
+    }
+
     private MistakeDbContext Open() => new(databaseOptions);
     private static Task LockAsync(MistakeDbContext db, string key, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({Payload.LockKey(key)})", ct);
@@ -205,13 +224,13 @@ public sealed partial class ExtractionService(
 
     public async Task<List<ExtractionJobView>> ListAsync(ExtractionAccess access, string? studentId, int page = 1, CancellationToken ct = default)
     {
-        if (page is < 1 or > 100000 || studentId?.Length > 36) throw new ExtractionException("invalid_request");
+        EnsureValidPage(page, studentId);
         await using var db = Open();
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var owner = Owner(access);
         var query = db.ExtractionJobs.Where(j => access.Administrator || (j.Caller == owner && j.Status != "Archived"));
         if (!string.IsNullOrWhiteSpace(studentId)) query = query.Where(j => j.StudentId == studentId);
-        var jobs = await query.OrderByDescending(j => j.CreatedAt).ThenBy(j => j.Id).Skip((page - 1) * 20).Take(20).ToListAsync(ct);
+        var jobs = await query.OrderByDescending(j => j.CreatedAt).ThenBy(j => j.Id).Skip((page - 1) * PageSize).Take(PageSize).ToListAsync(ct);
         var views = new List<ExtractionJobView>();
         foreach (var job in jobs) views.Add(await ViewAsync(db, job, null, ct));
         return views;
