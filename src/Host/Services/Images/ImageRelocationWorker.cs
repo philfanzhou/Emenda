@@ -35,6 +35,7 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
             """).ToListAsync(ct);
         if (rows.Count == 0) return false;
         var row = rows[0];
+        var cleanupOnly = row.Handle.StartsWith(FlatExamImages.CleanupPrefix, StringComparison.Ordinal);
         var source = row.Source ?? throw new InvalidDataException("Missing migration source.");
         try
         {
@@ -56,19 +57,23 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
                         next_attempt=CASE WHEN retire THEN clock_timestamp() ELSE NULL END WHERE handle={row.Handle}
                     """, ct);
             }
-            else if (await LayoutObjectStore.Locations(db).AnyAsync(l => l.Source == source && !l.Ready, ct))
+            else if (await LayoutObjectStore.Locations(db).AnyAsync(l => !l.Ready && (l.Source == source ||
+                (cleanupOnly && l.Target == row.Target)), ct))
                 await DelayAsync(db, row.Handle, ct);
             else
             {
                 if (!row.Retire || source == row.Target ||
                     !(source.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal) ||
                       source.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) ||
-                      source.StartsWith(ImageLayout.Pending, StringComparison.Ordinal)))
+                      source.StartsWith(ImageLayout.Pending, StringComparison.Ordinal) ||
+                      (cleanupOnly && ImageLayout.FlatExamPage(source) == row.Target)))
                     throw new InvalidDataException("Unexpected retirement scope.");
                 // Another exam/receipt may have adopted the same physical address while this row was pending.
                 var stillOwned = await LayoutObjectStore.Locations(db).AnyAsync(l => l.Target == source, ct);
                 if (!stillOwned && !await objects.PurgeImageFamilyAsync(source)) throw new IOException("Old image retirement failed.");
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                if (cleanupOnly)
+                    await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM image_location WHERE handle={row.Handle}", ct);
+                else await db.Database.ExecuteSqlInterpolatedAsync($"""
                     UPDATE image_location SET source=NULL,next_attempt=NULL WHERE handle={row.Handle}
                     """, ct);
             }

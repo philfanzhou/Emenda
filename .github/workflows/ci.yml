@@ -69,7 +69,7 @@ jobs:
         run: >-
           dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
           --configuration Release --no-build
-          --filter "FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+          --filter "FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
 
       - name: Service tests without PostgreSQL
         run: >-

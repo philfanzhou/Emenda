@@ -95,7 +95,7 @@ public sealed class BackupRestorePostgresTests
                 SELECT count(*) FROM image_location l CROSS JOIN student_exam e
                 JOIN worksheet_page p ON p.student_id=e.student_id AND p.id=ANY(e.pages)
                 WHERE e.id='{exam}' AND e.pages=ARRAY['{page}'::uuid] AND l.digest=p.sha256
-                    AND l.source LIKE 'mistakes/worksheets/%' AND l.target LIKE '%/{exam:N}/pages/{page:N}.png'
+                    AND l.source LIKE 'mistakes/worksheets/%' AND l.target LIKE '%/{exam:N}/{page:N}.png'
                     AND NOT l.ready AND l.retire AND l.next_attempt IS NOT NULL
                 """;
             Assert.Equal("2", await drill.ScalarAsync(restored, pending));

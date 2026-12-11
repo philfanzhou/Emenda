@@ -59,6 +59,7 @@ public static partial class DatabaseInitializer
         WorksheetArchive.MigrationId,
         OptionalExamDetails.MigrationId,
         ImageLayoutMigration.MigrationId,
+        FlatExamImages.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;

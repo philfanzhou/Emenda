@@ -4,11 +4,11 @@
 
 ## 图片种类
 
-下表是 schema v38 的对象存储键。接口和历史任务清单中保留的逻辑路径由 Emenda 解析到实际文件。
+下表是 schema v39 的对象存储键。接口和历史任务清单中保留的逻辑路径由 Emenda 解析到实际文件。
 
 | 图片 | 存储键 | 归属 |
 |---|---|---|
-| 试卷页 | `emenda/exam-papers/{学生键}/{试卷ID前两位}/{试卷ID}/pages/{页ID}.{jpg,png}` | 每套试卷独立保存。页序记录在 `student_exam.pages` |
+| 试卷页 | `emenda/exam-papers/{学生键}/{试卷ID前两位}/{试卷ID}/{页ID}.{jpg,png}` | 每套试卷独立保存。页序记录在 `student_exam.pages` |
 | 任务专属原图、旋转副本 | `emenda/analysis-jobs/{任务ID}/originals/{图ID}.{jpg,png}` | 分析任务 |
 | 任务补图 | `emenda/analysis-jobs/{任务ID}/supplements/{补图ID}/{图ID}.{jpg,png}` | 分析任务 |
 | 错题图 | `emenda/mistake-images/{学生键}/{错题图ID}/original.png` | 通过错题或修订引用保留。历史图片沿用入库格式 |

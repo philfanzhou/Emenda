@@ -25,6 +25,8 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     private async Task<string> ResolveAsync(string handle, bool write)
     {
         ImageLayout.Variant(handle, out var parents, out var size);
+        if (handle.StartsWith("emenda/exam-papers/", StringComparison.Ordinal))
+            parents = parents.Select(ImageLayout.FlatExamPage).ToArray();
         await using var db = new MistakeDbContext(options);
         var row = await Locations(db).Where(l => parents.Contains(l.Handle)).OrderBy(l => l.Handle).FirstOrDefaultAsync();
         if (row == null) return ImageLayout.DefaultKey(handle);
@@ -37,7 +39,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     {
         var path = await ResolveAsync(handle, false);
         try { return await read(path); }
-        catch (Exception) when (path != handle || handle.StartsWith("mistakes/", StringComparison.Ordinal))
+        catch (Exception)
         {
             var current = await ResolveAsync(handle, false);
             if (current == path) throw;
