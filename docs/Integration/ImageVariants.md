@@ -4,12 +4,17 @@
 
 ## 图片种类
 
-| 种类 | 对象路径 | 生命周期 | 读取入口 |
-|---|---|---|---|
-| 旧错题图 | `mistakes/yyyy/...` | 随错题 | `POST /api/mistakes/presigned-url`、`GET /api/mistakes/{id}/images/{index}` |
-| 切题原图 | `mistakes/extractions/{job}/originals/{source}.{jpg,png}` | 随任务长期保留；管理员/运维删除任务后回收 | `GET /api/intake/extractions/{id}/sources/{sourceId}` |
-| 补图原图 | `mistakes/extractions/{job}/supplements/{s}/originals/...` | 接受后同原图；未接受的由回收队列清理 | 同上（接受后成为任务原图） |
-| 当前错题裁图 | `mistakes/extractions/{job}/versions/{request}/{region}-{sha256}.png` | 当前错题及撤回记录引用的裁图保留。显式删除任务后，已确认错题的裁图仍可读取，其余无引用文件回收 | `GET .../questions/{questionId}/images/{version}/{index}`、删除任务后 `GET .../retained/{itemId}/images/{index}`、`GET /api/mistakes/{id}/images/{index}` |
+下表是 schema v38 的对象存储键。接口和历史任务清单中保留的逻辑路径由 Emenda 解析到实际文件。
+
+| 图片 | 存储键 | 归属 |
+|---|---|---|
+| 试卷页 | `emenda/exam-papers/{学生键}/{试卷ID前两位}/{试卷ID}/pages/{页ID}.{jpg,png}` | 每套试卷独立保存。页序记录在 `student_exam.pages` |
+| 任务专属原图、旋转副本 | `emenda/analysis-jobs/{任务ID}/originals/{图ID}.{jpg,png}` | 分析任务 |
+| 任务补图 | `emenda/analysis-jobs/{任务ID}/supplements/{补图ID}/{图ID}.{jpg,png}` | 分析任务 |
+| 错题图 | `emenda/mistake-images/{学生键}/{错题图ID}/original.png` | 通过错题或修订引用保留。历史图片沿用入库格式 |
+| 尚未归档的上传回执 | `emenda/pending-pages/{学生键}/{SHA256}.{jpg,png}` | 可用于重试、归档或提交分析；唯一持有它的任务被删除时，仍可重用上传回执 |
+
+三档 JPEG 缩略图与各自原图同目录。试卷 ID、页 ID 和错题图 ID 均使用无连字符的标识。运行中使用的私有旧题托管桶保留独立的访问边界，详见[升级说明](../database/migrations.md#20261211070000_imagelayout)。
 
 后台任务详情的“撤回记录”按撤回前的顺序展示裁图，使用管理员图片接口 `GET /admin/api/extractions/{id}/withdrawals/{key}/images/{index}`。
 

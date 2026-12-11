@@ -2,6 +2,12 @@ using ImageMagick;
 
 namespace Emenda.Common.Oss;
 
+// Some stores maintain stable historical handles independently of physical parent keys.
+public interface IImageVariantParent
+{
+    Task<string> GetVariantParentAsync(string handle, CancellationToken ct);
+}
+
 /// <summary>
 /// The single definition of display variants for every stored mistake image: legacy uploads and
 /// extraction originals/supplements/crops all use the same sizes, rendering and object names.
@@ -100,6 +106,7 @@ public static class ImageVariants
     /// <summary>True when every variant of the parent is already stored.</summary>
     public static async Task<bool> AllExistAsync(IOssService oss, string parentPath, CancellationToken ct = default)
     {
+        if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
         foreach (var (size, _) in Sizes)
             if (!await oss.ObjectExistsOrThrowAsync(PathFor(parentPath, size), ct)) return false;
         return true;
@@ -112,6 +119,7 @@ public static class ImageVariants
     public static async Task<(bool Stored, Dictionary<string, byte[]> Variants)> StoreAsync(
         IOssService oss, string parentPath, byte[] parentBytes, CancellationToken ct = default)
     {
+        if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
         var variants = Render(parentBytes);
         return (await StoreRenderedAsync(oss, parentPath, variants, ct), variants);
     }
@@ -119,15 +127,16 @@ public static class ImageVariants
     private static async Task<bool> StoreRenderedAsync(IOssService oss, string parentPath,
         Dictionary<string, byte[]> variants, CancellationToken ct)
     {
-        if (!parentPath.StartsWith("mistakes/", StringComparison.Ordinal) || ThumbnailHelper.IsThumbnailPath(parentPath))
+        var emenda = parentPath.StartsWith("emenda/", StringComparison.Ordinal);
+        if ((!emenda && !parentPath.StartsWith("mistakes/", StringComparison.Ordinal)) || ThumbnailHelper.IsThumbnailPath(parentPath))
             throw new ArgumentException("Only stored mistake originals have variants.", nameof(parentPath));
         foreach (var (size, bytes) in variants)
         {
             ct.ThrowIfCancellationRequested();
             var path = PathFor(parentPath, size);
             var split = path.LastIndexOf('/');
-            var actual = await oss.UploadAsync(bytes, path[(split + 1)..], ContentType, OssBucket.Mistakes,
-                path["mistakes/".Length..split]);
+            var actual = await oss.UploadAsync(bytes, path[(split + 1)..], ContentType, emenda ? OssBucket.Emenda : OssBucket.Mistakes,
+                path[(path.IndexOf('/') + 1)..split]);
             if (actual != path) throw new InvalidOperationException("Image variant was stored under an unexpected path.");
         }
         // Re-check after the writes: a concurrent delete removes the parent before its variants.
@@ -145,6 +154,7 @@ public static class ImageVariants
     {
         if (Normalize(size) is not { } normalized || normalized == Full)
             throw new ArgumentException("A variant size is required.", nameof(size));
+        if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
         if (await TryReadAsync(oss, parentPath, normalized, ct) is { } cached) return cached;
         var variants = Render(await verifiedParent(ct));
         try { await StoreRenderedAsync(oss, parentPath, variants, ct); }

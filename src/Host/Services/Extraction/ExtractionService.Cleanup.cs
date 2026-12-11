@@ -54,7 +54,11 @@ public sealed partial class ExtractionService
     {
         // Commit the cleanup intent before a PUT; an interrupted publisher cannot leave an untracked object.
         await using var db = Open();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (path.Contains("/versions/", StringComparison.Ordinal))
+            await Images.ImageLayout.RegisterCropAsync(db, jobId, path, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO extraction_object(path,job_id,pending,legacy,attempts,next_attempt) VALUES ({path},{jobId},true,false,0,clock_timestamp()) ON CONFLICT(path) DO NOTHING", ct);
+        await tx.CommitAsync(ct);
     }
 
     public async Task RunCleanupAsync(CancellationToken ct = default)

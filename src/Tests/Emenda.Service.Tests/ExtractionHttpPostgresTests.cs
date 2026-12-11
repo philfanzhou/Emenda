@@ -356,9 +356,11 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal("Succeeded", started.Status);
         Assert.Equal(1, started.Attempt);
 
-        var automatic = await Data<JsonElement>(await Submit("", DistinctPng(8)));
+        var automaticBytes = DistinctPng(8);
+        var manualBytes = DistinctPng(9);
+        var automatic = await Data<JsonElement>(await Submit("", automaticBytes));
         Assert.Equal("Queued", automatic.GetProperty("status").GetString());
-        var staging = (await Data<JsonElement>(await Submit("?start=manual", DistinctPng(9)))).GetProperty("id").GetGuid();
+        var staging = (await Data<JsonElement>(await Submit("?start=manual", manualBytes))).GetProperty("id").GetGuid();
         await using (var db = database.CreateContext())
             await db.ExtractionJobs.Where(j => j.Id == staging).ExecuteUpdateAsync(set => set.SetProperty(j => j.Status, "Staging"));
         using var early = await client.PostAsync($"/api/intake/extractions/{staging}/start", null);
@@ -366,13 +368,13 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal("start_not_available", (await early.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
 
         // Resuming an interrupted upload keeps the start mode chosen when the job was created.
-        var resumedManual = await Data<JsonElement>(await Submit("", DistinctPng(9)));
+        var resumedManual = await Data<JsonElement>(await Submit("", manualBytes));
         Assert.Equal(staging, resumedManual.GetProperty("id").GetGuid());
         Assert.Equal("AwaitingStart", resumedManual.GetProperty("status").GetString());
         var automaticId = automatic.GetProperty("id").GetGuid();
         await using (var db = database.CreateContext())
             await db.ExtractionJobs.Where(j => j.Id == automaticId).ExecuteUpdateAsync(set => set.SetProperty(j => j.Status, "Staging"));
-        var resumedAutomatic = await Data<JsonElement>(await Submit("?start=manual", DistinctPng(8)));
+        var resumedAutomatic = await Data<JsonElement>(await Submit("?start=manual", automaticBytes));
         Assert.Equal(automaticId, resumedAutomatic.GetProperty("id").GetGuid());
         Assert.Equal("Queued", resumedAutomatic.GetProperty("status").GetString());
     }
@@ -591,8 +593,8 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
             services.RemoveAll<DbContextOptions<MistakeDbContext>>();
             services.RemoveAll<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration<MistakeDbContext>>();
             services.AddDbContext<MistakeDbContext>(options => options.UseNpgsql(_connection));
-            services.RemoveAll<IOssService>();
-            services.AddSingleton<IOssService>(new LocalFileOssService(Path.Combine(_root, "oss")));
+            services.RemoveAll<IImageObjectStore>();
+            services.AddSingleton<IImageObjectStore>(new LocalFileOssService(Path.Combine(_root, "oss")));
             services.RemoveAll<IQuestionAnalysisClient>();
             services.AddSingleton<IQuestionAnalysisClient>(_analyzer ?? new ControlledAnalysis());
             services.RemoveAll<ILayoutDetectionClient>();

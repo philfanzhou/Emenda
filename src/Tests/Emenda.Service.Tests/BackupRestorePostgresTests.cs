@@ -54,7 +54,20 @@ public sealed class BackupRestorePostgresTests
     {
         await using var drill = await Drill.CreateAsync();
         await using var source = drill.Context(drill.Source);
-        await source.GetService<IMigrator>().MigrateAsync(targetVersion ? null : Initial);
+        var page = Guid.NewGuid();
+        var exam = Guid.NewGuid();
+        if (targetVersion)
+        {
+            await source.GetService<IMigrator>().MigrateAsync("20261210030000_OptionalExamDetails");
+            await drill.ExecuteAsync(drill.Source, $"""
+                INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height)
+                VALUES('student-A','{page}',repeat('a',64),'image/png',32,1,1);
+                INSERT INTO student_exam(student_id,id,pages,admission_hash)
+                VALUES('student-A','{exam}',ARRAY['{page}'::uuid],'restored');
+                """);
+            await source.GetService<IMigrator>().MigrateAsync();
+        }
+        else await source.GetService<IMigrator>().MigrateAsync(Initial);
         await SeedAsync(drill, targetVersion);
         var before = await drill.ManifestAsync(drill.Source);
         var file = await drill.DumpAsync();
@@ -76,9 +89,20 @@ public sealed class BackupRestorePostgresTests
         }
         else
         {
+            // An online DB backup can contain an unfinished relocation. The restore must
+            // preserve both the ordered exam pages and the addresses needed to resume it.
+            var pending = $"""
+                SELECT count(*) FROM image_location l CROSS JOIN student_exam e
+                JOIN worksheet_page p ON p.student_id=e.student_id AND p.id=ANY(e.pages)
+                WHERE e.id='{exam}' AND e.pages=ARRAY['{page}'::uuid] AND l.digest=p.sha256
+                    AND l.source LIKE 'mistakes/worksheets/%' AND l.target LIKE '%/{exam:N}/pages/{page:N}.png'
+                    AND NOT l.ready AND l.retire AND l.next_attempt IS NOT NULL
+                """;
+            Assert.Equal("2", await drill.ScalarAsync(restored, pending));
             await DatabaseInitializer.InitializeAsync(restoredContext, NullLoggerFactory.Instance);
             await DatabaseInitializer.InitializeAsync(restoredContext, NullLoggerFactory.Instance);
             Assert.Equal(before, await drill.ManifestAsync(restored));
+            Assert.Equal("2", await drill.ScalarAsync(restored, pending));
         }
 
         // A second independent restore proves that the dump remains usable after the first run.

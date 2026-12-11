@@ -1,7 +1,7 @@
 namespace Emenda.Common.Oss;
 
 /// <summary>File-system IOssService for tests (moved from the removed Local runtime mode).</summary>
-public class LocalFileOssService : IOssService
+public class LocalFileOssService : IImageObjectStore
 {
     private readonly string _rootPath;
 
@@ -145,6 +145,10 @@ public class LocalFileOssService : IOssService
     public Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId) =>
         ListObjectsAsync($"mistakes/extractions/{jobId:N}/");
 
+    public Task<List<OssObjectInfo>> ListAnalysisObjectsAsync(Guid id) => ListObjectsAsync($"emenda/analysis-jobs/{id:N}/");
+    public Task<List<OssObjectInfo>> ListMistakeImageAsync(string original) => ListObjectsAsync(original[..(original.LastIndexOf('/') + 1)]);
+    public Task<bool> PurgeImageFamilyAsync(string path) => DeleteDerivedAsync(path);
+
     private string GetFullPath(string objectPath)
     {
         var normalized = objectPath.Replace('\\', '/').TrimStart('/');
@@ -157,6 +161,7 @@ public class LocalFileOssService : IOssService
         OssBucket.Mistakes => "mistakes",
         OssBucket.Questions => "questions",
         OssBucket.Documents => "documents",
+        OssBucket.Emenda => "emenda",
         _ => "others"
     };
 
