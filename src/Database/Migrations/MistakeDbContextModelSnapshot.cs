@@ -64,6 +64,8 @@ namespace Emenda.Database.Migrations
                     b.Property<string>("FinalRemoval").HasColumnType("jsonb").HasColumnName("final_removal");
                     b.Property<string>("AdmissionHash").IsRequired().HasMaxLength(64)
                         .HasColumnType("character varying(64)").HasColumnName("admission_hash");
+                    b.Property<string>("StatusBeforeDeletion").HasColumnType("text").HasColumnName("status_before_deletion");
+
                     b.Property<string>("SourceBindingHash").IsRequired().HasMaxLength(64)
                         .HasColumnType("character varying(64)").HasColumnName("source_binding_hash");
                     b.Property<string>("OwnerHash").IsRequired().HasMaxLength(64)
@@ -470,6 +472,8 @@ namespace Emenda.Database.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("source_regions");
 
+                    b.Property<Guid?>("SourceExamId").HasColumnType("uuid").HasColumnName("source_exam_id");
+
                     b.Property<string>("SourceUploadId")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -498,6 +502,8 @@ namespace Emenda.Database.Migrations
                     b.HasIndex("ReviewStatus");
 
                     b.HasIndex("SourceUploadId");
+
+                    b.HasIndex("StudentId", "SourceExamId").HasDatabaseName("mistake_item_source_exam_idx");
 
                     b.HasIndex("StudentId");
 

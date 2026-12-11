@@ -1,7 +1,10 @@
 namespace Emenda.Domain.Models;
 
+public sealed record MistakeExamSource(Guid Id, string? Title);
+
 public class MistakeItemModel
 {
+    public MistakeExamSource? SourceExam { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string StudentId { get; set; } = string.Empty;
     public int Subject { get; set; }

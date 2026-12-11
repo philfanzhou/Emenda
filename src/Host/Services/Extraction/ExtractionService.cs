@@ -73,6 +73,7 @@ public sealed partial class ExtractionService(
 
     // The images-only route keeps the start mode chosen at creation in its internal source key, so a replay that
     // resumes a Staging upload cannot change it. The colon keeps these keys outside the caller-supplied alphabet.
+    private const string ExamKeyPrefix = "images-manual:exam:";
     private const string ManualImagesKeyPrefix = "images-manual:";
     private static string ImagesSourceKey(Guid jobId, bool manualStart, bool references) => (manualStart ? ManualImagesKeyPrefix : "images:") + (references ? "pages:" : "") + jobId.ToString("N");
     private static bool StartsManually(ExtractionJobEntity job) => job.SourceKey.StartsWith(ManualImagesKeyPrefix, StringComparison.Ordinal);
@@ -105,7 +106,8 @@ public sealed partial class ExtractionService(
         if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
         await using var db = Open();
         var pages = await ResolvePagesAsync(db, studentId, ids, ct);
-        return await SubmitCoreAsync(access, studentId, null, null, [], manualStart, ct, pages, exam);
+        var sourceKey = exam is Guid id ? ExamKeyPrefix + Payload.Identity($"{studentId}:{id:N}").ToString("N") : null;
+        return await SubmitCoreAsync(access, studentId, null, sourceKey, [], manualStart, ct, pages, exam);
     }
 
     private async Task<ExtractionJobView> SubmitCoreAsync(ExtractionAccess access, string studentId, int? grade,
@@ -139,7 +141,7 @@ public sealed partial class ExtractionService(
             }
             var existing = suppliedSourceKey is null
                 ? await db.ExtractionJobs.Where(j => j.Caller == owner && j.StudentId == studentId && j.Status != "Archived" &&
-                    (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
+                    !j.SourceKey.StartsWith(ExamKeyPrefix) && (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
                     .OrderBy(j => j.CreatedAt).ThenBy(j => j.Id).FirstOrDefaultAsync(ct)
                 : await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Caller == owner && j.SourceKey == suppliedSourceKey, ct);
             if (existing is not null)
@@ -181,6 +183,14 @@ public sealed partial class ExtractionService(
                 db.ExtractionObjects.AddRange(originals.Where(s => IsJobObjectPath(jobId, s.Path)).Select(s => new ExtractionObjectEntity
                     { JobId = jobId, Path = s.Path, Pending = true, NextAttempt = now }));
                 await db.SaveChangesAsync(ct);
+                if (exam is Guid examId)
+                {
+                    var bound = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        UPDATE student_exam SET analysis_job={jobId}
+                        WHERE student_id={studentId} AND id={examId} AND analysis_job IS NULL
+                        """, ct);
+                    if (bound != 1) throw new ExtractionException("analysis_binding_changed", 409);
+                }
             }
             await tx.CommitAsync(ct);
         }

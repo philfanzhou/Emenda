@@ -9,5 +9,5 @@ public interface IMistakeItemRepository
 
     Task<bool> DeleteAsync(Guid id, CancellationToken ct = default);
     Task<List<MistakeItemModel>> GetBySourceUploadIdAsync(string sourceUploadId);
-    Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(string studentId, int subject, int grade, int reviewStatus, int page, int size);
+    Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null);
 }

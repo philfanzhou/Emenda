@@ -45,7 +45,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         // removes conversation mistakes.
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(23, upgraded.FromVersion);
-        Assert.Equal(39, upgraded.ToVersion);
+        Assert.Equal(40, upgraded.ToVersion);
         Assert.Equal(updatedAt, await UpdatedAtAsync(db, conversation.Id));
 
         using (var row = await ReadAsync(db, extraction.Id))

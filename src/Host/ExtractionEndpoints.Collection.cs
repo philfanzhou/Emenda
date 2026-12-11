@@ -165,13 +165,13 @@ public static partial class ExtractionEndpoints
         var access = Access(http, false);
         var exam = await ExamAsync(db, student, id, ct);
         var jobId = exam.AnalysisJob;
-        if (!jobId.HasValue)
+        if (!jobId.HasValue || await db.ExtractionJobs.AnyAsync(j => j.Id == jobId && j.Status == "Staging", ct))
         {
             var pages = await db.Database.SqlQuery<Guid[]>($"""
                 SELECT pages AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
                 """).SingleAsync(ct);
             var admitted = await service.SubmitPagesAsync(access, student, pages, true, ct, id);
-            jobId = await ExtractionService.BindExamJobAsync(db, student, id, admitted.Id, ct);
+            jobId = admitted.Id;
         }
         var job = await service.StartAsync(access, jobId.Value, ct);
         return Ok(new { job.Id, job.Status });
@@ -199,7 +199,13 @@ public static partial class ExtractionEndpoints
         catch (ExtractionException error) when (error.Status == 404)
         {
             exam = await ExamAsync(db, student, id, ct);
-            return Ok(new { status = "Closed", summary = exam.ResultTotal.HasValue
+            var caller = "caller:" + Access(http, false).Caller;
+            var owner = Payload.HashJson(caller);
+            var prior = await db.ExtractionDeletions.Where(d => d.JobId == bound && d.OwnerHash == owner)
+                .Select(d => d.StatusBeforeDeletion).SingleOrDefaultAsync(ct);
+            var archived = prior == null && await db.ExtractionJobs.AnyAsync(j => j.Id == bound &&
+                j.StudentId == student && j.Caller == caller && j.Status == "Archived", ct);
+            return Ok(new { status = "Closed", statusBeforeDeletion = prior, reviewed = archived ? true : prior is null ? (bool?)null : prior == "Archived", summary = exam.ResultTotal.HasValue
                 ? new { total = exam.ResultTotal, incorrect = exam.ResultIncorrect, uncertain = exam.ResultUncertain } : null });
         }
     }

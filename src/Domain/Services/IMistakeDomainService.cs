@@ -6,7 +6,7 @@ public interface IMistakeDomainService
 {
     Task<MistakeItemModel?> GetMistakeItemAsync(Guid id);
     Task<List<MistakeItemModel>> GetMistakeItemsByUploadAsync(string sourceUploadId);
-    Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(string studentId, int subject, int grade, int reviewStatus, int page, int size);
+    Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null);
 
     Task<MistakeItemModel?> ReviewMistakeItemAsync(Guid id, int reviewStatus, string? reviewerId, string? rootCause, int? grade = null, int? subject = null);
     Task<bool> DeleteMistakeItemAsync(Guid id);

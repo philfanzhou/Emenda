@@ -15,6 +15,7 @@ public static partial class MistakeHttpEndpoints
     {
         var dto = new MistakeItemDto
         {
+            SourceExam = item.SourceExam,
             Id = item.Id.ToString(),
             StudentId = item.StudentId ?? string.Empty,
             Subject = item.Subject,

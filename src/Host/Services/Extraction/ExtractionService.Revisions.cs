@@ -123,6 +123,11 @@ public sealed partial class ExtractionService
         var itemIds = current.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
         var items = await db.MistakeItems.FromSqlInterpolated(
             $"SELECT * FROM mistake_item WHERE id = ANY({itemIds}) ORDER BY id FOR UPDATE").ToDictionaryAsync(i => i.Id, ct);
+        // Historical jobs shared by multiple archives have no unique source exam.
+        var examId = await db.Database.SqlQuery<Guid?>($"""
+            SELECT CASE WHEN count(*) = 1 THEN (array_agg(id))[1] END AS "Value"
+            FROM student_exam WHERE student_id={job.StudentId} AND analysis_job={job.Id}
+            """).SingleAsync(ct);
         var published = new List<ExtractionQuestionView>();
         foreach (var proposed in snapshot.Questions)
         {
@@ -161,7 +166,7 @@ public sealed partial class ExtractionService
             if (collected && row.ItemId is null && proposed.HasImage())
             {
                 item = new() { Id = Guid.NewGuid(), StudentId = job.StudentId, Subject = proposed.Question.Subject,
-                    Grade = proposed.Question.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",
+                    SourceExamId = examId, Grade = proposed.Question.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",
                     SourceDetail = Payload.Serialize(new { questionId = row.Id }),
                     SourceRegions = PublishedRegions(proposed),
                     ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = now };

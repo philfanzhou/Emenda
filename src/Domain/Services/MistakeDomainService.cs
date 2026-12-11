@@ -51,11 +51,11 @@ public class MistakeDomainService : IMistakeDomainService
     }
 
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(
-        string studentId, int subject, int grade, int reviewStatus, int page, int size)
+        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null)
     {
         (page, size) = MistakeListPaging.Normalize(page, size);
 
-        return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size);
+        return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size, examId);
     }
 
     public async Task<MistakeItemModel?> ReviewMistakeItemAsync(Guid id, int reviewStatus, string? reviewerId, string? rootCause, int? grade = null, int? subject = null)

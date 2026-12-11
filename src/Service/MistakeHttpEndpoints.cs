@@ -67,6 +67,7 @@ public static partial class MistakeHttpEndpoints
         [FromQuery] int reviewStatus,
         [FromQuery] int page,
         [FromQuery] int size,
+        [FromQuery] Guid? examId,
         IMistakeDomainService mistakeService)
     {
         (page, size) = MistakeListPaging.Normalize(page, size);
@@ -77,9 +78,11 @@ public static partial class MistakeHttpEndpoints
             grade,
             reviewStatus,
             page,
-            size);
+            size, examId);
 
-        return MistakeHttpResponse.Ok(BuildPageResult(items, totalCount, page, size));
+        var result = BuildPageResult(items, totalCount, page, size);
+        result.ExamId = examId;
+        return MistakeHttpResponse.Ok(result);
     }
 
     private static PageMetaDto PageMeta(int page, int size, int totalCount) => new()

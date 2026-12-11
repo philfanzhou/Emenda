@@ -21,6 +21,9 @@ public class MistakeItemEntity
     [Column("grade")]
     public int Grade { get; set; }
 
+    [Column("source_exam_id")]
+    public Guid? SourceExamId { get; set; }
+
     [Column("source_upload_id")]
     [Required]
     [MaxLength(64)]
