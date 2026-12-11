@@ -15,9 +15,29 @@ namespace Emenda.Host;
 
 public static partial class ExtractionEndpoints
 {
-    private const long UploadBudget = (long)Rules.MaxSources * Rules.MaxImageBytes + 65536;
+    /// <summary>The upload budget slack that covers multipart framing around the image payloads.</summary>
+    private const long UploadBudgetSlackBytes = 65536;
+
+    private const long UploadBudget = (long)Rules.MaxSources * Rules.MaxImageBytes + UploadBudgetSlackBytes;
+
     private sealed record PageManifest(Guid[] Pages);
+
     private const int JsonBudget = 2 * 1024 * 1024;
+
+    /// <summary>The longest single form value an upload may carry.</summary>
+    private const int FormValueLengthLimit = 4096;
+
+    /// <summary>The number of scalar form fields an upload carries beside its image files.</summary>
+    private const int FormValueCountAllowance = 3;
+
+    /// <summary>The longest multipart header block an upload may carry.</summary>
+    private const int FormHeadersLengthLimit = 16384;
+
+    /// <summary>The chunk size a JSON request body is read in.</summary>
+    private const int JsonReadBufferBytes = 8192;
+
+    /// <summary>The cache lifetime an immutable image response keeps in the browser.</summary>
+    private const string ImmutableImageCacheControl = "private, max-age=86400";
 
     public static IServiceCollection AddExtraction(this IServiceCollection services, IConfiguration configuration)
     {
@@ -186,9 +206,9 @@ public static partial class ExtractionEndpoints
         var options = new FormOptions
         {
             MultipartBodyLengthLimit = Rules.MaxImageBytes,
-            ValueLengthLimit = 4096,
-            ValueCountLimit = 3 + Rules.MaxSources,
-            MultipartHeadersLengthLimit = 16384
+            ValueLengthLimit = FormValueLengthLimit,
+            ValueCountLimit = FormValueCountAllowance + Rules.MaxSources,
+            MultipartHeadersLengthLimit = FormHeadersLengthLimit
         };
         return new FormFeature(http.Request, options).ReadFormAsync(ct);
     }
@@ -215,7 +235,7 @@ public static partial class ExtractionEndpoints
         if (http.Request.ContentType?.Split(';')[0].Trim() != "application/json") throw new ExtractionException("json_required", 415);
         if (http.Request.ContentLength > JsonBudget) throw new ExtractionException("request_too_large", 413);
         using var body = new MemoryStream();
-        var buffer = new byte[8192];
+        var buffer = new byte[JsonReadBufferBytes];
         while (true)
         {
             var count = await http.Request.Body.ReadAsync(buffer, ct);
@@ -232,7 +252,7 @@ public static partial class ExtractionEndpoints
     // Source IDs survive orientation repairs. Versioned crop addresses remain immutable.
     internal static IResult Image(HttpContext http, (byte[] Bytes, string ContentType) image, bool mutable = false)
     {
-        http.Response.Headers.CacheControl = mutable ? "private, no-store" : "private, max-age=86400";
+        http.Response.Headers.CacheControl = mutable ? "private, no-store" : ImmutableImageCacheControl;
         return Results.File(image.Bytes, image.ContentType);
     }
     private static IResult Error(string code, int status) => Results.Json(new { success = false, errorCode = code }, statusCode: status);
