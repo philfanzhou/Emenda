@@ -24,6 +24,16 @@ jobs:
     name: Backend build and tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: emenda-fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 20
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,10 +55,22 @@ jobs:
           src/Tests/Emenda.Domain.Tests/Emenda.Domain.Tests.csproj
           --configuration Release --no-build
 
-      # The database-backed suites are gated by MISTAKE_*_TEST_CONNECTION
-      # variables and each needs its own disposable PostgreSQL 15 container;
-      # CI runs the independent tests and the release rehearsal covers the
-      # database-backed suites with a dedicated environment.
+      - name: PostgreSQL 15 backup and restore drills
+        env:
+          MISTAKE_BACKUP_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
+          MISTAKE_BACKUP_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: >-
+          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
+          --configuration Release --no-build --filter FullyQualifiedName~BackupRestorePostgresTests
+
+      - name: Image relocation and analysis task deletion
+        env:
+          MISTAKE_MIGRATION_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
+        run: >-
+          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
+          --configuration Release --no-build
+          --filter "FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+
       - name: Service tests without PostgreSQL
         run: >-
           dotnet test
