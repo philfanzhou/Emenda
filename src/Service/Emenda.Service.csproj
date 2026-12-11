@@ -13,6 +13,7 @@
     <EmbeddedResource Include="../../docs/Integration/mistake-http-v12.json" LogicalName="mistake-http-v12.json" />
     <EmbeddedResource Include="../../docs/Integration/mistake-http-v13.json" LogicalName="mistake-http-v13.json" />
     <EmbeddedResource Include="../../docs/Integration/mistake-http-v14.json" LogicalName="mistake-http-v14.json" />
+    <EmbeddedResource Include="../../docs/Integration/mistake-http-v15.json" LogicalName="mistake-http-v15.json" />
     <EmbeddedResource Include="../../docs/Integration/mistake-http-v4.json" LogicalName="mistake-http-v4.json" />
     <EmbeddedResource Include="../../docs/Integration/mistake-http-v3.json" LogicalName="mistake-http-v3.json" />
     <EmbeddedResource Include="../../docs/Integration/emenda-intake-v1.json" LogicalName="emenda-intake-v1.json" />
@@ -37,6 +38,7 @@
     <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v19.json" LogicalName="emenda-extraction-v19.json" />
     <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v20.json" LogicalName="emenda-extraction-v20.json" />
     <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v21.json" LogicalName="emenda-extraction-v21.json" />
+    <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v22.json" LogicalName="emenda-extraction-v22.json" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\Domain\Emenda.Domain.csproj" />
     <ProjectReference Include="..\..\vendor\Emenda.Common\Emenda.Common.csproj" />

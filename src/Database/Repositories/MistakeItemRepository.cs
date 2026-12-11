@@ -21,7 +21,14 @@ public class MistakeItemRepository : IMistakeItemRepository
     public async Task<MistakeItemModel?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
         var entity = await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == id, ct);
-        return entity != null ? MapToModel(entity) : null;
+        if (entity == null) return null;
+        var model = MapToModel(entity);
+        if (entity.SourceExamId is Guid examId)
+            model.SourceExam = await _dbContext.Database.SqlQuery<MistakeExamSource>($"""
+                SELECT id AS "Id", title AS "Title" FROM student_exam
+                WHERE student_id={entity.StudentId} AND id={examId}
+                """).SingleOrDefaultAsync(ct);
+        return model;
     }
 
     public async Task<bool> UpdateAsync(MistakeItemModel model, CancellationToken ct = default)
@@ -91,10 +98,11 @@ public class MistakeItemRepository : IMistakeItemRepository
     }
 
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
-        string studentId, int subject, int grade, int reviewStatus, int page, int size)
+        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null)
     {
         var query = _dbContext.MistakeItems.Where(m => m.StudentId == studentId);
 
+        if (examId.HasValue) query = query.Where(m => m.SourceExamId == examId);
         if (subject > 0) query = query.Where(m => m.Subject == subject);
         if (grade > 0) query = query.Where(m => m.Grade == grade);
         if (reviewStatus == LearnerViewReviewStatus) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed);

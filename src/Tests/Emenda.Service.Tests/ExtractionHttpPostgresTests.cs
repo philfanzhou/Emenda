@@ -157,7 +157,8 @@ public sealed class ExtractionHttpPostgresTests
         client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
         var student = Guid.NewGuid().ToString();
         var rootPath = "/api/intake/extractions/collection/" + student;
-        var examPath = rootPath + "/exams/" + Guid.NewGuid();
+        var examId = Guid.NewGuid();
+        var examPath = rootPath + "/exams/" + examId;
         async Task<HttpResponseMessage> Send(HttpMethod method, string path, HttpContent? body = null, string? routeClaim = null)
         {
             using var request = new HttpRequestMessage(method, path) { Content = body };
@@ -238,9 +239,42 @@ public sealed class ExtractionHttpPostgresTests
         var counts = result.GetProperty("summary");
         var observed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
         Assert.Equal(counts.GetProperty("total").GetInt32(), observed.GetProperty("resultTotal").GetInt32());
-        await service.DeleteAsync(new("admin", "admin", true), runs[0].GetProperty("id").GetGuid());
+        var jobId = runs[0].GetProperty("id").GetGuid();
+        var items = await db.MistakeItems.AsNoTracking().Where(i => i.SourceExamId == examId).ToListAsync();
+        Assert.NotEmpty(items);
+        var item = items[0];
+        var itemPath = "/api/mistakes/" + item.Id;
+        var source = (await Data<JsonElement>(await client.GetAsync(itemPath))).GetProperty("sourceExam");
+        Assert.Equal(examId, source.GetProperty("id").GetGuid());
+        Assert.Equal("Math", source.GetProperty("title").GetString());
+        var otherId = Guid.NewGuid();
+        var otherPath = rootPath + "/exams/" + otherId;
+        (await Send(HttpMethod.Put, otherPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
+        var otherJob = await Data<JsonElement>(await Send(HttpMethod.Post, otherPath + "/analysis"));
+        Assert.NotEqual(jobId, otherJob.GetProperty("id").GetGuid());
+        await service.DeleteAsync(new("admin", "admin", true), otherJob.GetProperty("id").GetGuid());
+        var cancelled = await Data<JsonElement>(await Send(HttpMethod.Get, otherPath + "/analysis"));
+        Assert.False(cancelled.GetProperty("reviewed").GetBoolean());
+        Assert.Equal("Queued", cancelled.GetProperty("statusBeforeDeletion").GetString());
+
+        // Confirm one item and keep a second pending if the provider returned one.
+        var question = await db.ExtractionQuestions.SingleAsync(q => q.ItemId == item.Id);
+        var version = await db.ExtractionJobs.Where(j => j.Id == jobId).Select(j => j.Version).SingleAsync();
+        var review = await client.PostAsJsonAsync($"/api/intake/extractions/{jobId}/questions/{question.Id}/review",
+            new ExtractionReviewRequest(version, item.Id, 2, "reviewer", null));
+        review.EnsureSuccessStatusCode();
+        var beforeDeletion = await db.ExtractionJobs.Where(j => j.Id == jobId).Select(j => j.Status).SingleAsync();
+        await service.DeleteAsync(new("admin", "admin", true), jobId);
+        async Task<JsonElement> List(Guid id) => await Data<JsonElement>(await client.GetAsync(
+            $"/api/mistakes?studentId={student}&subject=0&grade=0&reviewStatus=4&page=1&size=10&examId={id}"));
+        var filteredItems = await List(examId);
+        Assert.Equal(1, filteredItems.GetProperty("pageMeta").GetProperty("totalCount").GetInt32());
+        Assert.Equal(item.Id, Assert.Single(filteredItems.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Empty((await List(otherId)).GetProperty("items").EnumerateArray());
         var closed = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/analysis"));
         Assert.Equal("Closed", closed.GetProperty("status").GetString());
+        Assert.Equal(beforeDeletion, closed.GetProperty("statusBeforeDeletion").GetString());
+        Assert.Equal(beforeDeletion == "Archived", closed.GetProperty("reviewed").GetBoolean());
         Assert.Equal(counts.GetRawText(), closed.GetProperty("summary").GetRawText());
         (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(new { maxScore = 100 }))).EnsureSuccessStatusCode();
         var cleared = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
@@ -250,6 +284,10 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(JsonValueKind.Null, cleared.GetProperty("score").ValueKind);
         Assert.Equal(100, cleared.GetProperty("maxScore").GetDecimal());
         Assert.Equal(observed.GetProperty("analysisJob").GetGuid(), cleared.GetProperty("analysisJob").GetGuid());
+        var renamed = (await Data<JsonElement>(await client.GetAsync(itemPath))).GetProperty("sourceExam");
+        Assert.Equal(JsonValueKind.Null, renamed.GetProperty("title").ValueKind);
+        (await client.DeleteAsync(itemPath)).EnsureSuccessStatusCode();
+        Assert.Empty((await List(examId)).GetProperty("items").EnumerateArray());
         var original = await Send(HttpMethod.Get, examPath + "/pages/1");
         original.EnsureSuccessStatusCode();
         Assert.Equal(originalBytes, await original.Content.ReadAsByteArrayAsync());

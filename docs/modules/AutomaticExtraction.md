@@ -161,3 +161,9 @@ Records published earlier keep their per-region `images` (with or without the #1
 The signed collection GET `worksheet-pages/policy` returns the effective input and storage targets in the data envelope. Configure `Emenda:WorksheetUpload` at startup. Defaults and supported maxima are 15 MiB for MaxUploadBytes, 16384 for MaxInputEdge, 48 million for MaxInputPixels, 8192 for TargetEdge and 16 million for TargetPixels. Each target must fit its input ceiling. Existing consumers can continue sending JPEG/PNG bytes directly.
 
 On a page PUT the service inspects the image before raster decoding. Within target bounds it preserves the supplied bytes. Larger accepted images are oriented, scaled proportionally and stored as JPEG. The receipt, image hash, archive viewer and analysis refer to the stored page. A replay of the same bytes under the same policy produces the same page. Invalid image data returns 400, oversized bodies 413 and an input dimension violation 422. These rules apply to worksheet page registration only.
+
+## Exam-linked mistakes
+
+Schema 40 stores an optional student-scoped exam foreign key on each extracted mistake and the job status on new deletion receipts. The migration links existing items only when the student and job identify a single archive. Ambiguous or unrelated items keep a null source. Old receipts have unknown review completion.
+
+Exam admission uses a distinct key per student and exam. Repeating admission resumes the same task. The confirmed list and total accept an optional `examId` filter (mistake-http-v15) and the response echoes that filter. Detail returns a nullable `sourceExam` with the archive ID and its current nullable title. Both reads continue to work for retained mistakes after job deletion. A closed exam analysis (emenda-extraction-v22) reports nullable `reviewed` and `statusBeforeDeletion`. Archival indicates completed review. Removal during any earlier state preserves that distinction.

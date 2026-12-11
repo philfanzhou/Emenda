@@ -33,6 +33,7 @@ public class PageMetaDto
 
 public class MistakeItemDto
 {
+    public Emenda.Domain.Models.MistakeExamSource? SourceExam { get; set; }
     public string Id { get; set; } = string.Empty;
     public string StudentId { get; set; } = string.Empty;
     public int Subject { get; set; }
@@ -88,6 +89,7 @@ public sealed record MistakeAnalysisSnapshotDto(string Statement, string? Studen
 
 public class MistakeItemPageResult
 {
+    public Guid? ExamId { get; set; }
     public List<MistakeItemDto> Items { get; set; } = new();
     public PageMetaDto PageMeta { get; set; } = new();
 }

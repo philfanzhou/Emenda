@@ -31,3 +31,5 @@ _Avoid_: Error Type、Process Log
 
 **Exam Archive**:
 A learner's dated paper, optional score and ordered immutable worksheet pages. Emenda owns the page registry, private originals and display variants. Saving an exam does not start extraction. An explicit analysis binds the paper to an extraction job. Job cleanup preserves the archive and its originals.
+
+A mistake generated from an archived exam retains its student-scoped source exam ID and extraction job identity. Each exam admits its own analysis even when another exam has identical pages. The exam title and current confirmed mistakes are read from their respective records.

@@ -12,12 +12,12 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Local build/test workflow and pull-request expectations |
 | [Deployment](./development/Deployment.md) | Container deployment, required configuration, health checks and API examples |
 | [Automation and releases](./development/Automation.md) | CI/CodeQL/Dependabot workflows, GHCR image tags and the release process |
-| [Lifecycle contract](./Integration/mistake-http-v14.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
+| [Lifecycle contract](./Integration/mistake-http-v15.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
 | [Display sizes](./Integration/ImageVariants.md) | Image kinds, thumbnail sizes, generation, automatic backfill and cleanup with task deletion |
 | [Standalone verification](./development/StandaloneVerification.md) | Task-owned PostgreSQL/S3 acceptance entry point (still targets the removed `/api/intake/uploads`; needs porting to extraction) |
 | [Local acceptance record](./development/StandaloneVerificationResult.md) | Observed checks, runtime versions, tested binary hashes and unverified boundaries |
 | [Automatic extraction](./modules/AutomaticExtraction.md) | Multi-image grouping, AI judgment, asynchronous intake, admin correction and retained history |
-| [Extraction HTTP contract](./Integration/emenda-extraction-v21.json) | Asynchronous intake with optional manual start, one stored picture per question, caller-scoped revisions, and administrative review |
+| [Extraction HTTP contract](./Integration/emenda-extraction-v22.json) | Asynchronous intake with optional manual start, one stored picture per question, caller-scoped revisions, and administrative review |
 | [Paired AI Tutor source](../integrations/ai-tutor/README.md) | Exact upstream baseline and complete shared-provider implementation patch |
 
 ## Inherited service documentation

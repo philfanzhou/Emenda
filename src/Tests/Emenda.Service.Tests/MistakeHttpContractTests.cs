@@ -25,7 +25,7 @@ public sealed class MistakeHttpContractTests
         ready.GetProperty("dependencies").GetString().Should()
             .Contain("DB/OSS").And.Contain("StructaDoc").And.NotContain("Student").And.NotContain("JWKS");
         ops.GetProperty("GET /health/live").GetProperty("dependencyCalls").GetBoolean().Should().BeFalse();
-        ops.GetProperty("GET /contracts/mistake-http-v14.json").GetProperty("dependencyCalls").GetBoolean().Should().BeFalse();
+        ops.GetProperty("GET /contracts/mistake-http-v15.json").GetProperty("dependencyCalls").GetBoolean().Should().BeFalse();
     }
 
     [Theory]
@@ -60,7 +60,7 @@ public sealed class MistakeHttpContractTests
     {
         using var factory = new StandaloneWebApplicationFactory(null);
         using var client = factory.CreateClient();
-        using var response = await client.GetAsync("/contracts/mistake-http-v14.json");
+        using var response = await client.GetAsync("/contracts/mistake-http-v15.json");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/json");
         var bytes = await response.Content.ReadAsByteArrayAsync();
@@ -91,7 +91,7 @@ public sealed class MistakeHttpContractTests
             namespaces.Should().Contain(owner => BelongsToNamespace(path, owner),
                 "every other public route must have an explicit namespace owner: {0}", path);
         }
-        using var conditional = new HttpRequestMessage(HttpMethod.Get, "/contracts/mistake-http-v14.json");
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, "/contracts/mistake-http-v15.json");
         conditional.Headers.TryAddWithoutValidation("If-None-Match", "\"different\", W/" + response.Headers.ETag.Tag);
         using var unchanged = await client.SendAsync(conditional);
         unchanged.StatusCode.Should().Be(HttpStatusCode.NotModified);
@@ -100,37 +100,39 @@ public sealed class MistakeHttpContractTests
     }
 
     [Theory]
-    [InlineData("mistake-http-v1", "mistake-http-v14")][InlineData("mistake-http-v2", "mistake-http-v14")]
-    [InlineData("mistake-http-v3", "mistake-http-v14")][InlineData("mistake-http-v4", "mistake-http-v14")]
-    [InlineData("mistake-http-v5", "mistake-http-v14")][InlineData("mistake-http-v6", "mistake-http-v14")]
-    [InlineData("emenda-extraction-v16", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v20", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v19", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v18", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v17", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v15", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v14", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v13", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v12", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v11", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v10", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v9", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v8", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v7", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v6", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v5", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v4", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v3", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v2", "emenda-extraction-v21")]
-    [InlineData("mistake-http-v8", "mistake-http-v14")]
-    [InlineData("mistake-http-v9", "mistake-http-v14")]
-    [InlineData("mistake-http-v10", "mistake-http-v14")]
-    [InlineData("mistake-http-v13", "mistake-http-v14")]
-    [InlineData("mistake-http-v12", "mistake-http-v14")]
-    [InlineData("mistake-http-v11", "mistake-http-v14")]
-    [InlineData("mistake-http-v7", "mistake-http-v14")]
-    [InlineData("emenda-intake-v1", "emenda-extraction-v21")]
-    [InlineData("emenda-extraction-v1", "emenda-extraction-v21")]
+    [InlineData("mistake-http-v1", "mistake-http-v15")][InlineData("mistake-http-v2", "mistake-http-v15")]
+    [InlineData("mistake-http-v3", "mistake-http-v15")][InlineData("mistake-http-v4", "mistake-http-v15")]
+    [InlineData("mistake-http-v5", "mistake-http-v15")][InlineData("mistake-http-v6", "mistake-http-v15")]
+    [InlineData("emenda-extraction-v16", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v20", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v21", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v19", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v18", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v17", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v15", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v14", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v13", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v12", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v11", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v10", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v9", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v8", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v7", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v6", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v5", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v4", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v3", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v2", "emenda-extraction-v22")]
+    [InlineData("mistake-http-v8", "mistake-http-v15")]
+    [InlineData("mistake-http-v9", "mistake-http-v15")]
+    [InlineData("mistake-http-v10", "mistake-http-v15")]
+    [InlineData("mistake-http-v13", "mistake-http-v15")]
+    [InlineData("mistake-http-v14", "mistake-http-v15")]
+    [InlineData("mistake-http-v12", "mistake-http-v15")]
+    [InlineData("mistake-http-v11", "mistake-http-v15")]
+    [InlineData("mistake-http-v7", "mistake-http-v15")]
+    [InlineData("emenda-intake-v1", "emenda-extraction-v22")]
+    [InlineData("emenda-extraction-v1", "emenda-extraction-v22")]
     public async Task PreviousPublishedBytesStayAvailableWithTheirOwnHashAndHistoricalMarkerAsync(string version, string successor)
     {
         using var factory = new StandaloneWebApplicationFactory(null);
@@ -178,8 +180,8 @@ public sealed class MistakeHttpContractTests
         app.MapMistakeContractEndpoints();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        (await client.GetAsync("/contracts/mistake-http-v14.json")).StatusCode.Should().Be(HttpStatusCode.OK);
-        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v21.json");
+        (await client.GetAsync("/contracts/mistake-http-v15.json")).StatusCode.Should().Be(HttpStatusCode.OK);
+        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v22.json");
         extraction.EnsureSuccessStatusCode();
         extraction.Headers.Contains("X-Emenda-Contract-Status").Should().BeFalse();
         using var contract = System.Text.Json.JsonDocument.Parse(await extraction.Content.ReadAsStringAsync());
@@ -204,7 +206,7 @@ public sealed class MistakeHttpContractTests
         var review = contract.RootElement.GetProperty("paths").GetProperty("/api/intake/extractions/{id}/questions/{questionId}/review")
             .GetProperty("post").GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
         review.GetProperty("properties").TryGetProperty("rootCause", out _).Should().BeFalse();
-        using var star = new HttpRequestMessage(HttpMethod.Get, "/contracts/mistake-http-v14.json");
+        using var star = new HttpRequestMessage(HttpMethod.Get, "/contracts/mistake-http-v15.json");
         star.Headers.TryAddWithoutValidation("If-None-Match", "*");
         (await client.SendAsync(star)).StatusCode.Should().Be(HttpStatusCode.NotModified);
         var endpoint = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().Single();

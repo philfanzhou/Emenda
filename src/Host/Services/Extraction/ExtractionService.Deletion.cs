@@ -84,9 +84,9 @@ public sealed partial class ExtractionService
 
         // Issue the insert outside SaveChanges' savepoint: the row guards compare xmin to the top-level transaction.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO public.extraction_deletion(job_id,admission_hash,source_binding_hash,owner_hash,deleted_at,deleted_mistakes,retained_confirmed)
+            INSERT INTO public.extraction_deletion(job_id,admission_hash,source_binding_hash,owner_hash,deleted_at,deleted_mistakes,retained_confirmed,status_before_deletion)
             VALUES ({id},{job.PayloadHash},{SourceBindingHash(job.Caller, job.SourceKey)},
-                {Payload.HashJson(job.Caller)},{now},{deleted.Length},{retained.Count})
+                {Payload.HashJson(job.Caller)},{now},{deleted.Length},{retained.Count},{job.Status})
             """, ct);
         await db.ExtractionProposals.Where(r => r.JobId == id).ExecuteDeleteAsync(ct);
         await db.ExtractionSupplements.Where(r => r.JobId == id).ExecuteDeleteAsync(ct);

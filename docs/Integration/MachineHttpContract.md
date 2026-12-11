@@ -1,6 +1,6 @@
 # Mistake 版本化 HTTP 合同
 
-当前合同为 [mistake-http-v14](./mistake-http-v14.json)。错题 `questionId` 在关联题库前返回空字符串。题库保存成功后，调用方将题库返回的 ID 作为 `questionId` 传给 `PUT /api/mistakes/{id}`。省略、传 null 或空字符串均保留已有值；重复回写同一 ID 成功，已关联其他 ID 返回 409。提取接口中的 `question.id` 标识任务内的题目。
+当前合同为 [mistake-http-v15](./mistake-http-v15.json)。错题 `questionId` 在关联题库前返回空字符串。题库保存成功后，调用方将题库返回的 ID 作为 `questionId` 传给 `PUT /api/mistakes/{id}`。省略、传 null 或空字符串均保留已有值；重复回写同一 ID 成功，已关联其他 ID 返回 409。提取接口中的 `question.id` 标识任务内的题目。
 
 v13 为旧题新增按图片位置上传 PNG/JPEG 的接口，返回可在旧题间共享的图片标识。读图使用错题详情中的 URL。部署配置、事务和回收行为见[旧题图片托管](../operations/legacy-image-ownership.md)。
 
@@ -8,7 +8,7 @@ v6 is the standalone-only surface: it removes the legacy upload/manual-add intak
 
 > The sections below were written for v3–v5 and still describe platform-era strict/resource authorization and managed-source behaviour; for v6 the published JSON is authoritative.
 
-[mistake-http-v14.json](./mistake-http-v14.json) 是当前 `/api/mistakes` 业务 wire 的唯一机器规格：OpenAPI 3.1、JSON Schema 2020-12 与显式 `x-ruoyu` 条件语义。人读文档不另建字段 catalog；旧 Portals 文档 中已标注过期的 gRPC 叙述不能用作当前 HTTP/managed 模式的 oracle。其他 namespace 由规格中的 `otherNamespaces` 单独登记；`/api/integrations/storage-audit/references` 曾属 StorageReferences v1，该端点已按 ADR-0030 第 4 步删除；不可变的 v3 规格仍登记这一 namespace，但服务不再提供它。
+[mistake-http-v15.json](./mistake-http-v15.json) 是当前 `/api/mistakes` 业务 wire 的唯一机器规格：OpenAPI 3.1、JSON Schema 2020-12 与显式 `x-ruoyu` 条件语义。人读文档不另建字段 catalog；旧 Portals 文档 中已标注过期的 gRPC 叙述不能用作当前 HTTP/managed 模式的 oracle。其他 namespace 由规格中的 `otherNamespaces` 单独登记；`/api/integrations/storage-audit/references` 曾属 StorageReferences v1，该端点已按 ADR-0030 第 4 步删除；不可变的 v3 规格仍登记这一 namespace，但服务不再提供它。
 
 ## Worksheet mistake detail
 
