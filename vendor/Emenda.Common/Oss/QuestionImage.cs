@@ -131,7 +131,10 @@ public static class QuestionImage
     {
         var rowHeights = Layout(layout.Sizes, layout.Rows, layout.Gap).RowHeights;
         ImageDecoderPolicy.EnsureInitialized();
-        using var canvas = new MagickImage(MagickColors.White, (uint)layout.Width, (uint)layout.Height);
+        // The color constructor opens the XC pseudo-image, which the worksheet decoder policy disallows.
+        using var canvas = new MagickImage();
+        canvas.ReadPixels(new byte[] { 255, 255, 255 }, new PixelReadSettings(1, 1, StorageType.Char, "RGB"));
+        canvas.Extent((uint)layout.Width, (uint)layout.Height, MagickColors.White);
         var y = 0L;
         for (var row = 0; row < layout.Rows.Count; row++)
         {

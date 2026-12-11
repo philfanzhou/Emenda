@@ -28,6 +28,20 @@ internal static class RasterFixture
         return new MagickImage(bytes);
     }
 
+    public static MagickImage Solid(IMagickColor<byte> color, int width, int height)
+    {
+        var bytes = new byte[checked(width * height * 3)];
+        for (var i = 0; i < bytes.Length; i += 3)
+        {
+            bytes[i] = color.R;
+            bytes[i + 1] = color.G;
+            bytes[i + 2] = color.B;
+        }
+        var image = new MagickImage();
+        image.ReadPixels(bytes, new PixelReadSettings((uint)width, (uint)height, StorageType.Char, "RGB"));
+        return image;
+    }
+
     public static MagickImage Create(int width, int height, byte red = 0, byte green = 0, byte blue = 85)
     {
         using var policy = new MagickImage(System.Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"));

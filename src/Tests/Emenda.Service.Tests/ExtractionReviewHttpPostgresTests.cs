@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Emenda.Host.Services.Extraction;
 using Emenda.Service.Intake;
+using Emenda.TestFixtures;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Emenda.Service.Tests;
@@ -144,7 +145,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
         var pages = Enumerable.Range(0, count).Select(i =>
         {
-            using var image = new ImageMagick.MagickImage(i switch { 0 => ImageMagick.MagickColors.Red, 1 => ImageMagick.MagickColors.Blue, _ => ImageMagick.MagickColors.Green }, 80, 30);
+            using var image = RasterFixture.Solid(i switch { 0 => ImageMagick.MagickColors.Red, 1 => ImageMagick.MagickColors.Blue, _ => ImageMagick.MagickColors.Green }, 80, 30);
             return image.ToByteArray(ImageMagick.MagickFormat.Png);
         }).ToArray();
         using var upload = Upload("primary-image", pages);
@@ -216,7 +217,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         var pages = Enumerable.Range(0, count).Select(i =>
         {
             // Distinct pages: identical bytes would be one source.
-            using var image = new ImageMagick.MagickImage(i switch { 0 => ImageMagick.MagickColors.Red, 1 => ImageMagick.MagickColors.Blue, _ => ImageMagick.MagickColors.Green }, 40, 6000);
+            using var image = RasterFixture.Solid(i switch { 0 => ImageMagick.MagickColors.Red, 1 => ImageMagick.MagickColors.Blue, _ => ImageMagick.MagickColors.Green }, 40, 6000);
             return image.ToByteArray(ImageMagick.MagickFormat.Png);
         }).ToArray();
         using var upload = Upload("tall-question", pages);
@@ -272,7 +273,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
         var pages = new[] { ImageMagick.MagickColors.Red, ImageMagick.MagickColors.Blue }.Select(color =>
         {
-            using var image = new ImageMagick.MagickImage(color, 80, 30);
+            using var image = RasterFixture.Solid(color, 80, 30);
             return image.ToByteArray(ImageMagick.MagickFormat.Png);
         }).ToArray();
         using var upload = Upload("wrong-page-size", pages);

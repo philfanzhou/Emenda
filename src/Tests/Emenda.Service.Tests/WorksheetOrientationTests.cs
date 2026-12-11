@@ -1,6 +1,7 @@
 using Emenda.Common.Oss;
 using Emenda.Host.Services.Extraction;
 using Emenda.Service.Intake;
+using Emenda.TestFixtures;
 using ImageMagick;
 
 namespace Emenda.Service.Tests;
@@ -23,8 +24,8 @@ public sealed class WorksheetOrientationTests
     [InlineData(270)]
     public void AWorkingCropContainsTheSamePixelsAsRotatingTheOriginalCrop(int degrees)
     {
-        using var image = new MagickImage(MagickColors.White, 32, 16);
-        using var patch = new MagickImage(MagickColors.Red, 5, 7);
+        using var image = RasterFixture.Solid(MagickColors.White, 32, 16);
+        using var patch = RasterFixture.Solid(MagickColors.Red, 5, 7);
         image.Composite(patch, 3, 4, CompositeOperator.Over);
         var bytes = image.ToByteArray(MagickFormat.Png);
         var original = new ExtractionRegion(Guid.NewGuid(), 0, .125, .5, .875);
@@ -43,7 +44,7 @@ public sealed class WorksheetOrientationTests
     [Fact]
     public void ReplayingAPersistedRotationProducesIdenticalBytes()
     {
-        using var image = new MagickImage(MagickColors.Gold, 27, 19);
+        using var image = RasterFixture.Solid(MagickColors.Gold, 27, 19);
         var original = image.ToByteArray(MagickFormat.Jpeg);
         var first = WorksheetOrientation.Rotate(original, 270);
         var retry = WorksheetOrientation.Rotate(original, 270);

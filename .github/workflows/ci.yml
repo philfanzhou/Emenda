@@ -71,6 +71,13 @@ jobs:
           --configuration Release --no-build
           --filter "FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
 
+      # Native decoder policy must take effect before any test fixture initializes ImageMagick.
+      - name: Compose a cross-page picture in a fresh process
+        run: >-
+          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
+          --configuration Release --no-build
+          --filter FullyQualifiedName~CrossPageCompositionFlattensTransparentRegionsOntoWhite
+
       - name: Service tests without PostgreSQL
         run: >-
           dotnet test
