@@ -1,5 +1,23 @@
 # 迁移历史
 
+## 20261211070000_ImageLayout
+
+v38 启动时从试卷页序、分析任务、错题和保留文件的引用登记迁移清单。服务启动后按图复制、校验和切换。试卷的每一页归入该套试卷的目录，同一页属于多套试卷时各套独立保存；题图使用独立的学生和图片标识。上传回执、页序、任务 ID、错题 ID 和原有读图入口继续有效。
+
+升级时停止使用旧版的 Emenda 实例后启动新版，避免旧实例继续向已迁移的位置写文件。部署账号需要能读写 `emenda/`、读取旧图，并对 Emenda 所有的旧对象列出和删除版本。对象存储故障或内容不符时，待迁移的记录继续从源文件读取，后台延迟重试。共享旧平台图在新位置发布后保留旧键，供其他服务使用。Student 服务管理的原图继续通过其持有关系读取。配置独立旧题私有桶的部署在原私有桶内迁移。v38 是单向升级；需要回退版本时，使用同一时间点的数据库与对象存储备份。
+
+用下列只读查询区分待复制、待清理和已完成的工作。旧源消失或目标内容不一致可在日志中按目标键定位。
+
+```sql
+SELECT count(*) FILTER (WHERE NOT ready) AS awaiting_copy,
+       count(*) FILTER (WHERE ready AND next_attempt IS NOT NULL) AS awaiting_cleanup,
+       count(*) FILTER (WHERE ready AND next_attempt IS NULL) AS complete
+FROM image_location;
+
+SELECT count(*) AS private_images_pending
+FROM managed_legacy_image WHERE next_attempt IS NOT NULL;
+```
+
 ## 20261206000000_FinalRemovalReceipt
 
 v34 在任务删除回执中增加可空的 `final_removal`。最后一题移出时，它记录回执所需的标识与版本，供同一调用方在原图清理失败或响应丢失后重试。其他删除操作与历史回执的该字段为空。

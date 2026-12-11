@@ -52,10 +52,11 @@ internal static class ManagedLegacyImageUpload
             SELECT 1 AS "Value" FROM managed_legacy_image WHERE path={previous} AND store={store.Identity} AND sha256={digest}
             """).AnyAsync(ct);
         if (identical) return Results.Ok(new { sourceImagePath = previous });
+        var owner = Extraction.Payload.Identity(item.StudentId).ToString("N");
         var path = ManagedLegacyImageSchema.Prefix + Guid.NewGuid().ToString("N");
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO managed_legacy_image(path,store,sha256,media_type,item_count,original,next_attempt)
-            VALUES ({path},{store.Identity},{digest},{mime},0,{bytes},clock_timestamp())
+            INSERT INTO managed_legacy_image(path,store,sha256,media_type,item_count,original,next_attempt,student_key,layout_state)
+            VALUES ({path},{store.Identity},{digest},{mime},0,{bytes},clock_timestamp(),{owner},'current')
             """, ct);
         item.SourceRegions[index].SourceImagePath = path;
         item.UpdatedAt = DateTimeOffset.UtcNow;

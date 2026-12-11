@@ -62,6 +62,7 @@ public static class ThumbnailHelper
     {
         if (ImageVariants.Normalize(size) is not { } normalized || normalized == ImageVariants.Full)
             throw new ArgumentException("Unsupported thumbnail size.", nameof(size));
+        if (ossService is IImageVariantParent locations) objectPath = await locations.GetVariantParentAsync(objectPath, default);
         var thumbnailPath = GetThumbnailPath(objectPath, normalized);
 
         // 检查缓存

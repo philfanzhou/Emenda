@@ -9,9 +9,12 @@ namespace Emenda.Host.Services.Images;
 internal sealed class ManagedLegacyImageStore : IDisposable
 {
     public string? Identity { get; }
-    private readonly S3OssService? storage;
+    private readonly IImageObjectStore? storage;
 
-    public ManagedLegacyImageStore(IConfiguration configuration)
+    public ManagedLegacyImageStore(IConfiguration configuration) : this(configuration,
+        options => new S3OssService(options, ["mistakes/owned-legacy/", "emenda/mistake-images/"])) { }
+
+    internal ManagedLegacyImageStore(IConfiguration configuration, Func<OssOptions,IImageObjectStore> open)
     {
         var bucket = configuration["Oss:LegacyImageBucket"];
         if (string.IsNullOrWhiteSpace(bucket)) return;
@@ -20,7 +23,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         options.BucketName = bucket;
         options.PublicBaseUrl = null;
         Identity = $"{(options.InternalSecure ? "https" : "http")}://{options.InternalEndpoint}/{bucket}";
-        storage = new S3OssService(options, ["mistakes/owned-legacy/"]);
+        storage = open(options);
     }
 
     internal sealed class Entry
@@ -32,9 +35,12 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         public byte[]? Original { get; set; }
         public int ItemCount { get; set; }
         public Guid Id => Guid.ParseExact(Path[ManagedLegacyImageSchema.Prefix.Length..], "N");
-        public string Folder => $"owned-legacy/{Id:N}";
+        public string? StudentKey { get; set; }
+        public string? LayoutState { get; set; }
+        public string TargetKey => $"emenda/mistake-images/{StudentKey}/{Id:N}/{Name}";
         public string Name => MediaType == "image/png" ? "original.png" : "original.jpg";
-        public string ObjectKey => $"mistakes/{Folder}/{Name}";
+        public string PreviousKey => $"mistakes/owned-legacy/{Id:N}/{Name}";
+        public string ObjectKey => LayoutState == null ? PreviousKey : TargetKey;
     }
 
     internal Task<bool> BucketAvailableAsync(CancellationToken ct) =>
@@ -43,7 +49,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
     internal async Task<IResult> ReadAsync(MistakeDbContext db, string path, string size, CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<Entry>($"""
-            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount"
+            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount", student_key AS "StudentKey", layout_state AS "LayoutState"
             FROM managed_legacy_image WHERE path={path} AND item_count>0
             """).SingleOrDefaultAsync(ct);
         if (row is null) return Results.NotFound();
@@ -58,6 +64,11 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         }
         catch (Exception error) when (error is Minio.Exceptions.MinioException or HttpRequestException or IOException)
         {
+            if (row.LayoutState == null && await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM managed_legacy_image
+                WHERE path={path} AND store={Identity} AND item_count>0 AND layout_state IS NOT NULL
+                """).AnyAsync(ct))
+                return await ReadAsync(db, path, size, ct);
             return Results.Json(new { success = false, errorKind = "image_unavailable" }, statusCode: 503);
         }
     }
@@ -80,7 +91,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         if (storage is null) return false;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var batch = await db.Database.SqlQuery<Entry>($"""
-            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount"
+            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount", student_key AS "StudentKey", layout_state AS "LayoutState"
             FROM managed_legacy_image WHERE store={Identity} AND next_attempt<=clock_timestamp()
             ORDER BY next_attempt, path LIMIT 1 FOR UPDATE SKIP LOCKED
             """).ToListAsync(ct);
@@ -90,17 +101,38 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         {
             if (row.ItemCount < 0)
             {
-                if (!await storage.DeleteManagedLegacyImageAsync(row.Id, row.MediaType == "image/png"))
+                if ((row.StudentKey != null && !await storage.PurgeImageFamilyAsync(row.TargetKey)) ||
+                    !await storage.PurgeImageFamilyAsync(row.PreviousKey))
                     throw new IOException("Failed to purge private image versions.");
                 await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM managed_legacy_image WHERE path={row.Path}", ct);
             }
+            else if (row.LayoutState == "published")
+            {
+                if (!await storage.PurgeImageFamilyAsync(row.PreviousKey))
+                    throw new IOException("Private image relocation cleanup will retry.");
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE managed_legacy_image SET layout_state='current',next_attempt=NULL WHERE path={row.Path}", ct);
+            }
             else
             {
-                var original = row.Original ?? throw new InvalidDataException("Missing staged image.");
-                await storage.UploadAsync(original, row.Name, row.MediaType, OssBucket.Mistakes, row.Folder);
-                if (!(await ImageVariants.StoreAsync(storage, row.ObjectKey, original, ct)).Stored)
-                    throw new IOException("The private original disappeared while storing display images.");
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE managed_legacy_image SET original=NULL,next_attempt=NULL WHERE path={row.Path}", ct);
+                if (row.StudentKey == null) throw new InvalidDataException("Missing private image owner.");
+                var original = row.Original;
+                if (original == null)
+                {
+                    using var old = await storage.DownloadAsync(row.ObjectKey);
+                    using var buffer = new MemoryStream();
+                    await old.CopyToAsync(buffer, ct);
+                    original = buffer.ToArray();
+                }
+                if (Convert.ToHexStringLower(SHA256.HashData(original)) != row.Sha256)
+                    throw new InvalidDataException("Private original checksum mismatch.");
+                await ImageRelocationWorker.CopyVerifiedAsync(storage, row.TargetKey, original, row.MediaType, ct);
+                foreach (var (size, bytes) in ImageVariants.Render(original))
+                    await ImageRelocationWorker.CopyVerifiedAsync(storage, ImageVariants.PathFor(row.TargetKey,size), bytes, ImageVariants.ContentType, ct);
+                var migrated = row.LayoutState == null;
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE managed_legacy_image SET original=NULL,layout_state={(migrated ? "published" : "current")},
+                        next_attempt=CASE WHEN {migrated} THEN clock_timestamp() ELSE NULL END WHERE path={row.Path}
+                    """, ct);
             }
         }
         catch (Exception) when (!ct.IsCancellationRequested)
@@ -113,7 +145,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         return true;
     }
 
-    public void Dispose() => storage?.Dispose();
+    public void Dispose() => (storage as IDisposable)?.Dispose();
 }
 
 internal sealed class ManagedLegacyImageWorker(IServiceScopeFactory scopes, ManagedLegacyImageStore store,

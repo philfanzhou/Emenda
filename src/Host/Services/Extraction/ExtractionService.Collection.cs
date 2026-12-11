@@ -1,5 +1,6 @@
 using Emenda.Common.Oss;
 using Emenda.Database;
+using Emenda.Host.Services.Images;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,12 +10,75 @@ public sealed partial class ExtractionService
 {
     internal sealed record WorksheetPage(Guid ImageId, string Sha256, string ContentType, int Length, int Width, int Height, int? Orientation);
 
-    private static bool IsWorksheetPath(string path) => path.StartsWith("mistakes/worksheets/", StringComparison.Ordinal);
+    private static bool IsWorksheetPath(string path) => path.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal) || path.StartsWith("emenda/exam-papers/", StringComparison.Ordinal);
     private static string PagePath(string student, string hash, string type) =>
         $"mistakes/worksheets/{Payload.Identity(student):N}/{hash}.{(type == "image/png" ? "png" : "jpg")}";
 
     private static ExtractionSource PageSource(string student, WorksheetPage page) => new(page.ImageId,
         PagePath(student, page.Sha256, page.ContentType), page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation);
+
+    private static bool IsExamSource(string student, ExtractionSource source)
+    {
+        var parts = source.Path.Split('/');
+        if (parts.Length != 7 || !Guid.TryParseExact(parts[4], "N", out var exam)) return false;
+        var page = Payload.Identity($"worksheet:{student}:{source.Sha256}");
+        return source.Path == ImageLayout.ExamPage(student, exam, page, source.ContentType);
+    }
+
+    // Saving and replaying an exam are atomic with the durable copy plan. Page order lives on student_exam.
+    internal static async Task BindArchiveFilesAsync(MistakeDbContext db, string student, Guid exam,
+        WorksheetPage[] pages, CancellationToken ct)
+    {
+        foreach (var page in pages.DistinctBy(p => p.ImageId).OrderBy(p => p.ImageId))
+        {
+            var handle = PagePath(student, page.Sha256, page.ContentType);
+            await LockAsync(db, handle, ct);
+            var previous = await db.Database.SqlQuery<ImageLocation>($"""
+                SELECT handle AS "Handle",target AS "Target",source AS "Source",digest AS "Digest",ready AS "Ready",retire AS "Retire"
+                FROM image_location WHERE handle={handle} FOR UPDATE
+                """).ToListAsync(ct);
+            var current = previous.SingleOrDefault();
+            var source = current == null ? ImageLayout.DefaultKey(handle) : current.Ready ? current.Target : current.Source!;
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({source},38))", ct);
+            var target = ImageLayout.ExamPage(student, exam, page.ImageId, page.ContentType);
+            var retire = source.StartsWith(ImageLayout.Pending, StringComparison.Ordinal) || source.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
+                VALUES({target},{target},{source},{page.Sha256},false,{retire},clock_timestamp()) ON CONFLICT(handle) DO NOTHING
+                """, ct);
+            if (current == null || !current.Target.StartsWith("emenda/exam-papers/", StringComparison.Ordinal))
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
+                    VALUES({handle},{target},{source},{page.Sha256},false,{retire},clock_timestamp())
+                    ON CONFLICT(handle) DO UPDATE SET target=excluded.target,source=excluded.source,
+                        ready=false,retire=excluded.retire,next_attempt=excluded.next_attempt
+                    """, ct);
+        }
+    }
+
+    private static async Task BindJobReceiptsAsync(MistakeDbContext db, string student, WorksheetPage[] pages,
+        IReadOnlyList<ExtractionSource> sources, CancellationToken ct)
+    {
+        foreach (var page in pages.DistinctBy(p => p.ImageId).OrderBy(p => p.ImageId))
+        {
+            var jobSource = sources.FirstOrDefault(s => s.Sha256 == page.Sha256 && s.Path.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal));
+            if (jobSource == null) continue;
+            var handle = PagePath(student, page.Sha256, page.ContentType);
+            await LockAsync(db, handle, ct);
+            var staging = ImageLayout.DefaultKey(handle);
+            var target = ImageLayout.DefaultKey(jobSource.Path);
+            // StoreSourceAsync has already read back and verified this original. Keep the receipt usable without
+            // a permanent duplicate in staging. A later job cleanup detaches receipts before retiring this file.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
+                VALUES({handle},{target},{staging},{page.Sha256},false,true,clock_timestamp())
+                ON CONFLICT(handle) DO UPDATE SET target=excluded.target,
+                    source=CASE WHEN image_location.ready THEN image_location.target ELSE image_location.source END,
+                    ready=false,retire=true,next_attempt=clock_timestamp()
+                WHERE image_location.target={staging}
+                """, ct);
+        }
+    }
 
     private static readonly SemaphoreSlim PagePreparationSlots = new(2);
 
@@ -52,11 +116,12 @@ public sealed partial class ExtractionService
         return ids.Select(id => rows.TryGetValue(id, out var page) ? page : throw new ExtractionException("invalid_page_reference")).ToArray();
     }
 
-    internal async Task<(byte[] Bytes, string ContentType)> ReadPageAsync(string student, Guid id, string? size, CancellationToken ct)
+    internal async Task<(byte[] Bytes, string ContentType)> ReadPageAsync(string student, Guid id, string? size, CancellationToken ct, Guid? exam = null)
     {
         var display = DisplaySize(size);
         await using var db = Open();
         var source = PageSource(student, (await ResolvePagesAsync(db, student, [id], ct))[0]);
+        if (exam is Guid archive) source = source with { Path = ImageLayout.ExamPage(student, archive, id, source.ContentType) };
         if (display == ImageVariants.Full) return (await VerifiedSourceAsync(source, ct), source.ContentType);
         return (await VariantAsync(source.Path, display, token => VerifiedSourceAsync(source, token), ct), ImageVariants.ContentType);
     }

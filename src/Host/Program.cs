@@ -106,8 +106,12 @@ builder.Services.AddScoped<IProcessLogRepository, ProcessLogRepository>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IMistakeDomainService, MistakeDomainService>();
 
-// OSS service: the product only reads and writes its own mistakes/ prefix.
-builder.Services.AddSingleton<IOssService>(_ => new S3OssService(ossConfig, new[] { "mistakes/" }));
+// Preserve logical image references while object families move to their business-owned locations.
+builder.Services.AddSingleton<IImageObjectStore>(_ => new S3OssService(ossConfig, ["emenda/", "mistakes/"]));
+builder.Services.AddSingleton<IOssService>(sp => new Emenda.Host.Services.Images.LayoutObjectStore(
+    new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(connectionString).Options,
+    sp.GetRequiredService<IImageObjectStore>()));
+builder.Services.AddHostedService<Emenda.Host.Services.Images.ImageRelocationWorker>();
 
 // StructaDoc layout detection client (IKQA2N). The capability state is fixed for this
 // process lifetime. Disabled keeps the typed client registered but points it at a

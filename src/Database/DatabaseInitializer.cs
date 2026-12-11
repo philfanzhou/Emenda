@@ -58,6 +58,7 @@ public static partial class DatabaseInitializer
         ArchiveReviewedExtractions.MigrationId,
         WorksheetArchive.MigrationId,
         OptionalExamDetails.MigrationId,
+        ImageLayoutMigration.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -423,6 +424,7 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedTables.UnionWith(ConversationMistakeSchema.Tables);
         if (schema.Corrections) expectedTables.UnionWith(ExtractionCorrectionsSchema.Tables);
         if (schema.Deletion) expectedTables.Add("extraction_deletion");
+        if (version >= 38) expectedTables.Add("image_location");
         if (version >= 36) expectedTables.UnionWith(["worksheet_page", "student_exam"]);
         if (version >= 23) expectedTables.UnionWith(ImageVariantSchema.Tables);
         if (version >= 32) expectedTables.Add("managed_legacy_image");
@@ -461,6 +463,7 @@ public static partial class DatabaseInitializer
         if (version >= 35) expectedColumns.UnionWith(["extraction_job|archived_at|timestamp with time zone|Y",
             "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
+        if (version >= 38) expectedColumns.UnionWith(ImageLayoutMigration.Columns);
         if (version >= 36) expectedColumns.UnionWith(WorksheetArchive.Columns);
         if (version >= 37)
         {
@@ -561,6 +564,7 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedIndexes.UnionWith(ConversationMistakeSchema.Indexes);
         if (schema.Corrections) expectedIndexes.UnionWith(ExtractionCorrectionsSchema.Indexes);
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
+        if (version >= 38) expectedIndexes.UnionWith(["image_location_pkey|image_location|handle|U", "image_location_due|image_location|next_attempt|N", "image_location_source|image_location|source|N", "image_location_target|image_location|target|N"]);
         if (version >= 36) expectedIndexes.UnionWith(["worksheet_page_pkey|worksheet_page|student_id,id|U", "student_exam_pkey|student_exam|student_id,id|U", "student_exam_date_idx|student_exam|student_id,exam_date,id|N"]);
         if (version >= 23) expectedIndexes.UnionWith(ImageVariantSchema.Indexes);
         if (version >= 32) expectedIndexes.UnionWith(["managed_legacy_image_pkey|managed_legacy_image|path|U", "ix_managed_legacy_image_due|managed_legacy_image|next_attempt|N"]);
@@ -620,6 +624,7 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedConstraints.UnionWith(ConversationMistakeSchema.Constraints);
         if (schema.Corrections) expectedConstraints.UnionWith(ExtractionCorrectionsSchema.Constraints);
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
+        if (version >= 38) expectedConstraints.Add("image_location_pkey|p|handle|-|-|-|V");
         if (version >= 36) expectedConstraints.UnionWith(["worksheet_page_pkey|p|student_id,id|-|-|-|V", "student_exam_pkey|p|student_id,id|-|-|-|V"]);
         if (version >= 23) expectedConstraints.UnionWith(ImageVariantSchema.Constraints);
         if (version >= 32) expectedConstraints.Add("managed_legacy_image_pkey|p|path|-|-|-|V");

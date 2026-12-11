@@ -69,9 +69,9 @@ public sealed partial class ExtractionService
         if (!await oss.ObjectExistsAsync(path).WaitAsync(ct))
         {
             var split = path.LastIndexOf('/');
-            var folder = path["mistakes/".Length..split];
+            var folder = path[(path.IndexOf('/') + 1)..split];
             // Do not release the job lock while an uncancellable PUT can still complete.
-            var actual = await oss.UploadAsync(bytes, path[(split + 1)..], contentType, OssBucket.Mistakes, folder);
+            var actual = await oss.UploadAsync(bytes, path[(split + 1)..], contentType, path.StartsWith("emenda/", StringComparison.Ordinal) ? OssBucket.Emenda : OssBucket.Mistakes, folder);
             if (actual != path) throw new ExtractionException("storage_path_conflict", 503);
         }
         var stored = await ReadObjectAsync(path, Rules.MaxCropBytes, ct);

@@ -128,7 +128,7 @@ public static partial class ExtractionEndpoints
             var page = await db.Database.SqlQuery<Guid?>($"""
                 SELECT pages[{position}] AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
                 """).SingleOrDefaultAsync(ct);
-            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct), mutable: true) : Error("page_not_found", 404);
+            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct, id), mutable: true) : Error("page_not_found", 404);
         });
         exams.MapPost("/{id:guid}/analysis", AnalyzeExamAsync);
         exams.MapGet("/{id:guid}/analysis", ExamResultAsync);
@@ -143,7 +143,8 @@ public static partial class ExtractionEndpoints
         var title = details.NormalizedTitle;
         if (id == Guid.Empty || !details.Valid ||
             paper.Pages is not { Length: >= 1 and <= Rules.MaxWorksheetPages }) throw new ExtractionException("invalid_exam");
-        await ExtractionService.ResolvePagesAsync(db, student, paper.Pages, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var pages = await ExtractionService.ResolvePagesAsync(db, student, paper.Pages, ct);
         var hash = Payload.HashJson(paper with { Title = title });
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,pages,admission_hash)
@@ -153,6 +154,8 @@ public static partial class ExtractionEndpoints
         if (inserted == 0 && !await db.Database.SqlQuery<string>($"""
             SELECT admission_hash AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
             """).AnyAsync(value => value == hash, ct)) throw new ExtractionException("exam_conflict", 409);
+        if (inserted == 1) await ExtractionService.BindArchiveFilesAsync(db, student, id, pages, ct);
+        await tx.CommitAsync(ct);
         return Ok(new { id });
     }
 
@@ -167,7 +170,7 @@ public static partial class ExtractionEndpoints
             var pages = await db.Database.SqlQuery<Guid[]>($"""
                 SELECT pages AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
                 """).SingleAsync(ct);
-            var admitted = await service.SubmitPagesAsync(access, student, pages, true, ct);
+            var admitted = await service.SubmitPagesAsync(access, student, pages, true, ct, id);
             jobId = await ExtractionService.BindExamJobAsync(db, student, id, admitted.Id, ct);
         }
         var job = await service.StartAsync(access, jobId.Value, ct);

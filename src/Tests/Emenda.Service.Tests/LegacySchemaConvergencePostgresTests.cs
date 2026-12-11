@@ -329,7 +329,7 @@ public sealed class LegacySchemaConvergencePostgresTests
                 (await Assert.ThrowsAsync<PostgresException>(() => database.ExecuteAsync(statement))).MessageText);
         // The latest migration is forward-only; no downgrade can reach the archive migration.
         var before = await database.SnapshotAsync();
-        Assert.Contains("managed_legacy_image_irreversible", (await Assert.ThrowsAsync<PostgresException>(() =>
+        Assert.Contains("image_layout_irreversible", (await Assert.ThrowsAsync<PostgresException>(() =>
             context.GetService<IMigrator>().MigrateAsync(LegacyArchiveSchema.Migration))).MessageText);
         Assert.Equal(before, await database.SnapshotAsync());
         Assert.Equal(3, (await database.ArchiveAsync()).Count);

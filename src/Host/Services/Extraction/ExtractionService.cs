@@ -1,5 +1,6 @@
 using Emenda.Common.Oss;
 using Emenda.Database;
+using Emenda.Host.Services.Images;
 using Emenda.Database.Entities;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
@@ -47,7 +48,7 @@ public sealed partial class ExtractionService(
         foreach (var source in sources)
         {
             if (StudentOriginalReference.From(source.Path) is { } shared) shared.CheckOwner(job.Id, job.StudentId);
-            else if (!IsJobObjectPath(job.Id, source.Path) && source.Path != PagePath(job.StudentId, source.Sha256, source.ContentType)) throw StudentOriginalReference.Invalid();
+            else if (!IsJobObjectPath(job.Id, source.Path) && !IsExamSource(job.StudentId, source) && source.Path != PagePath(job.StudentId, source.Sha256, source.ContentType)) throw StudentOriginalReference.Invalid();
         }
         return sources;
     }
@@ -97,18 +98,18 @@ public sealed partial class ExtractionService(
     }
 
     public async Task<ExtractionJobView> SubmitPagesAsync(ExtractionAccess access, string studentId, Guid[]? ids,
-        bool manualStart, CancellationToken ct)
+        bool manualStart, CancellationToken ct, Guid? exam = null)
     {
         if (ids is not { Length: >= 1 and <= Rules.MaxWorksheetPages } || ids.Contains(Guid.Empty))
             throw new ExtractionException("invalid_page_reference");
         if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
         await using var db = Open();
         var pages = await ResolvePagesAsync(db, studentId, ids, ct);
-        return await SubmitCoreAsync(access, studentId, null, null, [], manualStart, ct, pages);
+        return await SubmitCoreAsync(access, studentId, null, null, [], manualStart, ct, pages, exam);
     }
 
     private async Task<ExtractionJobView> SubmitCoreAsync(ExtractionAccess access, string studentId, int? grade,
-        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct, WorksheetPage[]? pages = null)
+        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct, WorksheetPage[]? pages = null, Guid? exam = null)
     {
         if (string.IsNullOrWhiteSpace(access.Caller)) throw new ExtractionException("caller_required", 401);
         var owner = Owner(access);
@@ -161,8 +162,10 @@ public sealed partial class ExtractionService(
                     if (pages != null)
                     {
                         var page = pages[i];
-                        var path = PagePath(studentId, page.Sha256, page.ContentType);
-                        originals.Add(new(Guid.NewGuid(), path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation));
+                        var sourceId = Guid.NewGuid();
+                        var path = exam is Guid archive ? ImageLayout.ExamPage(studentId, archive, page.ImageId, page.ContentType)
+                            : $"{JobStoragePrefix(jobId)}originals/{sourceId:N}.{(page.ContentType == "image/png" ? "png" : "jpg")}";
+                        originals.Add(new(sourceId, path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation));
                         continue;
                     }
                     // Only the assertion-verified images route can enroll a shared original.
@@ -215,6 +218,7 @@ public sealed partial class ExtractionService(
             current.Status = StartsManually(current) ? "AwaitingStart" : "Queued";
             current.UpdatedAt = await NowAsync(queue, ct);
             await queue.SaveChangesAsync(ct);
+            if (pages != null && exam == null) await BindJobReceiptsAsync(queue, studentId, pages, Sources(current), ct);
             // Display variants for the stored originals are produced by the background backlog.
             await ImageVariantSchema.EnqueueAsync(queue, Sources(current).Select(s => s.Path), ct);
         }

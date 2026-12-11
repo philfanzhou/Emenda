@@ -13,6 +13,7 @@ public enum OssBucket
     Mistakes,     // mistakes/
     Questions,    // questions/
     Documents,    // documents/
+    Emenda,       // emenda/
 }
 
 public interface IOssService
@@ -40,7 +41,14 @@ public class OssObjectInfo
     public DateTimeOffset? LastModified { get; set; }
 }
 
-public class S3OssService : IOssService, IDisposable
+public interface IImageObjectStore : IOssService
+{
+    Task<bool> PurgeImageFamilyAsync(string path);
+    Task<List<OssObjectInfo>> ListAnalysisObjectsAsync(Guid jobId);
+    Task<List<OssObjectInfo>> ListMistakeImageAsync(string original);
+}
+
+public class S3OssService : IImageObjectStore, IDisposable
 {
     private readonly IMinioClient _internalClient;
     private readonly IMinioClient _presignClient;
@@ -235,13 +243,15 @@ public class S3OssService : IOssService, IDisposable
         return PurgeVersionsAsync(objectPath);
     }
 
+    public Task<bool> PurgeImageFamilyAsync(string path) => PurgeVersionsAsync(path);
+
     private async Task<bool> PurgeVersionsAsync(string objectPath)
     {
         try
         {
             _prefixValidator?.ValidateWritePath(objectPath);
             using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var paths = AnalysisPreview.IsObjectPath(objectPath) ? [objectPath] : ThumbnailHelper.GetAllThumbnailPaths(objectPath).Prepend(objectPath);
+            var paths = AnalysisPreview.IsObjectPath(objectPath) || ThumbnailHelper.IsThumbnailPath(objectPath) ? [objectPath] : ThumbnailHelper.GetAllThumbnailPaths(objectPath).Prepend(objectPath);
             foreach (var path in paths)
             {
                 var versions = new List<string?>();
@@ -296,9 +306,20 @@ public class S3OssService : IOssService, IDisposable
         }
     }
 
-    public async Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId)
+    public Task<List<OssObjectInfo>> ListExtractionObjectsAsync(Guid jobId) => ListPrefixAsync($"mistakes/extractions/{jobId:N}/");
+
+    public Task<List<OssObjectInfo>> ListAnalysisObjectsAsync(Guid jobId) => ListPrefixAsync($"emenda/analysis-jobs/{jobId:N}/");
+
+    public Task<List<OssObjectInfo>> ListMistakeImageAsync(string original)
     {
-        var prefix = $"mistakes/extractions/{jobId:N}/";
+        if (!original.StartsWith("emenda/mistake-images/", StringComparison.Ordinal) ||
+            !original.EndsWith("/original.png", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid mistake image address.", nameof(original));
+        return ListPrefixAsync(original[..(original.LastIndexOf('/') + 1)]);
+    }
+
+    private async Task<List<OssObjectInfo>> ListPrefixAsync(string prefix)
+    {
         var objects = new List<OssObjectInfo>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -404,6 +425,7 @@ public class S3OssService : IOssService, IDisposable
         OssBucket.Mistakes => "mistakes",
         OssBucket.Questions => "questions",
         OssBucket.Documents => "documents",
+        OssBucket.Emenda => "emenda",
         _ => "others"
     };
 
