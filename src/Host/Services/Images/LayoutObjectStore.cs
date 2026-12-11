@@ -66,9 +66,10 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
         var key = await ResolveAsync(handle, true);
         if (key == handle && handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) && handle.Contains("/versions/", StringComparison.Ordinal))
             throw new InvalidDataException("A crop write requires its registered student and image address.");
-        // A v37 Staging job can have a receipt before the interrupted PUT ever created the source.
-        // Resume from the newly supplied, verified bytes and publish the whole family through the worker.
-        if (!ThumbnailHelper.IsThumbnailPath(handle) && handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal))
+        // A staging job or old worksheet receipt may point to a missing original. A replay of the
+        // same verified bytes can resume every pending copy without recreating the old address.
+        if (!ThumbnailHelper.IsThumbnailPath(handle) && (handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) ||
+            handle.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal)))
         {
             await using var db = new MistakeDbContext(options);
             var pending = await Locations(db).Where(l => l.Handle == handle && !l.Ready).SingleOrDefaultAsync();

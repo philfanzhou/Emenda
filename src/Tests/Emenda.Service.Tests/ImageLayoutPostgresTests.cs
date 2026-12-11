@@ -99,6 +99,44 @@ public sealed class ImageLayoutPostgresTests
     }
 
     [Fact]
+    public async Task ReuploadRestoresMissingHistoricalPageForEveryExam()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync(initialize: false);
+        await using var db = database.CreateContext();
+        await db.GetService<IMigrator>().MigrateAsync("20261210030000_OptionalExamDetails");
+        var options = new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options;
+        var store = new LayoutObjectStore(options, database.Files);
+        var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
+            Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
+            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        const string student = "recovered-worksheet";
+        var bytes = ExtractionTestImages.Png();
+        var hash = Payload.HashBytes(bytes);
+        var page = Payload.Identity($"worksheet:{student}:{hash}");
+        var exams = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height)
+            VALUES({student},{page},{hash},'image/png',{bytes.Length},1,1)
+            """);
+        foreach (var exam in exams)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO student_exam(student_id,id,pages,admission_hash) VALUES({student},{exam},{new[] { page }},'saved')
+                """);
+        await DatabaseInitializer.UpgradeToTargetAsync(db);
+        Assert.Equal(page, await service.UploadPageAsync(student, new() { Content = bytes, ContentType = "image/png" }, default));
+        for (var i = 0; i < 10; i++)
+            if (!await ImageRelocationWorker.RunOnceAsync(db, database.Files, NullLogger.Instance, default)) break;
+        Assert.False(await LayoutObjectStore.Locations(db).AnyAsync(l => !l.Ready));
+        foreach (var exam in exams)
+        {
+            Assert.Equal(bytes, (await service.ReadPageAsync(student, page, null, default, exam)).Bytes);
+            var key = ImageLayout.ExamPage(student, exam, page, "image/png");
+            foreach (var path in ThumbnailHelper.GetAllThumbnailPaths(key))
+                Assert.True(await database.Files.ObjectExistsAsync(path));
+        }
+    }
+
+    [Fact]
     public async Task PrivateLegacyBucketMovesExistingPhotosAndPurgesOnlyAfterLastReference()
     {
         var endpoint = Environment.GetEnvironmentVariable("EMENDA_LAYOUT_TEST_S3_ENDPOINT");
