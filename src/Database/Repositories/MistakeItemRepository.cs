@@ -8,6 +8,9 @@ namespace Emenda.Database.Repositories;
 
 public class MistakeItemRepository : IMistakeItemRepository
 {
+    /// <summary>The learner view selects confirmed mistakes; it is never a stored review status.</summary>
+    private const int LearnerViewReviewStatus = 4;
+
     private readonly MistakeDbContext _dbContext;
 
     public MistakeItemRepository(MistakeDbContext dbContext)
@@ -94,8 +97,7 @@ public class MistakeItemRepository : IMistakeItemRepository
 
         if (subject > 0) query = query.Where(m => m.Subject == subject);
         if (grade > 0) query = query.Where(m => m.Grade == grade);
-        // 4 is the learner view, never a stored status: confirmed mistakes.
-        if (reviewStatus == 4) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed);
+        if (reviewStatus == LearnerViewReviewStatus) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed);
         else if (reviewStatus > 0) query = query.Where(m => m.ReviewStatus == reviewStatus);
 
         var totalCount = await query.CountAsync();

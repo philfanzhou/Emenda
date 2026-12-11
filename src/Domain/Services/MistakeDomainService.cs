@@ -17,6 +17,15 @@ public class MistakeConflictException : Exception
 
 public class MistakeDomainService : IMistakeDomainService
 {
+    /// <summary>The highest grade a mistake may carry.</summary>
+    private const int MaxGrade = 12;
+
+    /// <summary>The highest subject a mistake may carry.</summary>
+    private const int MaxSubject = 9;
+
+    /// <summary>The longest question-library identifier a mistake may link to.</summary>
+    private const int MaxQuestionIdLength = 36;
+
     private readonly IMistakeItemRepository _items;
     private readonly IProcessLogRepository _logs;
     private readonly IUnitOfWork _unitOfWork;
@@ -70,12 +79,12 @@ public class MistakeDomainService : IMistakeDomainService
         item.RootCause = rootCause;
         item.UpdatedAt = DateTimeOffset.UtcNow;
 
-        if (grade.HasValue && grade.Value > 0 && grade.Value <= 12)
+        if (grade.HasValue && grade.Value > 0 && grade.Value <= MaxGrade)
         {
             item.Grade = grade.Value;
         }
 
-        if (subject.HasValue && subject.Value > 0 && subject.Value <= 9)
+        if (subject.HasValue && subject.Value > 0 && subject.Value <= MaxSubject)
         {
             item.Subject = subject.Value;
         }
@@ -113,8 +122,8 @@ public class MistakeDomainService : IMistakeDomainService
 
         if (!string.IsNullOrEmpty(questionId))
         {
-            if (questionId.Length > 36 || questionId.Trim() != questionId || questionId.Any(char.IsControl))
-                throw new MistakeValidationException("题库题目 ID 最长 36 个字符，不能包含控制字符或首尾空白");
+            if (questionId.Length > MaxQuestionIdLength || questionId.Trim() != questionId || questionId.Any(char.IsControl))
+                throw new MistakeValidationException($"题库题目 ID 最长 {MaxQuestionIdLength} 个字符，不能包含控制字符或首尾空白");
             if (!string.IsNullOrEmpty(item.QuestionId) && item.QuestionId != questionId)
                 throw new MistakeConflictException("question_already_linked");
             item.QuestionId = questionId;
