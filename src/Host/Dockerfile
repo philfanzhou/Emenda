@@ -60,6 +60,7 @@ COPY docs/Integration/emenda-extraction-v19.json docs/Integration/emenda-extract
 COPY docs/Integration/emenda-extraction-v20.json docs/Integration/emenda-extraction-v20.json
 COPY docs/Integration/emenda-extraction-v21.json docs/Integration/emenda-extraction-v21.json
 COPY docs/Integration/emenda-extraction-v22.json docs/Integration/emenda-extraction-v22.json
+COPY docs/Integration/emenda-extraction-v23.json docs/Integration/emenda-extraction-v23.json
 COPY vendor/Emenda.Common vendor/Emenda.Common
 
 RUN dotnet publish "src/Host/Emenda.Host.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false --no-restore

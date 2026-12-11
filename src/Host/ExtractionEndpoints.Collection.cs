@@ -171,9 +171,11 @@ public static partial class ExtractionEndpoints
                 SELECT pages AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
                 """).SingleAsync(ct);
             var admitted = await service.SubmitPagesAsync(access, student, pages, true, ct, id);
-            jobId = admitted.Id;
+            return Ok(new { admitted.Id, admitted.Status });
         }
-        var job = await service.StartAsync(access, jobId.Value, ct);
+        // Creating the analysis binds the task without starting it: the bound task keeps its own state
+        // and waits in AwaitingStart until the caller starts it through POST /api/intake/extractions/{id}/start.
+        var job = await service.GetAsync(access, jobId.Value, ct);
         return Ok(new { job.Id, job.Status });
     }
 
