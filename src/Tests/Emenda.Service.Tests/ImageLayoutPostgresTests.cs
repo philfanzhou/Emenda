@@ -14,6 +14,76 @@ namespace Emenda.Service.Tests;
 public sealed class ImageLayoutPostgresTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FlatExamUpgradeRetainsOldJobReadsAndCleansNestedObjects(bool published)
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync(initialize: false);
+        await using var db = database.CreateContext();
+        await db.GetService<IMigrator>().MigrateAsync("20261211070000_ImageLayout");
+        var raw = database.Files;
+        var options = new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options;
+        var store = new LayoutObjectStore(options, raw);
+        var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
+            Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
+            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        const string student = "v38-exam";
+        var bytes = ExtractionTestImages.Png();
+        var hash = Payload.HashBytes(bytes);
+        var page = Payload.Identity($"worksheet:{student}:{hash}");
+        var exam = Guid.NewGuid();
+        var folder = $"emenda/exam-papers/{Payload.Identity(student):N}/{exam.ToString("N")[..2]}/{exam:N}";
+        var flat = $"{folder}/{page:N}.png";
+        var nested = $"{folder}/pages/{page:N}.png";
+        var old = $"mistakes/worksheets/{Payload.Identity(student):N}/{hash}.png";
+        var job = Guid.NewGuid();
+        var source = new ExtractionSource(Guid.NewGuid(), nested, "image/png", bytes.Length, hash, 1, 1, null);
+        var manifest = Payload.Serialize(new[] { source });
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height)
+            VALUES({student},{page},{hash},'image/png',{bytes.Length},1,1);
+            INSERT INTO student_exam(student_id,id,pages,admission_hash,analysis_job)
+            VALUES({student},{exam},{new[] {page}},'saved',{job});
+            INSERT INTO extraction_job(id,caller,student_id,source_key,payload_hash,status,sources_json,created_at,updated_at)
+            VALUES({job},'caller:test',{student},'layout','admitted','AwaitingStart',{manifest}::jsonb,now(),now());
+            INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
+            VALUES({nested},{nested},{old},{hash},{published},true,now()),({old},{nested},{old},{hash},{published},true,now());
+            """);
+        await LayoutObjectStore.PutAsync(raw, old, bytes, "image/png");
+        if (published) await LayoutObjectStore.PutAsync(raw, nested, bytes, "image/png");
+        await LayoutObjectStore.PutAsync(raw, ImageVariants.PathFor(nested, "small"), ImageVariants.Render(bytes)["small"], "image/jpeg");
+        await DatabaseInitializer.UpgradeToTargetAsync(db);
+        Assert.Equal(bytes, (await service.ReadSourceAsync(new("test", "teacher"), job, source.Id)).Bytes);
+        Assert.Equal(bytes, (await service.ReadPageAsync(student, page, null, default, exam)).Bytes);
+
+        // A conflicting flat image must leave the readable v38 family intact across a retry.
+        await LayoutObjectStore.PutAsync(raw, flat, [1, 2], "image/png");
+        await DrainAsync();
+        Assert.True(await raw.ObjectExistsAsync(ImageVariants.PathFor(nested, "small")));
+        Assert.Equal(bytes, (await service.ReadSourceAsync(new("test", "teacher"), job, source.Id)).Bytes);
+        await raw.DeleteIfExistsAsync(flat);
+        for (var pass = 0; pass < 3; pass++)
+        {
+            await db.Database.ExecuteSqlRawAsync("UPDATE image_location SET next_attempt=now() WHERE next_attempt IS NOT NULL");
+            await DrainAsync();
+        }
+        Assert.False(await db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\" FROM image_location WHERE next_attempt IS NOT NULL").AnyAsync());
+        Assert.False(await raw.ObjectExistsAsync(old));
+        foreach (var key in ThumbnailHelper.GetAllThumbnailPaths(nested).Prepend(nested)) Assert.False(await raw.ObjectExistsAsync(key));
+        foreach (var key in ThumbnailHelper.GetAllThumbnailPaths(flat).Prepend(flat)) Assert.True(await raw.ObjectExistsAsync(key));
+        Assert.Equal(bytes, (await service.ReadSourceAsync(new("test", "teacher"), job, source.Id)).Bytes);
+        Assert.Equal(ImageVariants.Render(bytes)["small"],
+            (await service.ReadSourceAsync(new("test", "teacher"), job, source.Id, "small")).Bytes);
+
+        async Task DrainAsync()
+        {
+            for (var i = 0; i < 20; i++)
+                if (!await ImageRelocationWorker.RunOnceAsync(db, raw, NullLogger.Instance, default)) return;
+            Assert.Fail("Relocation queue did not become idle.");
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TaskRemovalWaitsForReusableReceiptOrNewArchive(bool archive)
@@ -54,8 +124,12 @@ public sealed class ImageLayoutPostgresTests
         await Drain();
         Assert.True(await store.DeleteExtractionOriginalAsync(handle));
         Assert.False(await raw.ObjectExistsAsync(jobKey));
-        var destination = archive ? ImageLayout.ExamPage(student, exam, receipt, "image/png") : stage;
+        var destination = archive
+            ? $"emenda/exam-papers/{Payload.Identity(student):N}/{exam.ToString("N")[..2]}/{exam:N}/{receipt:N}.png"
+            : stage;
         Assert.True(await raw.ObjectExistsAsync(destination));
+        foreach (var path in ThumbnailHelper.GetAllThumbnailPaths(destination))
+            Assert.True(await raw.ObjectExistsAsync(path));
         Assert.Equal(bytes, (await service.ReadPageAsync(student, receipt, null, default, archive ? exam : null)).Bytes);
     }
 
@@ -227,7 +301,7 @@ public sealed class ImageLayoutPostgresTests
         await LayoutObjectStore.PutAsync(raw, parent, bytes, "image/png");
         await LayoutObjectStore.PutAsync(raw, legacy, bytes, "image/png");
         await LayoutObjectStore.PutAsync(raw, crop, bytes, "image/png");
-        Assert.Equal(38, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+        Assert.Equal(39, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
         var store = new LayoutObjectStore(new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options, raw);
         var targets = exams.Select(exam => ImageLayout.ExamPage(student, exam, page, "image/png")).ToArray();
         var log = NullLogger.Instance;

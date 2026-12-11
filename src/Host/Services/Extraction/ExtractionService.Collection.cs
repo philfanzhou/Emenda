@@ -19,10 +19,11 @@ public sealed partial class ExtractionService
 
     private static bool IsExamSource(string student, ExtractionSource source)
     {
-        var parts = source.Path.Split('/');
-        if (parts.Length != 7 || !Guid.TryParseExact(parts[4], "N", out var exam)) return false;
+        var path = ImageLayout.FlatExamPage(source.Path);
+        var parts = path.Split('/');
+        if (parts.Length != 6 || !Guid.TryParseExact(parts[4], "N", out var exam)) return false;
         var page = Payload.Identity($"worksheet:{student}:{source.Sha256}");
-        return source.Path == ImageLayout.ExamPage(student, exam, page, source.ContentType);
+        return path == ImageLayout.ExamPage(student, exam, page, source.ContentType);
     }
 
     // Saving and replaying an exam are atomic with the durable copy plan. Page order lives on student_exam.
