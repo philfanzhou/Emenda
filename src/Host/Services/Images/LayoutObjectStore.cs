@@ -39,7 +39,8 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     {
         var path = await ResolveAsync(handle, false);
         try { return await read(path); }
-        catch (Exception)
+        catch (Exception) when (path != handle || handle.StartsWith("mistakes/", StringComparison.Ordinal) ||
+            handle.StartsWith("emenda/exam-papers/", StringComparison.Ordinal))
         {
             var current = await ResolveAsync(handle, false);
             if (current == path) throw;

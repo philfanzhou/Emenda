@@ -124,8 +124,12 @@ public sealed class ImageLayoutPostgresTests
         await Drain();
         Assert.True(await store.DeleteExtractionOriginalAsync(handle));
         Assert.False(await raw.ObjectExistsAsync(jobKey));
-        var destination = archive ? ImageLayout.ExamPage(student, exam, receipt, "image/png") : stage;
+        var destination = archive
+            ? $"emenda/exam-papers/{Payload.Identity(student):N}/{exam.ToString("N")[..2]}/{exam:N}/{receipt:N}.png"
+            : stage;
         Assert.True(await raw.ObjectExistsAsync(destination));
+        foreach (var path in ThumbnailHelper.GetAllThumbnailPaths(destination))
+            Assert.True(await raw.ObjectExistsAsync(path));
         Assert.Equal(bytes, (await service.ReadPageAsync(student, receipt, null, default, archive ? exam : null)).Bytes);
     }
 
