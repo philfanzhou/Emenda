@@ -229,7 +229,7 @@ if (layoutEnabled)
         adminSettings.MissingKeys.Count == 0 ? "none" : string.Join(", ", adminSettings.MissingKeys));
 }
 
-app.Logger.LogInformation("OSS: Endpoint={Endpoint}, Bucket={Bucket}, Prefixes=mistakes/",
+app.Logger.LogInformation("OSS: Endpoint={Endpoint}, Bucket={Bucket}, Prefixes=emenda/,mistakes/",
     ossConfig.InternalEndpoint, ossConfig.BucketName);
 
 using (var scope = app.Services.CreateScope())

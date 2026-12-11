@@ -60,6 +60,45 @@ public sealed class ImageLayoutPostgresTests
     }
 
     [Fact]
+    public async Task NewJobCanReuseReceiptWhileDeletedJobIsDetachingItsOriginal()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var options = new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options;
+        var raw = database.Files;
+        var store = new LayoutObjectStore(options, raw);
+        var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
+            Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
+            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        const string student = "reused-upload";
+        var bytes = ExtractionTestImages.Png();
+        var caller = new ExtractionAccess("test", "student");
+        var receipt = await service.UploadPageAsync(student, new() { Content = bytes, ContentType = "image/png" }, default);
+        var first = await service.SubmitPagesAsync(caller, student, [receipt], true, default);
+        await DrainAsync();
+        await service.DeleteAsync(new("admin", "admin", true), first.Id);
+        await service.RunCleanupAsync();
+        var second = await service.SubmitPagesAsync(caller, student, [receipt], true, default);
+        Assert.NotEqual(first.Id, second.Id);
+        await DrainAsync();
+        Assert.False(await LayoutObjectStore.Locations(db).AnyAsync(l => l.Retire && l.Source != null));
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_object SET next_attempt=now() WHERE job_id={first.Id}");
+        await service.RunCleanupAsync();
+        Assert.False(await raw.ObjectExistsAsync(ImageLayout.DefaultKey(Assert.Single(first.Sources).Path)));
+        var key = ImageLayout.DefaultKey(Assert.Single(second.Sources).Path);
+        foreach (var path in ThumbnailHelper.GetAllThumbnailPaths(key).Prepend(key))
+            Assert.True(await raw.ObjectExistsAsync(path));
+        Assert.Equal(bytes, (await service.ReadPageAsync(student, receipt, null, default)).Bytes);
+
+        async Task DrainAsync()
+        {
+            for (var i = 0; i < 20; i++)
+                if (!await ImageRelocationWorker.RunOnceAsync(db, raw, NullLogger.Instance, default)) return;
+            Assert.Fail("Unexpected relocation backlog.");
+        }
+    }
+
+    [Fact]
     public async Task PrivateLegacyBucketMovesExistingPhotosAndPurgesOnlyAfterLastReference()
     {
         var endpoint = Environment.GetEnvironmentVariable("EMENDA_LAYOUT_TEST_S3_ENDPOINT");

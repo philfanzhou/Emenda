@@ -74,7 +74,7 @@ public sealed partial class ExtractionService
                 VALUES({handle},{target},{staging},{page.Sha256},false,true,clock_timestamp())
                 ON CONFLICT(handle) DO UPDATE SET target=excluded.target,
                     source=CASE WHEN image_location.ready THEN image_location.target ELSE image_location.source END,
-                    ready=false,retire=true,next_attempt=clock_timestamp()
+                    ready=false,retire=(image_location.ready OR image_location.retire),next_attempt=clock_timestamp()
                 WHERE image_location.target={staging}
                 """, ct);
         }
