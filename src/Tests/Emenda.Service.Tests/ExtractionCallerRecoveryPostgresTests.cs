@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Emenda.Database;
-using Emenda.Database.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -46,7 +45,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(24, upgraded.FromVersion);
-        Assert.Equal(40, upgraded.ToVersion);
+        Assert.Equal(41, upgraded.ToVersion);
         var retained = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == school);
         Assert.Null(retained.QuestionId);
         Assert.Equal(extractionQuestionId, JsonSerializer.Deserialize<JsonElement>(retained.SourceDetail!).GetProperty("questionId").GetGuid());
@@ -78,15 +77,14 @@ public sealed class ExtractionCallerRecoveryPostgresTests
     {
         var job = Guid.NewGuid();
         await ExtractionJobFixture.InsertReceiptAsync(db, job, OwnerHash(caller));
-        var item = new MistakeItemEntity
-        {
-            Id = Guid.NewGuid(), QuestionId = questionId?.ToString("D"), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = $"extract:{job:N}", ReviewStatus = 2,
-            SourceRegions = [new() { SourceImagePath = $"mistakes/extractions/{job:N}/retained/crop.png" }],
-            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
-        };
-        db.MistakeItems.Add(item);
-        await db.SaveChangesAsync();
-        return item.Id;
+        // The current EF mapping also writes source_exam_id, which does not exist in v24.
+        var id = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,
+                created_at,updated_at,question_id)
+            VALUES({id},'s',2,4,{$"extract:{job:N}"},'[]',2,now(),now(),{questionId?.ToString("D")})
+            """);
+        return id;
     }
 
     private static Task<string?> CallerAsync(MistakeDbContext db, Guid id) =>

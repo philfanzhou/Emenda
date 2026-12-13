@@ -19,6 +19,24 @@ public sealed class ExtractionWorkflowPostgresTests
     private static readonly ExtractionAccess Admin = new("admin", "reviewer", true);
 
     [Fact]
+    public async Task RecoverSignedUploadsWithoutStartingOrDuplicatingJobs()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var service = Service(database, new Analyzer(_ => new QuestionAnalysisResult("unused", [])));
+        var upload = Upload(images: 2);
+        var job = await service.SubmitImagesAsync(Caller, upload.StudentId, upload.Images, true);
+        Assert.Equal((1, 0, 0), await service.RecoverWorksheetsAsync(false, default));
+        Assert.Equal((1, 1, 0), await service.RecoverWorksheetsAsync(true, default));
+        Assert.Equal((0, 0, 0), await service.RecoverWorksheetsAsync(true, default));
+        await using var db = database.CreateContext();
+        var pages = await db.Database.SqlQueryRaw<Guid[]>("SELECT pages AS \"Value\" FROM student_worksheet").SingleAsync();
+        Assert.Equal(2, pages.Length);
+        Assert.Equal("AwaitingStart", (await service.GetAsync(Caller, job.Id)).Status);
+        await service.DeleteAsync(Admin, job.Id);
+        Assert.Equal(upload.Images[1].Content, (await service.ReadPageAsync(upload.StudentId, pages[1], null, default)).Bytes);
+    }
+
+    [Fact]
     public async Task MultiImageQuestionAndSingleImageQuestions_MistakesAndUnknownJudgmentsAreMaterialized()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

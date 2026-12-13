@@ -248,6 +248,18 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+if (args.FirstOrDefault() == "recover-worksheets")
+{
+    if (args.Length != 2 || args[1] is not ("audit" or "apply"))
+        throw new ArgumentException("Usage: recover-worksheets audit|apply");
+    using var scope = app.Services.CreateScope();
+    var service = scope.ServiceProvider.GetRequiredService<Emenda.Host.Services.Extraction.ExtractionService>();
+    var result = await service.RecoverWorksheetsAsync(args[1] == "apply", CancellationToken.None);
+    Console.WriteLine($"Verified {result.Checked}, imported {result.Imported}, skipped with errors {result.Failed}.");
+    Environment.ExitCode = result.Failed == 0 ? 0 : 1;
+    return;
+}
+
 if (args.FirstOrDefault() == "orient-extraction")
 {
     if (args.Length != 3 || !Guid.TryParse(args[1], out var jobId) || !int.TryParse(args[2], out var version) || version < 0)

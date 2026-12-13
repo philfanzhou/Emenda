@@ -29,6 +29,10 @@ _Avoid_: Error Type、Process Log
 **Extraction Supplement**:
 绑定原 Extraction Job、原题和原 Mistake Item 的补图请求及接收回执。使用 PendingReview 和可读说明表示待补资料；接受补图不新增错题，也不自动确认审核。
 
+**Worksheet Archive**
+
+An ordered set of stored photos for one student and authenticated caller. The upload has a stable identity and timestamp independent of any extraction job. A job may provide a reviewable result or retained counts. Job cleanup leaves the archive readable. A worksheet has no exam metadata or teacher sharing rule.
+
 **Exam Archive**:
 A learner's dated paper, optional score and ordered immutable worksheet pages. Emenda owns the page registry, private originals and display variants. Saving an exam does not start extraction. An explicit analysis binds the paper to an extraction job; the bound job waits in AwaitingStart until the caller starts it. Job cleanup preserves the archive and its originals.
 

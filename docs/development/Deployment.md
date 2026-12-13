@@ -154,7 +154,7 @@ Mistakes enter through the AI Tutor-backed path only:
 - `POST /api/intake/extractions` — asynchronous automatic extraction (StructaDoc layout plus
   AI Tutor recognition and judgement). It defaults off; see
   [Automatic extraction](../modules/AutomaticExtraction.md) for configuration, limits and
-  the `emenda-extraction-v23` contract. Upgrade Emenda to schema 40 before enabling Portal exam links (mistake-http-v15). Upgrade Emenda to schema 37 and the student portal before accepting photo-only exams. Schema 37 preserves existing records and allows missing titles, subjects and dates. The previous schema requires all three fields for every record before downgrade. The portal uses its existing caller key and student assertion signer for worksheet page receipts. Back up the Emenda database and private mistakes bucket together. From v23, creating an exam analysis binds the task without starting it: the task waits in `AwaitingStart` until the caller sends `POST /api/intake/extractions/{id}/start`. Deploy this Emenda before a portal that expects the exam task to wait; an earlier Emenda starts the exam analysis as soon as it is created. A portal that never sends that start request, such as an older student portal, would leave every exam task waiting, so deploy the portal that starts it together with this Emenda. v17 stores one picture per new question: `questions[].images` is `[]` for new results and the picture is `questions[].primaryImage`. Release a Portal that reads `primaryImage` (falling back to `images` for older records) before or together with this Emenda; an older Portal that reads only `images` shows no task picture for new results, although the grouped summary and the mistake item still show the one picture. v16 added the optional `start=manual` query on `POST /api/intake/extractions/images`, the `AwaitingStart` status and `POST /api/intake/extractions/{id}/start`; callers that omit the query keep immediate queueing. Before enabling v15 withdrawals, upgrade all extraction writers and cleanup workers together so every running worker recognizes withdrawal crop references. A portal can remove the upload immediately on `jobArchived: true`. Refreshing the task list also removes it.
+  the `emenda-extraction-v24` contract. Upgrade Emenda to schema 40 before enabling Portal exam links (mistake-http-v15). Upgrade Emenda to schema 37 and the student portal before accepting photo-only exams. Schema 37 preserves existing records and allows missing titles, subjects and dates. The previous schema requires all three fields for every record before downgrade. The portal uses its existing caller key and student assertion signer for worksheet page receipts. Back up the Emenda database and private mistakes bucket together. Deploy schema 41 and complete [worksheet recovery](#worksheet-recovery) before switching archive clients. v17 stores one picture per new question: `questions[].images` is `[]` for new results and the picture is `questions[].primaryImage`. Release a Portal that reads `primaryImage` (falling back to `images` for older records) before or together with this Emenda; an older Portal that reads only `images` shows no task picture for new results, although the grouped summary and the mistake item still show the one picture. v16 added the optional `start=manual` query on `POST /api/intake/extractions/images`, the `AwaitingStart` status and `POST /api/intake/extractions/{id}/start`; callers that omit the query keep immediate queueing. Before enabling v15 withdrawals, upgrade all extraction writers and cleanup workers together so every running worker recognizes withdrawal crop references. On `jobArchived: true` close the review dialog and preserve the saved group.
 
 The removed entry points `POST /api/intake/uploads`, `POST /api/mistakes/upload`,
 `POST /api/mistakes` and `/api/mistakes/conversation-collections` are no longer mapped.
@@ -176,7 +176,7 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 | `GET /health/live` | Anonymous | Process liveness |
 | `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when layout detection is enabled |
 | `GET /contracts/mistake-http-v14.json` | Anonymous | Lifecycle contract |
-| `GET /contracts/emenda-extraction-v23.json` | Anonymous | Extraction intake contract |
+| `GET /contracts/emenda-extraction-v24.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |
 
 Earlier contracts (`mistake-http-v1`…`v5`, `emenda-intake-v1`) remain available with an
@@ -188,3 +188,29 @@ the removed `/api/intake/uploads` path and must be ported to extraction before i
 used again.
 
 Schema v29 retires the practice table and practice routes. Roll out Portal clients that only consume mistake analysis and review before upgrading Emenda. Restore the pre-upgrade database and matching service image together for rollback.
+
+## Worksheet recovery
+
+Before upgrade inventory the candidate population on the source using read-only SQL. Back up PostgreSQL and the private bucket together and verify restoration on an isolated copy. Stop older writers and cleanup workers during cutover.
+
+```sql
+SELECT status, count(*), sum(jsonb_array_length(sources_json)) AS pages
+FROM extraction_job j
+WHERE caller LIKE 'caller:%'
+  AND (source_key LIKE 'images:%' OR source_key LIKE 'images-manual:%')
+  AND source_key NOT LIKE 'images-manual:worksheet:%'
+  AND NOT EXISTS (SELECT 1 FROM student_exam e WHERE e.analysis_job = j.id)
+GROUP BY status;
+```
+
+Run the v24 host with the same database and bucket configuration. Normal startup migrations run before both commands. Audit verifies source bytes without importing archives. Use an already upgraded clone for rehearsal.
+
+```sh
+dotnet Emenda.Host.dll recover-worksheets audit
+dotnet Emenda.Host.dll recover-worksheets apply
+dotnet Emenda.Host.dll recover-worksheets apply
+```
+
+Check the reported counts and nonzero exits. Resolve missing or corrupt objects before switching clients. Apply creates one group per eligible job using its ID, caller, student, timestamp and ordered verified sources. It preserves the binding and available result counts. A second apply should import zero. Jobs already deleted without sources cannot be reconstructed. Exam bindings and unrelated diagnostic inputs are excluded. No command starts recognition or changes confirmed mistakes.
+
+Start the service, allow relocation to complete and verify signed page reads, student isolation, retained results and unchanged job counts. Switch the portal API and UI together. For rollback keep the upgraded service with its prior contract enabled or restore the matched database and object backup after reconciling any newer writes. Downgrade refuses to discard populated worksheets.

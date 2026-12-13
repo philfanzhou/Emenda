@@ -28,7 +28,7 @@ public sealed partial class ExtractionService
 
     // Saving and replaying an exam are atomic with the durable copy plan. Page order lives on student_exam.
     internal static async Task BindArchiveFilesAsync(MistakeDbContext db, string student, Guid exam,
-        WorksheetPage[] pages, CancellationToken ct)
+        WorksheetPage[] pages, CancellationToken ct, bool worksheet = false)
     {
         foreach (var page in pages.DistinctBy(p => p.ImageId).OrderBy(p => p.ImageId))
         {
@@ -41,13 +41,18 @@ public sealed partial class ExtractionService
             var current = previous.SingleOrDefault();
             var source = current == null ? ImageLayout.DefaultKey(handle) : current.Ready ? current.Target : current.Source!;
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({source},38))", ct);
-            var target = ImageLayout.ExamPage(student, exam, page.ImageId, page.ContentType);
+            var target = worksheet
+                ? $"emenda/worksheet-archives/{Payload.Identity(student):N}/{page.ImageId:N}.{(page.ContentType == "image/png" ? "png" : "jpg")}"
+                : ImageLayout.ExamPage(student, exam, page.ImageId, page.ContentType);
+            if (worksheet && current != null && (current.Target == target || current.Target.StartsWith("emenda/exam-papers/", StringComparison.Ordinal)))
+                continue;
             var retire = source.StartsWith(ImageLayout.Pending, StringComparison.Ordinal) || source.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
                 VALUES({target},{target},{source},{page.Sha256},false,{retire},clock_timestamp()) ON CONFLICT(handle) DO NOTHING
                 """, ct);
-            if (current == null || !current.Target.StartsWith("emenda/exam-papers/", StringComparison.Ordinal))
+            if ((current == null || !current.Target.StartsWith("emenda/exam-papers/", StringComparison.Ordinal)) &&
+                current?.Target.StartsWith("emenda/worksheet-archives/", StringComparison.Ordinal) != true)
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
                     VALUES({handle},{target},{source},{page.Sha256},false,{retire},clock_timestamp())
@@ -89,6 +94,11 @@ public sealed partial class ExtractionService
         try { input = (policy ?? new WorksheetUploadPolicy()).Prepare(input); }
         finally { PagePreparationSlots.Release(); }
         Rules.ValidateImages(student, [input]);
+        return await RegisterPageAsync(student, input, ct);
+    }
+
+    private async Task<Guid> RegisterPageAsync(string student, ExtractionImage input, CancellationToken ct)
+    {
         var hash = Payload.HashBytes(input.Content);
         var id = Payload.Identity($"worksheet:{student}:{hash}");
         var path = PagePath(student, hash, input.ContentType);

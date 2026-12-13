@@ -242,6 +242,7 @@ public sealed partial class ExtractionService
         job.LeaseUntil = null;
         job.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
+        await PreserveWorksheetSummaryAsync(db, job, ct);
     }
 
     private static string SerializeAnalysis(ExtractionQuestionDraft question, int version) =>

@@ -197,6 +197,19 @@ public sealed class ExtractionHttpPostgresTests
             new { objectPath = "mistakes/worksheets/example/page.jpg" });
         Assert.Equal(HttpStatusCode.Forbidden, privateRead.StatusCode);
         var paper = new { pages = new[] { image, image } };
+        var worksheets = rootPath + "/worksheets";
+        var sheet = worksheets + "/" + Guid.NewGuid();
+        for (var replayIndex = 0; replayIndex < 2; replayIndex++)
+        {
+            var archive = await Data<JsonElement>(await Send(HttpMethod.Put, sheet, JsonContent.Create(paper)));
+            Assert.Equal(2, archive.GetProperty("pageCount").GetInt32());
+            Assert.Equal(JsonValueKind.Null, archive.GetProperty("analysisJob").ValueKind);
+        }
+        Assert.Single((await Data<JsonElement>(await Send(HttpMethod.Get, worksheets))).GetProperty("items").EnumerateArray());
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, sheet, routeClaim: examPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, sheet, JsonContent.Create(new { pages = new[] { image } }))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, sheet + "/pages/3")).StatusCode);
+        Assert.Equal(originalBytes, await (await Send(HttpMethod.Get, sheet + "/pages/2")).Content.ReadAsByteArrayAsync());
         (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, examPath, routeClaim: examPath + "/analysis")).StatusCode);
         var unclassified = await Data<JsonElement>(await Send(HttpMethod.Get, rootPath + "/exams"));
@@ -306,6 +319,19 @@ public sealed class ExtractionHttpPostgresTests
         var original = await Send(HttpMethod.Get, examPath + "/pages/1");
         original.EnsureSuccessStatusCode();
         Assert.Equal(originalBytes, await original.Content.ReadAsByteArrayAsync());
+        var binding = await Data<JsonElement>(await Send(HttpMethod.Post, sheet + "/analysis"));
+        var worksheetJob = binding.GetProperty("id").GetGuid();
+        Assert.Equal("AwaitingStart", binding.GetProperty("status").GetString());
+        Assert.Equal(worksheetJob, (await Data<JsonElement>(await Send(HttpMethod.Post, sheet + "/analysis"))).GetProperty("id").GetGuid());
+        (await client.PostAsync($"/api/intake/extractions/{worksheetJob}/start", null)).EnsureSuccessStatusCode();
+        await service.RunQueuedAsync(default);
+        var completed = await Data<JsonElement>(await Send(HttpMethod.Get, sheet));
+        Assert.Equal(worksheetJob, completed.GetProperty("analysisJob").GetGuid());
+        await service.DeleteAsync(new("admin", "admin", true), worksheetJob);
+        var retained = await Data<JsonElement>(await Send(HttpMethod.Get, sheet + "/analysis"));
+        Assert.Equal(JsonValueKind.Null, retained.GetProperty("analysisJob").ValueKind);
+        Assert.True(retained.GetProperty("resultTotal").GetInt32() > 0);
+        Assert.Equal(originalBytes, await (await Send(HttpMethod.Get, sheet + "/pages/1")).Content.ReadAsByteArrayAsync());
     }
 
     [Fact]

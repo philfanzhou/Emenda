@@ -99,19 +99,20 @@ public sealed partial class ExtractionService(
     }
 
     public async Task<ExtractionJobView> SubmitPagesAsync(ExtractionAccess access, string studentId, Guid[]? ids,
-        bool manualStart, CancellationToken ct, Guid? exam = null)
+        bool manualStart, CancellationToken ct, Guid? exam = null, Guid? worksheet = null)
     {
         if (ids is not { Length: >= 1 and <= Rules.MaxWorksheetPages } || ids.Contains(Guid.Empty))
             throw new ExtractionException("invalid_page_reference");
         if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
         await using var db = Open();
         var pages = await ResolvePagesAsync(db, studentId, ids, ct);
-        var sourceKey = exam is Guid id ? ExamKeyPrefix + Payload.Identity($"{studentId}:{id:N}").ToString("N") : null;
-        return await SubmitCoreAsync(access, studentId, null, sourceKey, [], manualStart, ct, pages, exam);
+        var sourceKey = worksheet.HasValue ? $"images-manual:worksheet:{Payload.Identity($"{studentId}:{worksheet:N}"):N}" :
+            exam is Guid id ? ExamKeyPrefix + Payload.Identity($"{studentId}:{id:N}").ToString("N") : null;
+        return await SubmitCoreAsync(access, studentId, null, sourceKey, [], manualStart, ct, pages, exam, worksheet);
     }
 
     private async Task<ExtractionJobView> SubmitCoreAsync(ExtractionAccess access, string studentId, int? grade,
-        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct, WorksheetPage[]? pages = null, Guid? exam = null)
+        string? suppliedSourceKey, List<ExtractionImage> images, bool manualStart, CancellationToken ct, WorksheetPage[]? pages = null, Guid? exam = null, Guid? worksheet = null)
     {
         if (string.IsNullOrWhiteSpace(access.Caller)) throw new ExtractionException("caller_required", 401);
         var owner = Owner(access);
@@ -141,7 +142,7 @@ public sealed partial class ExtractionService(
             }
             var existing = suppliedSourceKey is null
                 ? await db.ExtractionJobs.Where(j => j.Caller == owner && j.StudentId == studentId && j.Status != "Archived" &&
-                    !j.SourceKey.StartsWith(ExamKeyPrefix) && (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
+                    !j.SourceKey.StartsWith(ExamKeyPrefix) && !j.SourceKey.StartsWith("images-manual:worksheet:") && (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
                     .OrderBy(j => j.CreatedAt).ThenBy(j => j.Id).FirstOrDefaultAsync(ct)
                 : await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Caller == owner && j.SourceKey == suppliedSourceKey, ct);
             if (existing is not null)
@@ -183,6 +184,15 @@ public sealed partial class ExtractionService(
                 db.ExtractionObjects.AddRange(originals.Where(s => IsJobObjectPath(jobId, s.Path)).Select(s => new ExtractionObjectEntity
                     { JobId = jobId, Path = s.Path, Pending = true, NextAttempt = now }));
                 await db.SaveChangesAsync(ct);
+                if (worksheet is Guid worksheetId)
+                {
+                    var bound = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        UPDATE student_worksheet SET analysis_job={jobId}
+                        WHERE student_id={studentId} AND caller={owner} AND id={worksheetId}
+                          AND analysis_job IS NULL AND pages={pages!.Select(p => p.ImageId).ToArray()}
+                        """, ct);
+                    if (bound != 1) throw new ExtractionException("analysis_binding_changed", 409);
+                }
                 if (exam is Guid examId)
                 {
                     var bound = await db.Database.ExecuteSqlInterpolatedAsync($"""
