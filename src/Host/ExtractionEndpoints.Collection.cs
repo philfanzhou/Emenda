@@ -91,6 +91,7 @@ public static partial class ExtractionEndpoints
             var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct, policy);
             return Ok(new { imageId });
         }).WithMetadata(new RequestSizeLimitAttribute(policy.MaxUploadBytes));
+        MapWorksheets(group);
         var exams = group.MapGroup("/exams");
         exams.MapGet("", async (string student, int? page, int? subject, MistakeDbContext db, CancellationToken ct) =>
         {

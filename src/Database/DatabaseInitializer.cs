@@ -61,6 +61,7 @@ public static partial class DatabaseInitializer
         ImageLayoutMigration.MigrationId,
         FlatExamImages.MigrationId,
         ExamMistakes.MigrationId,
+        StudentWorksheets.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -427,6 +428,7 @@ public static partial class DatabaseInitializer
         if (schema.Corrections) expectedTables.UnionWith(ExtractionCorrectionsSchema.Tables);
         if (schema.Deletion) expectedTables.Add("extraction_deletion");
         if (version >= 38) expectedTables.Add("image_location");
+        if (version >= 41) expectedTables.Add("student_worksheet");
         if (version >= 36) expectedTables.UnionWith(["worksheet_page", "student_exam"]);
         if (version >= 23) expectedTables.UnionWith(ImageVariantSchema.Tables);
         if (version >= 32) expectedTables.Add("managed_legacy_image");
@@ -465,6 +467,12 @@ public static partial class DatabaseInitializer
         if (version >= 35) expectedColumns.UnionWith(["extraction_job|archived_at|timestamp with time zone|Y",
             "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
+        if (version >= 41) expectedColumns.UnionWith([
+            "student_worksheet|student_id|text|N", "student_worksheet|caller|text|N", "student_worksheet|id|uuid|N",
+            "student_worksheet|pages|uuid[]|N", "student_worksheet|admission_hash|text|N",
+            "student_worksheet|created_at|timestamp with time zone|N", "student_worksheet|analysis_job|uuid|Y",
+            "student_worksheet|result_total|integer|Y", "student_worksheet|result_incorrect|integer|Y",
+            "student_worksheet|result_uncertain|integer|Y"]);
         if (version >= 40) expectedColumns.UnionWith(["mistake_item|source_exam_id|uuid|Y", "extraction_deletion|status_before_deletion|text|Y"]);
         if (version >= 38) expectedColumns.UnionWith(ImageLayoutMigration.Columns);
         if (version >= 36) expectedColumns.UnionWith(WorksheetArchive.Columns);
@@ -567,6 +575,10 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedIndexes.UnionWith(ConversationMistakeSchema.Indexes);
         if (schema.Corrections) expectedIndexes.UnionWith(ExtractionCorrectionsSchema.Indexes);
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
+        if (version >= 41) expectedIndexes.UnionWith([
+            "student_worksheet_pkey|student_worksheet|student_id,caller,id|U",
+            "student_worksheet_date_idx|student_worksheet|student_id,caller,created_at,id|N",
+            "student_worksheet_analysis_idx|student_worksheet|analysis_job|U"]);
         if (version >= 40) expectedIndexes.Add("mistake_item_source_exam_idx|mistake_item|student_id,source_exam_id|N");
         if (version >= 38) expectedIndexes.UnionWith(["image_location_pkey|image_location|handle|U", "image_location_due|image_location|next_attempt|N", "image_location_source|image_location|source|N", "image_location_target|image_location|target|N"]);
         if (version >= 36) expectedIndexes.UnionWith(["worksheet_page_pkey|worksheet_page|student_id,id|U", "student_exam_pkey|student_exam|student_id,id|U", "student_exam_date_idx|student_exam|student_id,exam_date,id|N"]);
@@ -628,6 +640,7 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedConstraints.UnionWith(ConversationMistakeSchema.Constraints);
         if (schema.Corrections) expectedConstraints.UnionWith(ExtractionCorrectionsSchema.Constraints);
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
+        if (version >= 41) expectedConstraints.Add("student_worksheet_pkey|p|student_id,caller,id|-|-|-|V");
         if (version >= 40) expectedConstraints.Add("mistake_item_source_exam_fk|f|student_id,source_exam_id|student_exam|student_id,id|a|V");
         if (version >= 38) expectedConstraints.Add("image_location_pkey|p|handle|-|-|-|V");
         if (version >= 36) expectedConstraints.UnionWith(["worksheet_page_pkey|p|student_id,id|-|-|-|V", "student_exam_pkey|p|student_id,id|-|-|-|V"]);

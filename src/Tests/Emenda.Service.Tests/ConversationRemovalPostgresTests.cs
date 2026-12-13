@@ -53,7 +53,7 @@ public sealed class ConversationRemovalPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(30, upgraded.FromVersion);
-        Assert.Equal(40, upgraded.ToVersion);
+        Assert.Equal(41, upgraded.ToVersion);
         Assert.False(await TableAsync(db, "conversation_collection_job"));
         Assert.False(await TableAsync(db, "conversation_mistake_receipt"));
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""
@@ -64,7 +64,7 @@ public sealed class ConversationRemovalPostgresTests
         Assert.Equal(receipts, await ArchivedAsync(db, "conversation_mistake_receipt", ConversationRemovalSchema.ReceiptReason));
         Assert.Equal(items, await ArchivedAsync(db, "mistake_item", ConversationRemovalSchema.ItemReason));
         Assert.Equal(logs.Order(StringComparer.Ordinal), (await ArchivedAsync(db, "process_log", ConversationRemovalSchema.LogReason)).Order(StringComparer.Ordinal));
-        Assert.Equal(kept, await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM mistake_item t ORDER BY id"));
+        Assert.Equal(kept, await RowsAsync(db, "SELECT (to_jsonb(t)-'source_exam_id')::text AS \"Value\" FROM mistake_item t ORDER BY id"));
         Assert.Equal(keptLogs, await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM process_log t ORDER BY id"));
         Assert.Equal(new[] { "mistakes/2026/06/08/upload_0.jpg" },
             await RowsAsync(db, "SELECT path AS \"Value\" FROM image_variant_task ORDER BY path"));

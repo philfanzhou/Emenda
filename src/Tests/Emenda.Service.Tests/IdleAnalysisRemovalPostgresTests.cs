@@ -30,7 +30,7 @@ public sealed class IdleAnalysisRemovalPostgresTests
         await db.GetService<IMigrator>().MigrateAsync(IdleAnalysisRemovalSchema.Migration);
         Assert.False(await AnalysisTableAsync(db));
         Assert.Equal(reanalyzeColumns.Where(c => c != "analysis_input"), await ColumnsAsync(db, "reanalyze_job"));
-        Assert.Equal("kept", (await db.MistakeItems.AsNoTracking().SingleAsync()).RootCause);
+        Assert.Equal("kept", await db.MistakeItems.Select(item => item.RootCause).SingleAsync());
         Assert.Equal(1, await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM reanalyze_job").SingleAsync());
         // The exact classifier accepts the v27 shape and upgrades it on to the target.
         Assert.Equal(27, (await DatabaseInitializer.UpgradeToTargetAsync(db)).FromVersion);

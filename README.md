@@ -66,7 +66,7 @@ and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before
 ### HTTP contracts
 
 The lifecycle contract is [mistake-http-v15](docs/Integration/mistake-http-v15.json) and the
-extraction contract is [emenda-extraction-v23](docs/Integration/emenda-extraction-v23.json);
+extraction contract is [emenda-extraction-v24](docs/Integration/emenda-extraction-v24.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
 documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v22`) stay available as historical versions.
 
