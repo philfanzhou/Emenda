@@ -33,6 +33,14 @@ public sealed class MistakeReadinessProbe
     public const string HttpClientName = "mistake-readiness-probe";
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
 
+    // Fixed component names and reason taxonomy of the readiness payload.
+    private const string DatabaseComponent = "db";
+    private const string OssComponent = "oss";
+    private const string LayoutComponent = "structadoc";
+    private const string TimeoutReason = "timeout";
+    private const string ConnectFailedReason = "connect failed";
+    private const string ProbeFailedReason = "probe failed";
+
     private readonly MistakeDbContext _dbContext;
     private readonly IOssService _ossService;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -64,7 +72,7 @@ public sealed class MistakeReadinessProbe
         if (_snapshot.LayoutEnabled)
         {
             components.Add(await ProbeHttpEndpointAsync(
-                "structadoc", _snapshot.LayoutBaseUrl, cancellationToken).ConfigureAwait(false));
+                LayoutComponent, _snapshot.LayoutBaseUrl, cancellationToken).ConfigureAwait(false));
         }
 
         return components;
@@ -80,18 +88,18 @@ public sealed class MistakeReadinessProbe
             // under the hood); returns false instead of throwing on failure.
             var ok = await _dbContext.Database.CanConnectAsync(timeout.Token).ConfigureAwait(false);
             var component = ok
-                ? new MistakeReadinessComponent("db", true)
-                : new MistakeReadinessComponent("db", false, "connect failed");
+                ? new MistakeReadinessComponent(DatabaseComponent, true)
+                : new MistakeReadinessComponent(DatabaseComponent, false, ConnectFailedReason);
             Log(component);
             return component;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Log(new MistakeReadinessComponent("db", false, "timeout"));
+            return Log(new MistakeReadinessComponent(DatabaseComponent, false, TimeoutReason));
         }
         catch (Exception)
         {
-            return Log(new MistakeReadinessComponent("db", false, "probe failed"));
+            return Log(new MistakeReadinessComponent(DatabaseComponent, false, ProbeFailedReason));
         }
     }
 
@@ -105,22 +113,22 @@ public sealed class MistakeReadinessProbe
         {
             var ok = await WithTimeoutAsync(_ossService.CheckConnectivityAsync(), cancellationToken).ConfigureAwait(false);
             var component = ok
-                ? new MistakeReadinessComponent("oss", true)
-                : new MistakeReadinessComponent("oss", false, "connect failed");
+                ? new MistakeReadinessComponent(OssComponent, true)
+                : new MistakeReadinessComponent(OssComponent, false, ConnectFailedReason);
             Log(component);
             return component;
         }
         catch (TimeoutException)
         {
-            return Log(new MistakeReadinessComponent("oss", false, "timeout"));
+            return Log(new MistakeReadinessComponent(OssComponent, false, TimeoutReason));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Log(new MistakeReadinessComponent("oss", false, "timeout"));
+            return Log(new MistakeReadinessComponent(OssComponent, false, TimeoutReason));
         }
         catch (Exception)
         {
-            return Log(new MistakeReadinessComponent("oss", false, "probe failed"));
+            return Log(new MistakeReadinessComponent(OssComponent, false, ProbeFailedReason));
         }
     }
 
@@ -143,11 +151,11 @@ public sealed class MistakeReadinessProbe
         {
             // HttpClient throws TaskCanceledException on its own Timeout; the
             // outer token being live distinguishes that from caller cancellation.
-            return Log(new MistakeReadinessComponent(name, false, "timeout"));
+            return Log(new MistakeReadinessComponent(name, false, TimeoutReason));
         }
         catch (Exception)
         {
-            return Log(new MistakeReadinessComponent(name, false, "connect failed"));
+            return Log(new MistakeReadinessComponent(name, false, ConnectFailedReason));
         }
     }
 
