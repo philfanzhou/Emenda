@@ -81,17 +81,7 @@ public sealed class CallerRegistry
             {
                 if (!replacement.Deleted)
                 {
-                    result.Add(new EffectiveCallerEntry
-                    {
-                        Name = caller.Name,
-                        ApiKey = replacement.ApiKey,
-                        Source = CallerEntrySource.Dynamic,
-                        Enabled = replacement.Enabled,
-                        CanOperateExtractions = replacement.CanOperateExtractions,
-                        Note = replacement.Note,
-                        CreatedAtUtc = replacement.CreatedAtUtc,
-                        UpdatedAtUtc = replacement.UpdatedAtUtc
-                    });
+                    result.Add(FromDynamic(caller.Name, replacement));
                 }
             }
             else
@@ -108,17 +98,7 @@ public sealed class CallerRegistry
         foreach (var entry in dynamicByName.Values)
         {
             if (entry.Deleted) continue;
-            result.Add(new EffectiveCallerEntry
-            {
-                Name = entry.Name,
-                ApiKey = entry.ApiKey,
-                Source = CallerEntrySource.Dynamic,
-                Enabled = entry.Enabled,
-                CanOperateExtractions = entry.CanOperateExtractions,
-                Note = entry.Note,
-                CreatedAtUtc = entry.CreatedAtUtc,
-                UpdatedAtUtc = entry.UpdatedAtUtc
-            });
+            result.Add(FromDynamic(entry.Name, entry));
         }
         return result;
     }
@@ -145,4 +125,16 @@ public sealed class CallerRegistry
         }
         return matched is null ? null : new CallerAuthenticationMatch(matched.Name, matches == 1 && matched.CanOperateExtractions);
     }
+
+    private static EffectiveCallerEntry FromDynamic(string name, DynamicCallerEntry entry) => new()
+    {
+        Name = name,
+        ApiKey = entry.ApiKey,
+        Source = CallerEntrySource.Dynamic,
+        Enabled = entry.Enabled,
+        CanOperateExtractions = entry.CanOperateExtractions,
+        Note = entry.Note,
+        CreatedAtUtc = entry.CreatedAtUtc,
+        UpdatedAtUtc = entry.UpdatedAtUtc
+    };
 }
