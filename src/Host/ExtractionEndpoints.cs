@@ -98,7 +98,7 @@ public static partial class ExtractionEndpoints
             {
                 var upload = await UploadAsync(http, ct);
                 var result = await service.SubmitAsync(Access(http, false), upload, ct);
-                return Results.Json(new { success = true, data = images.Job(result) }, statusCode: StatusCodes.Status202Accepted);
+                return Accepted(images.Job(result));
             }).WithMetadata(new RequestSizeLimitAttribute(UploadBudget));
             group.MapPost("/images", async (HttpContext http, IConfiguration configuration, ExtractionService service, CancellationToken ct) =>
             {
@@ -110,12 +110,12 @@ public static partial class ExtractionEndpoints
                 {
                     var pages = await BodyAsync<PageManifest>(http, ct);
                     var admission = await service.SubmitPagesAsync(access, studentId!, pages.Pages, manualStart, ct);
-                    return Results.Json(new { success = true, data = ResultSummary.From(admission, images) }, statusCode: StatusCodes.Status202Accepted);
+                    return Accepted(ResultSummary.From(admission, images));
                 }
                 var form = await ReadUploadFormAsync(http, ct);
                 if (form.Keys.Count != 0) throw new ExtractionException("invalid_request");
                 var job = await service.SubmitImagesAsync(access, studentId!, await ReadImagesAsync(form, ct), manualStart, ct);
-                return Results.Json(new { success = true, data = ResultSummary.From(job, images) }, statusCode: StatusCodes.Status202Accepted);
+                return Accepted(ResultSummary.From(job, images));
             }).WithMetadata(new RequestSizeLimitAttribute(UploadBudget));
             group.MapGet("/{id:guid}/summary", async (HttpContext http, Guid id, IExtractionService service, CancellationToken ct) =>
                 Ok(ResultSummary.From(await service.GetAsync(Access(http, false), id, ct), images)));
@@ -248,6 +248,7 @@ public static partial class ExtractionEndpoints
     }
 
     private static IResult Ok(object data) => Results.Json(new { success = true, data });
+    private static IResult Accepted(object data) => Results.Json(new { success = true, data }, statusCode: StatusCodes.Status202Accepted);
 
     // Source IDs survive orientation repairs. Versioned crop addresses remain immutable.
     internal static IResult Image(HttpContext http, (byte[] Bytes, string ContentType) image, bool mutable = false)
