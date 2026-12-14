@@ -7,6 +7,11 @@ namespace Emenda.Host.Services.Images;
 // Job manifests and historical API handles are immutable. Only this boundary translates them to bucket keys.
 internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> options, IImageObjectStore objects) : IOssService, IImageVariantParent
 {
+    private const string MistakesPrefix = "mistakes/";
+    private const string ExamPapersPrefix = "emenda/exam-papers/";
+    private const string VersionsSegment = "/versions/";
+    private const string SupplementsSegment = "/supplements/";
+
     internal static IQueryable<ImageLocation> Locations(MistakeDbContext db) => db.Database.SqlQueryRaw<ImageLocation>("""
         SELECT handle AS "Handle",target AS "Target",source AS "Source",digest AS "Digest",ready AS "Ready",retire AS "Retire"
         FROM image_location
@@ -16,7 +21,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     {
         // Two historical images such as photo.jpg and photo.png have the same legacy thumbnail stem.
         // Resolve the exact parent before deriving its thumbnail name in the independent destination directory.
-        if (!handle.StartsWith("mistakes/", StringComparison.Ordinal) || handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) ||
+        if (!handle.StartsWith(MistakesPrefix, StringComparison.Ordinal) || handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) ||
             handle.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal)) return handle;
         await using var db = new MistakeDbContext(options);
         return await Locations(db).Where(l => l.Handle == handle && l.Ready).Select(l => l.Target).SingleOrDefaultAsync(ct) ?? handle;
@@ -25,7 +30,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     private async Task<string> ResolveAsync(string handle, bool write)
     {
         ImageLayout.Variant(handle, out var parents, out var size);
-        if (handle.StartsWith("emenda/exam-papers/", StringComparison.Ordinal))
+        if (handle.StartsWith(ExamPapersPrefix, StringComparison.Ordinal))
             parents = parents.Select(ImageLayout.FlatExamPage).ToArray();
         await using var db = new MistakeDbContext(options);
         var row = await Locations(db).Where(l => parents.Contains(l.Handle)).OrderBy(l => l.Handle).FirstOrDefaultAsync();
@@ -39,8 +44,8 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     {
         var path = await ResolveAsync(handle, false);
         try { return await read(path); }
-        catch (Exception) when (path != handle || handle.StartsWith("mistakes/", StringComparison.Ordinal) ||
-            handle.StartsWith("emenda/exam-papers/", StringComparison.Ordinal))
+        catch (Exception) when (path != handle || handle.StartsWith(MistakesPrefix, StringComparison.Ordinal) ||
+            handle.StartsWith(ExamPapersPrefix, StringComparison.Ordinal))
         {
             var current = await ResolveAsync(handle, false);
             if (current == path) throw;
@@ -67,7 +72,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
             throw new InvalidDataException("Image uploads require a named parent directory.");
         var handle = $"{(bucket == OssBucket.Emenda ? "emenda" : "mistakes")}/{folder}/{fileName}";
         var key = await ResolveAsync(handle, true);
-        if (key == handle && handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) && handle.Contains("/versions/", StringComparison.Ordinal))
+        if (key == handle && handle.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) && handle.Contains(VersionsSegment, StringComparison.Ordinal))
             throw new InvalidDataException("A crop write requires its registered student and image address.");
         // A staging job or old worksheet receipt may point to a missing original. A replay of the
         // same verified bytes can resume every pending copy without recreating the old address.
@@ -114,7 +119,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     public Task<bool> CheckConnectivityAsync() => objects.CheckConnectivityAsync();
 
     public Task<bool> DeleteDerivedAsync(string path) =>
-        (path.Contains("/versions/", StringComparison.Ordinal) || path.Contains("/supplements/", StringComparison.Ordinal) || AnalysisPreview.IsObjectPath(path))
+        (path.Contains(VersionsSegment, StringComparison.Ordinal) || path.Contains(SupplementsSegment, StringComparison.Ordinal) || AnalysisPreview.IsObjectPath(path))
             ? DeleteJobImageAsync(path) : Task.FromResult(false);
     public Task<bool> DeleteExtractionOriginalAsync(string path) =>
         path.Split('/') is ["mistakes", "extractions", var job, "originals", var file] &&
@@ -136,7 +141,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
             FROM image_location WHERE handle={path} FOR UPDATE
             """).ToListAsync();
         var target = row.Count == 1 ? row[0].Target :
-            path.Contains("/versions/", StringComparison.Ordinal) ? path : ImageLayout.DefaultKey(path);
+            path.Contains(VersionsSegment, StringComparison.Ordinal) ? path : ImageLayout.DefaultKey(path);
         // Use the same page locks as exam admission. A save that adopts this source must commit its
         // new references before the final check, even if it simultaneously changes the receipt's target.
         var receipts = await Locations(db).Where(l => l.Target == target && l.Handle.StartsWith(ImageLayout.Worksheets))
@@ -159,7 +164,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
         }
         if (!await objects.PurgeImageFamilyAsync(target) || !await objects.PurgeImageFamilyAsync(path)) return false;
         // Keep the address of a retired crop for in-flight thumbnail writers finishing their parent check.
-        if (path.Contains("/versions/", StringComparison.Ordinal))
+        if (path.Contains(VersionsSegment, StringComparison.Ordinal))
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE image_location SET ready=true,source=NULL,next_attempt=NULL WHERE handle={path}");
         else
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM image_location WHERE handle={path}");
@@ -181,7 +186,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
         // Detached crops keep their logical inventory entries. Listing the exact family also finds old
         // versions hidden by delete markers, which an ordinary object-exists probe would miss.
         await using var db = new MistakeDbContext(options);
-        var cropPrefix = $"{ImageLayout.Jobs}{jobId:N}/versions/";
+        var cropPrefix = $"{ImageLayout.Jobs}{jobId:N}{VersionsSegment}";
         var crops = await (from file in db.ExtractionObjects
                            join location in Locations(db) on file.Path equals location.Handle
                            where file.JobId == jobId && file.Path.StartsWith(cropPrefix) && location.Target.StartsWith("emenda/mistake-images/")
