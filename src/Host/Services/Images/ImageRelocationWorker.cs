@@ -8,6 +8,9 @@ namespace Emenda.Host.Services.Images;
 
 internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger<ImageRelocationWorker> log) : BackgroundService
 {
+    /// <summary>Seconds the worker waits before looking for another relocation row.</summary>
+    private const int PollDelaySeconds = 5;
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -21,7 +24,7 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
             }
             catch (Exception error) when (!ct.IsCancellationRequested)
             { log.LogWarning("Image migration will retry after {ErrorType}", error.GetType().Name); }
-            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            await Task.Delay(TimeSpan.FromSeconds(PollDelaySeconds), ct);
         }
     }
 
@@ -45,8 +48,7 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
                 var original = await ReadBytesAsync(objects, source, ct);
                 var digest = Convert.ToHexStringLower(SHA256.HashData(original));
                 if (row.Digest != null && !digest.StartsWith(row.Digest, StringComparison.Ordinal)) throw new InvalidDataException("Source checksum mismatch.");
-                var mime = Path.GetExtension(row.Target).ToLowerInvariant() switch
-                { ".png" => "image/png", ".webp" => "image/webp", _ => "image/jpeg" };
+                var mime = ContentTypeFor(row.Target);
                 await CopyVerifiedAsync(objects, row.Target, original, mime, ct);
                 if (!AnalysisPreview.IsObjectPath(source))
                     foreach (var (size, bytes) in ImageVariants.Render(original))
@@ -86,6 +88,10 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
         await tx.CommitAsync(ct);
         return true;
     }
+
+    private static string ContentTypeFor(string target) =>
+        Path.GetExtension(target).ToLowerInvariant() switch
+        { ".png" => "image/png", ".webp" => "image/webp", _ => "image/jpeg" };
 
     private static Task DelayAsync(MistakeDbContext db, string handle, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
