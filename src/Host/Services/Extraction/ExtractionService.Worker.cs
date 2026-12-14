@@ -10,6 +10,18 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
+    /// <summary>The seconds a running extraction job's lease is granted for.</summary>
+    private const int JobLeaseSeconds = 90;
+
+    /// <summary>The seconds between lease renewal ticks while an extraction job runs.</summary>
+    private const int LeaseHeartbeatSeconds = 20;
+
+    /// <summary>The seconds the worker waits before retrying one timed-out layout detection.</summary>
+    private const int LayoutRetryDelaySeconds = 2;
+
+    /// <summary>The longest model name an analysis provider may report.</summary>
+    private const int MaxModelNameLength = 128;
+
     private sealed record JobLease(Guid Id, Guid Owner, long Fence);
     private sealed record AcceptedLayout(Guid SourceId, LayoutDetectionResult Result);
 
@@ -43,7 +55,7 @@ public sealed partial class ExtractionService
             candidate.Attempt++;
             candidate.OwnerId = Guid.NewGuid();
             candidate.Fence++;
-            candidate.LeaseUntil = now.AddSeconds(90);
+            candidate.LeaseUntil = now.AddSeconds(JobLeaseSeconds);
             candidate.UpdatedAt = now;
             lease = new(candidate.Id, candidate.OwnerId.Value, candidate.Fence);
             await db.SaveChangesAsync(stoppingToken);
@@ -74,7 +86,7 @@ public sealed partial class ExtractionService
     {
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(LeaseHeartbeatSeconds));
             while (await timer.WaitForNextTickAsync(stop))
             {
                 await using var db = Open();
@@ -146,7 +158,7 @@ public sealed partial class ExtractionService
                 inputs.Add(AnalysisSource(source, regions));
             }
             analyzed = await analysis.AnalyzeAsync(new(job.Grade, inputs) { ExtractionJobId = job.Id }, ct);
-            if (string.IsNullOrWhiteSpace(analyzed.Model) || analyzed.Model.Length > 128)
+            if (string.IsNullOrWhiteSpace(analyzed.Model) || analyzed.Model.Length > MaxModelNameLength)
                 throw new ExtractionException("invalid_analysis_response", 502);
             analyzed = analyzed with { Questions = analyzed.Questions.Select((q, index) =>
                 q with { Id = Payload.Identity($"{job.Id:N}:question:{index}") }).ToList() };
@@ -184,7 +196,7 @@ public sealed partial class ExtractionService
             { Failure: Layout.LayoutDetectionFailure.UpstreamTimeout, HttpStatusCode: 504, ProblemCode: "layout-timeout" })
         {
             logger.LogWarning("Retrying layout detection once for extraction {JobId}, source {SourceId}", jobId, source.Id);
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            await Task.Delay(TimeSpan.FromSeconds(LayoutRetryDelaySeconds), ct);
             result = await layout.DetectLayoutAsync(image, ct);
         }
         return new(source.Id, result);
@@ -232,6 +244,12 @@ public sealed partial class ExtractionService
 
 public sealed class ExtractionHostedService(IServiceProvider services, ILogger<ExtractionHostedService> logger) : BackgroundService
 {
+    /// <summary>The seconds the worker waits between polling iterations.</summary>
+    private const int IterationDelaySeconds = 1;
+
+    /// <summary>The seconds the worker waits before another iteration after an unexpected error.</summary>
+    private const int ErrorRetryDelaySeconds = 5;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -244,13 +262,13 @@ public sealed class ExtractionHostedService(IServiceProvider services, ILogger<E
                 await service.RunQueuedSupplementOrientationAsync(stoppingToken);
                 await service.RunQueuedReanalysisAsync(stoppingToken);
                 await service.RunCleanupAsync(stoppingToken);
-                await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(IterationDelaySeconds), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
             catch (Exception error)
             {
                 logger.LogError(error, "Extraction worker iteration failed");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(ErrorRetryDelaySeconds), stoppingToken);
             }
         }
     }
