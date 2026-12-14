@@ -57,6 +57,10 @@ public sealed class DynamicCallerDocument
 /// </summary>
 public sealed class DynamicCallerStore
 {
+    private const string TimestampFormat = "O";
+    private const int MaxNameLength = 128;
+    private const int MaxApiKeyLength = 256;
+
     private static readonly JsonSerializerOptions DocumentJson = new()
     {
         WriteIndented = true,
@@ -112,7 +116,7 @@ public sealed class DynamicCallerStore
             var next = _cache.Select(Clone).ToList();
             var entry = next.FirstOrDefault(c =>
                 string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
-            var now = DateTimeOffset.UtcNow.ToString("O");
+            var now = DateTimeOffset.UtcNow.ToString(TimestampFormat);
             if (entry is null || entry.Deleted)
             {
                 if (entry is not null) next.Remove(entry);
@@ -159,7 +163,7 @@ public sealed class DynamicCallerStore
             if (enabled is { } value) entry.Enabled = value;
             if (note is not null) entry.Note = note;
             if (canOperateExtractions is { } grant) entry.CanOperateExtractions = grant;
-            entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString("O");
+            entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString(TimestampFormat);
             Save(next);
             return Clone(entry);
         }
@@ -185,7 +189,7 @@ public sealed class DynamicCallerStore
             entry.Enabled = false;
             entry.CanOperateExtractions = false;
             entry.ApiKey = string.Empty;
-            entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString("O");
+            entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString(TimestampFormat);
             Save(next);
             return removed;
         }
@@ -263,10 +267,10 @@ public sealed class DynamicCallerStore
 
     private static void Validate(string name, string apiKey)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 128 ||
+        if (string.IsNullOrWhiteSpace(name) || name.Length > MaxNameLength ||
             name.Any(char.IsControl) || name.Any(char.IsWhiteSpace))
             throw new ArgumentException("The caller name must be 1-128 characters without whitespace.");
-        if (string.IsNullOrWhiteSpace(apiKey) || apiKey.Length > 256 || apiKey.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(apiKey) || apiKey.Length > MaxApiKeyLength || apiKey.Any(char.IsControl))
             throw new ArgumentException("The caller api key must be 1-256 characters.");
     }
 
