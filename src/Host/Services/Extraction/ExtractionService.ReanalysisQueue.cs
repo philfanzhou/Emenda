@@ -10,15 +10,20 @@ public sealed partial class ExtractionService
     // These command receipts share the job-scoped key ledger with proposals and no-change revisions.
     private const string ReanalysisPrefix = "Reanalysis";
     private const string AdjustmentPrefix = "QuestionAdjustment";
+    private const int ReanalysisBatchSize = 32;
+    private const string QueuedStatus = "Queued";
+    private const string RunningStatus = "Running";
+    private const string SucceededStatus = "Succeeded";
+    private const string FailedStatus = "Failed";
     private static IQueryable<ExtractionProposalEntity> ActiveCorrections(MistakeDbContext db) =>
-        db.ExtractionProposals.Where(p => p.Status == ReanalysisPrefix + "Queued" || p.Status == ReanalysisPrefix + "Running"
-            || p.Status == AdjustmentPrefix + "Queued" || p.Status == AdjustmentPrefix + "Running");
+        db.ExtractionProposals.Where(p => p.Status == ReanalysisPrefix + QueuedStatus || p.Status == ReanalysisPrefix + RunningStatus
+            || p.Status == AdjustmentPrefix + QueuedStatus || p.Status == AdjustmentPrefix + RunningStatus);
 
     private sealed record QueuedInstruction(ExtractionAccess Access, ExtractionReanalysisRequest? Request,
         Guid? QuestionId = null, ExtractionAdjustmentRequest? Adjustment = null);
 
     private static Task<bool> HasQueuedSupplementAsync(MistakeDbContext db, Guid id, CancellationToken ct) =>
-        db.ExtractionSupplements.AnyAsync(s => s.JobId == id && s.Status == "Queued", ct);
+        db.ExtractionSupplements.AnyAsync(s => s.JobId == id && s.Status == QueuedStatus, ct);
 
     private static async Task RequireOrientedSupplementsAsync(MistakeDbContext db, Guid id, CancellationToken ct)
     {
@@ -80,7 +85,7 @@ public sealed partial class ExtractionService
         if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
         if (job.Version != version) throw new ExtractionException("version_conflict", 409);
         await RequireIdleAsync(db, id, ct);
-        if (job.Status != "Succeeded")
+        if (job.Status != SucceededStatus)
             throw new ExtractionException("processing_in_progress", 409);
         if (Sources(job).Count == 0) throw new ExtractionException("sources_missing", 409);
         if (work.Adjustment is { } target)
@@ -94,14 +99,14 @@ public sealed partial class ExtractionService
         db.ExtractionProposals.Add(new()
         {
             Id = operationId, JobId = id, RequestKey = key, ExpectedVersion = version,
-            PayloadHash = hash, Status = prefix + "Queued", CreatedAt = now,
+            PayloadHash = hash, Status = prefix + QueuedStatus, CreatedAt = now,
             RequestJson = Payload.Serialize(work.Request is { } whole
                 ? work with { Request = whole with { RequestKey = operationId } }
                 : work with { Adjustment = work.Adjustment! with { RequestKey = operationId } })
         });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new(id, job.StudentId, key, "Queued");
+        return new(id, job.StudentId, key, QueuedStatus);
     }
 
     public async Task RunQueuedReanalysisAsync(CancellationToken ct)
@@ -109,7 +114,7 @@ public sealed partial class ExtractionService
         if (!options.Value.Enabled) return;
         await using var db = Open();
         var pending = ActiveCorrections(db);
-        var candidates = await pending.OrderBy(p => p.CreatedAt).Select(p => p.Id).Take(32).ToListAsync(ct);
+        var candidates = await pending.OrderBy(p => p.CreatedAt).Select(p => p.Id).Take(ReanalysisBatchSize).ToListAsync(ct);
         foreach (var id in candidates)
         {
             // Only this operation is locked during inference. PostgreSQL releases the lock on worker disconnect.
@@ -121,7 +126,7 @@ public sealed partial class ExtractionService
             if (row is null || await HasQueuedSupplementAsync(db, row.JobId, ct)) continue;
             var work = Payload.Read<QueuedInstruction>(row.RequestJson!);
             var prefix = work.QuestionId.HasValue ? AdjustmentPrefix : ReanalysisPrefix;
-            row.Status = prefix + "Running";
+            row.Status = prefix + RunningStatus;
             row.Attempts++;
             await db.SaveChangesAsync(ct);
             try
@@ -130,7 +135,7 @@ public sealed partial class ExtractionService
                     await AdjustQuestionCoreAsync(work.Access, row.JobId, work.QuestionId!.Value, adjustment, id, ct);
                 else
                     await ReanalyzeCoreAsync(work.Access, row.JobId, work.Request!, id, ct);
-                row.Status = prefix + "Succeeded";
+                row.Status = prefix + SucceededStatus;
             }
             catch (Exception error) when (!ct.IsCancellationRequested)
             {
@@ -141,7 +146,7 @@ public sealed partial class ExtractionService
                     ? Payload.HashJson(new { operation = "adjust", questionId = work.QuestionId, request = adjustment })
                     : Payload.HashJson(new { operation = "reanalyze", request = work.Request });
                 var receipt = await ReanalysisReplayAsync(db, job, id, hash, ct);
-                row.Status = prefix + (receipt is null ? "Failed" : "Succeeded");
+                row.Status = prefix + (receipt is null ? FailedStatus : SucceededStatus);
                 row.ErrorCode = receipt is null ? (error as ExtractionException)?.Code ?? "analysis_failed" : null;
                 logger.LogWarning("Queued reanalysis {OperationId} ended with {ErrorType}", id, error.GetType().Name);
             }
