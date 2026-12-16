@@ -29,7 +29,7 @@ public static class AdminConsoleEndpoints
             if (job is null) return RegistryPage.Render(http, false);
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers.XContentTypeOptions = "nosniff";
-            return Results.Text(ExtractionPage.Render(job.Value, options.Value.Enabled), ConsoleLayout.MediaType);
+            return Results.Text(ExtractionPage.Render(job.Value, options.Value.IsConfigured), ConsoleLayout.MediaType);
         });
         app.MapGet("/admin/mistakes", (HttpContext http) => RegistryPage.Render(http, true));
 

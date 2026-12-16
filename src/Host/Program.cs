@@ -10,6 +10,7 @@ using Emenda.Database.Repositories;
 using Emenda.Domain.Repositories;
 using Emenda.Domain.Services;
 using Emenda.Host.Services.Layout;
+using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Health;
 using Emenda.Host;
 using Emenda.Host.Admin;
@@ -30,17 +31,6 @@ builder.Host.UseSerilog((_, _, logger) => logger
     .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", Serilog.Events.LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .WriteTo.Console());
-
-// StructaDoc layout capability switch (IKQA2N). Default off; disabled configuration
-// makes zero layout requests. Automatic extraction requires it. The value is fixed
-// for this process lifetime.
-const string layoutEnabledKey = "Mistake:Layout:Enabled";
-var layoutValue = builder.Configuration[layoutEnabledKey];
-var layoutEnabled = layoutValue is null ? false : bool.TryParse(layoutValue, out var parsedLayout)
-    ? parsedLayout : throw new InvalidOperationException($"{layoutEnabledKey} must be true or false.");
-builder.Services.AddSingleton(new LayoutCapabilityOptions(layoutEnabled));
-var structaDocLayoutOptions = builder.Configuration.GetSection(StructaDocLayoutOptions.SectionName)
-    .Get<StructaDocLayoutOptions>() ?? new StructaDocLayoutOptions();
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
 // Admin console (OpenID Connect + caller management). Registers
@@ -113,41 +103,13 @@ builder.Services.AddSingleton<IOssService>(sp => new Emenda.Host.Services.Images
     sp.GetRequiredService<IImageObjectStore>()));
 builder.Services.AddHostedService<Emenda.Host.Services.Images.ImageRelocationWorker>();
 
-// StructaDoc layout detection client (IKQA2N). The capability state is fixed for this
-// process lifetime. Disabled keeps the typed client registered but points it at a
-// never-resolving placeholder, and the client itself fails closed before any HTTP
-// exchange, so a disabled host cannot send any layout request. Enabled requires the
-// administrator-configured base URL and the scoped deployment credential, resolved
-// before any database access or hosted service can start.
-string layoutBaseUrl;
-if (!layoutEnabled)
-{
-    layoutBaseUrl = StructaDocLayoutClient.DisabledPlaceholderBaseUrl;
-}
-else
-{
-    if (string.IsNullOrWhiteSpace(structaDocLayoutOptions.BaseUrl))
-        throw new InvalidOperationException(
-            $"{StructaDocLayoutOptions.SectionName}:BaseUrl is required when {layoutEnabledKey}=true.");
-    if (string.IsNullOrWhiteSpace(structaDocLayoutOptions.ApiKey))
-        throw new InvalidOperationException(
-            $"{StructaDocLayoutOptions.SectionName}:ApiKey is required when {layoutEnabledKey}=true.");
-    if (!Uri.TryCreate(structaDocLayoutOptions.BaseUrl, UriKind.Absolute, out var layoutUri) ||
-        (layoutUri.Scheme != Uri.UriSchemeHttp && layoutUri.Scheme != Uri.UriSchemeHttps) ||
-        layoutUri.Host.Length == 0 || layoutUri.UserInfo.Length != 0 ||
-        layoutUri.AbsolutePath != "/" ||
-        layoutUri.Query.Length != 0 || layoutUri.Fragment.Length != 0 ||
-        structaDocLayoutOptions.BaseUrl.Any(char.IsWhiteSpace))
-        throw new InvalidOperationException(
-            $"{StructaDocLayoutOptions.SectionName}:BaseUrl must be an absolute HTTP(S) base URL without credentials, path, query or fragment.");
-    var layoutValidationErrors = structaDocLayoutOptions.Validate();
-    if (layoutValidationErrors.Count > 0)
-        throw new InvalidOperationException(string.Join(" ", layoutValidationErrors));
-    layoutBaseUrl = structaDocLayoutOptions.BaseUrl;
-}
+// The two upstream services form one pipeline. Partial credentials are a deployment error.
+var structaDocLayoutOptions = builder.Configuration.GetSection(StructaDocLayoutOptions.SectionName)
+    .Get<StructaDocLayoutOptions>() ?? new();
+var extraction = ExtractionOptions.Read(builder.Configuration, structaDocLayoutOptions);
 builder.Services.AddHttpClient(StructaDocLayoutClient.HttpClientName, client =>
 {
-    client.BaseAddress = new Uri(layoutBaseUrl);
+    if (extraction.IsConfigured) client.BaseAddress = new Uri(structaDocLayoutOptions.BaseUrl!);
     // The configurable per-image budget (default 180 s) governs each exchange. The
     // HttpClient timeout is infinite so the framework's 100-second default can never
     // cut a cloud exchange whose own deadline is 120 seconds after its execution slot.
@@ -158,7 +120,6 @@ builder.Services.AddSingleton(sp =>
     var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient(StructaDocLayoutClient.HttpClientName);
     return new StructaDocLayoutClient(
         httpClient,
-        sp.GetRequiredService<LayoutCapabilityOptions>(),
         structaDocLayoutOptions,
         sp.GetRequiredService<ILogger<StructaDocLayoutClient>>());
 });
@@ -166,21 +127,16 @@ builder.Services.AddSingleton<ILayoutDetectionClient>(sp => sp.GetRequiredServic
 builder.Services.AddSingleton(structaDocLayoutOptions);
 
 // Automatic extraction (StructaDoc layout + paired AI Tutor analysis).
-builder.Services.AddExtraction(builder.Configuration);
+builder.Services.AddExtraction(builder.Configuration, extraction);
 
 // Display variants (thumbnails) for every stored mistake image, including the automatic backfill.
-var imageVariantOptions = builder.Configuration.GetSection(Emenda.Host.Services.Images.ImageVariantOptions.SectionName)
-    .Get<Emenda.Host.Services.Images.ImageVariantOptions>() ?? new();
-builder.Services.AddSingleton(imageVariantOptions);
 builder.Services.AddSingleton<Emenda.Host.Services.Images.ManagedLegacyImageStore>();
 builder.Services.AddHostedService<Emenda.Host.Services.Images.ManagedLegacyImageWorker>();
 builder.Services.AddScoped<Emenda.Host.Services.Images.ImageVariantBacklog>();
 builder.Services.AddHostedService<Emenda.Host.Services.Images.ImageVariantWorker>();
 
-// Readiness dependency matrix (IKJFIX): registered after every capability
-// switch and address is resolved so the snapshot reflects the wired process.
 builder.Services.AddSingleton(new MistakeReadinessSnapshot(
-    layoutEnabled, layoutEnabled ? layoutBaseUrl : string.Empty));
+    extraction.IsConfigured, structaDocLayoutOptions.BaseUrl ?? string.Empty));
 builder.Services.AddHttpClient(MistakeReadinessProbe.HttpClientName)
     .ConfigureHttpClient(client => client.Timeout = MistakeReadinessProbe.ProbeTimeout);
 builder.Services.AddScoped<MistakeReadinessProbe>();
@@ -199,10 +155,10 @@ app.Logger.LogInformation("Endpoint: HTTP={HttpPort}", httpPort);
 }
 app.Logger.LogInformation(
     "Layout detection: Enabled={Enabled}, BaseUrl={BaseUrl}, ApiKey={ApiKeyStatus}",
-    layoutEnabled,
-    layoutEnabled ? layoutBaseUrl : StructaDocLayoutClient.DisabledPlaceholderBaseUrl,
-    layoutEnabled ? StartupDiagnostics.MaskApiKey(structaDocLayoutOptions.ApiKey) : "(capability disabled)");
-if (layoutEnabled)
+    extraction.IsConfigured,
+    structaDocLayoutOptions.BaseUrl ?? "(not configured)",
+    extraction.IsConfigured ? StartupDiagnostics.MaskApiKey(structaDocLayoutOptions.ApiKey) : "(capability disabled)");
+if (extraction.IsConfigured)
 {
     // Read back the actually registered client so the evidence is the wired timeout, not
     // the intended one. Creating a client sends no request.
@@ -212,7 +168,7 @@ if (layoutEnabled)
         "Layout HTTP budget: PerImageBudgetSeconds={Budget}, MaxConcurrentExchanges={Concurrency}, MaxResponseBytes={MaxResponseBytes}, HttpClientTimeout={Timeout}",
         structaDocLayoutOptions.PerImageBudgetSeconds,
         structaDocLayoutOptions.MaxConcurrentExchanges,
-        structaDocLayoutOptions.MaxResponseBytes,
+        StructaDocLayoutOptions.MaxResponseBytes,
         layoutHttpClient.Timeout == Timeout.InfiniteTimeSpan ? "Infinite" : layoutHttpClient.Timeout.ToString());
 }
 
@@ -220,8 +176,8 @@ if (layoutEnabled)
     var callerOptions = app.Services
         .GetRequiredService<IOptions<ProductCallerAuthenticationOptions>>().Value;
     app.Logger.LogInformation(
-        "Product caller authentication: AllowAnonymous={AllowAnonymous}, Callers={CallerCount}",
-        callerOptions.AllowAnonymous, callerOptions.ValidCallers.Count);
+        "Product caller authentication: Callers={CallerCount}",
+        callerOptions.ValidCallers.Count);
     var adminSettings = app.Services.GetRequiredService<AdminConsoleSettings>();
     app.Logger.LogInformation(
         "Admin console: Available={Available}, Authority={Authority}, MissingKeys={MissingKeys}",
@@ -231,6 +187,19 @@ if (layoutEnabled)
 
 app.Logger.LogInformation("OSS: Endpoint={Endpoint}, Bucket={Bucket}, Prefixes=emenda/,mistakes/",
     ossConfig.InternalEndpoint, ossConfig.BucketName);
+
+// Deployment preflight validates local inputs without connecting to dependencies,
+// upgrading the database, starting background workers or binding a listener.
+if (args is ["--check-config"])
+{
+    PortalStudentAssertion.CheckConfiguration(app.Configuration);
+    AdminStudentDirectory.CheckConfiguration(app.Configuration);
+    app.Services.GetRequiredService<IImageObjectStore>();
+    app.Services.GetRequiredService<Emenda.Host.Services.Images.ManagedLegacyImageStore>();
+    await app.Services.GetRequiredService<CallerRegistry>().ListAsync();
+    Console.WriteLine("Emenda configuration valid.");
+    return;
+}
 
 using (var scope = app.Services.CreateScope())
 {

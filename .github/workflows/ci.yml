@@ -49,6 +49,9 @@ jobs:
       - name: Build
         run: dotnet build src/Emenda.sln --configuration Release --no-restore
 
+      - name: Deployment script checks
+        run: bash script/verification/start-script.sh
+
       - name: Domain tests
         run: >-
           dotnet test

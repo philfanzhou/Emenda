@@ -31,15 +31,15 @@ Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 Engl
 
 ## 启用
 
-这是唯一的图片入库入口（旧的 `/api/intake/uploads` 同步入口已移除）。能力默认关闭，通过以下配置启用：
+这是唯一的图片入库入口（旧的 `/api/intake/uploads` 同步入口已移除）。同时配置 AI Tutor 和 StructaDoc 的地址与密钥即可使用自动提取。四项均未填写时仍可查询历史数据，缺少部分依赖时启动失败。
 
 | 配置 | 要求 |
 |---|---|
-| `Emenda__Extraction__Enabled` | `true` |
 | `Emenda__Extraction__TutorBaseUrl` | 运维配置的 AI Tutor HTTP(S) origin，无路径、凭据、query 或 fragment |
 | `Emenda__Extraction__TutorApiKey` | 独立服务密钥，32–256 字符，与 AI Tutor 配置一致 |
 | `Emenda__Extraction__OperationTimeoutSeconds` | AI 分析预算，默认 600 秒，范围 1–1800 |
-| `Mistake__Layout__Enabled` | `true`，沿用既有 StructaDoc BaseUrl/ApiKey 配置 |
+| `Mistake__Layout__BaseUrl` | StructaDoc HTTP(S) 根地址 |
+| `Mistake__Layout__ApiKey` | 具备 `layout:detect` 权限的独立密钥 |
 
 AI Tutor 配套实现新增 `POST /api/v1/problems/analyze-images`。需配置 `EMENDA_ANALYSIS_KEY` 和 `QUESTION_INTAKE_MODEL`，后者必须是已有启用模型配置，不硬编码供应商或模型名称。运行在来源受限后端网络，浏览器不得持有服务密钥。部署顺序为先升级 AI Tutor 并验证能力，再启用 Emenda；不对旧供应商回退，不把聊天自由文本解析为判错合同。
 
@@ -52,9 +52,9 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 - 30 张满额原图共 450 MiB，Emenda 再允许 64 KiB 表单开销。上传路径每层反向代理应允许至少 451 MiB。ASP.NET Core 会把大表单分片暂存到磁盘，服务受理时还会持有全部原图字节；按并发上传数预留临时空间和内存。
 - 上传完成即返回任务，Portal 轮询结果。版面检测逐页执行并保存进度；AI 分析的默认 300 秒从整卷分析调用开始计算。部署时按慢速上传、逐页版面检测和模型响应分别验证超时。
 - Admission validates and stores the uploaded bytes and returns a queued job. Before the first layout call, the worker checks the stored pages in EXIF display orientation with local Tesseract OSD. Uploads can finish while both orientation slots are occupied. A correction of 90°, 180° or 270° requires a confidence score of at least 8. Upright or uncertain pages keep their original bytes. A confident correction produces the full-resolution stored original and its display variants. Emenda preserves the color profile and prefers PNG. If PNG exceeds 15 MiB it tries JPEG at decreasing quality without resizing. Emenda verifies the corrected object, refreshes its display variants and switches the source under its stable ID. It retires the superseded Emenda-owned original and its variants, including their S3 versions, before sending pages to StructaDoc.
-- Emenda sends the canonical image to StructaDoc for layout and then sends the verified pages and regions to AI Tutor. Full-image links, thumbnails and question crops all use the same orientation. The background detector tolerates missing OSD, insufficient text and detector timeouts. Set `Emenda__Extraction__AutoOrientPages=false` to disable automatic checks.
+- Emenda sends the canonical image to StructaDoc for layout and then sends the verified pages and regions to AI Tutor. Full-image links, thumbnails and question crops all use the same orientation. The background detector tolerates missing OSD, insufficient text and detector timeouts.
 - Supplement uploads return their normal acceptance receipt after storage. Their own durable background step checks new pages before further AI analysis. Queued jobs from earlier releases also use the pre-layout check. Completed jobs can be repaired individually with the [maintenance command](../development/Deployment.md#repair-a-stored-worksheet). The repair keeps question and item identities, decisions and reviews, transforms existing regions, and regenerates their retained crops.
-- A teacher's whole-upload reanalysis and pending-question adjustment recheck the current stored images selected for inference, including previously checked or corrected pages when automatic orientation is enabled. A correction publishes a geometry-only revision, preserving review decisions and transforming existing crops. The worker then obtains fresh StructaDoc regions for each inference page before calling AI Tutor. StructaDoc's `orientation` describes how EXIF maps stored pixels to display coordinates. It does not identify sideways or upside-down text.
+- A teacher's whole-upload reanalysis and pending-question adjustment recheck the current stored images selected for inference, including previously checked or corrected pages during automatic orientation. A correction publishes a geometry-only revision, preserving review decisions and transforming existing crops. The worker then obtains fresh StructaDoc regions for each inference page before calling AI Tutor. StructaDoc's `orientation` describes how EXIF maps stored pixels to display coordinates. It does not identify sideways or upside-down text.
 - Emenda sends the verified page bytes in worksheet order for initial analysis, retry, adjustment and revision. AI Tutor prepares model images and keeps normalized regions aligned after orientation and resizing. The response limit is 2 MiB, with up to 32 regions per group. A partial model answer cannot publish a partial worksheet. See the [provider contract](../../integrations/ai-tutor/README.md).
 
 ## 接口
@@ -68,7 +68,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | 空路径 | 可选 `studentId`、`page`；每页 20 条 |
 | GET | `/{id}` | 来源、状态、当前结果和版本列表 |
 | GET | `/{id}/summary` | 调用方自有任务，按学科（带名称）与内容年级分组；`total` 含正确、错误和无法判断，`incorrect` 只计判错；只有错题有明细和当前版题图链接 |
-| POST | `/{id}/start` | 无请求体；把 `AwaitingStart` 任务转为 `Queued` 并返回任务。已开始的任务（Queued、Running、Succeeded、Failed）原样返回，可安全重复调用；仍在 `Staging` 返回 409 `start_not_available`；功能关闭时返回 503 且不改状态。管理端 `/admin/api/extractions/{id}/start` 语义相同 |
+| POST | `/{id}/start` | 无请求体；把 `AwaitingStart` 任务转为 `Queued` 并返回任务。已开始的任务（Queued、Running、Succeeded、Failed）原样返回，可安全重复调用；仍在 `Staging` 返回 409 `start_not_available`；未配置提取依赖时返回 503 且不改状态。管理端 `/admin/api/extractions/{id}/start` 语义相同 |
 | POST | `/{id}/retry` | `{requestKey}`；仅失败且未完成任务，用户自助最多累计 5 次尝试（含首次）；达到上限后，管理员可在管理后台手动追加一次，沿用原任务、原图与检查点。重复提交同一请求键只受理一次，超限后租约过期不会自动追加尝试 |
 | GET | `/{id}/sources/{sourceId}` | 校验摘要后读取精确原图 |
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
@@ -167,7 +167,7 @@ Schema 41 introduces `student_worksheet`. The [v24 contract](../Integration/emen
 
 ## Worksheet page upload policy
 
-The signed collection GET `worksheet-pages/policy` returns the effective input and storage targets in the data envelope. Configure `Emenda:WorksheetUpload` at startup. Defaults and supported maxima are 15 MiB for MaxUploadBytes, 16384 for MaxInputEdge, 48 million for MaxInputPixels, 8192 for TargetEdge and 16 million for TargetPixels. Each target must fit its input ceiling. Existing consumers can continue sending JPEG/PNG bytes directly.
+The signed collection GET `worksheet-pages/policy` returns the effective input and storage targets in the data envelope. The fixed limits are 15 MiB for MaxUploadBytes, 16384 for MaxInputEdge, 48 million for MaxInputPixels, 8192 for TargetEdge and 16 million for TargetPixels. Each target must fit its input ceiling. Existing consumers can continue sending JPEG/PNG bytes directly.
 
 On a page PUT the service inspects the image before raster decoding. Within target bounds it preserves the supplied bytes. Larger accepted images are oriented, scaled proportionally and stored as JPEG. The receipt, image hash, archive viewer and analysis refer to the stored page. A replay of the same bytes under the same policy produces the same page. Invalid image data returns 400, oversized bodies 413 and an input dimension violation 422. These rules apply to worksheet page registration only.
 

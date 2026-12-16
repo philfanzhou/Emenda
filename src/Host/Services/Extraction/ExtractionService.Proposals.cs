@@ -31,7 +31,7 @@ public sealed partial class ExtractionService
             || request.Scope != "questions" && request.QuestionIds.Count > 0
             || request.Scope == "regions" && request.SourceIds.Count == 0 || request.Regions.Count > 256)
             throw new ExtractionException("invalid_request");
-        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         var hash = Payload.HashJson(request);
         Guid proposalId, owner;
         ExtractionJobEntity job;

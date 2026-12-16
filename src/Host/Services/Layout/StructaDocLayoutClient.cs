@@ -25,28 +25,21 @@ public sealed class StructaDocLayoutClient : ILayoutDetectionClient
 {
     public const string HttpClientName = "structadoc-layout";
 
-    /// <summary>The never-resolving placeholder a disabled capability points its client at,
-    /// matching the existing disabled-capability precedent.</summary>
-    public const string DisabledPlaceholderBaseUrl = "http://structadoc-layout-disabled.invalid";
-
     private const string DetectRelativeUrl = "api/v1/layout/detect";
 
     private static readonly JsonSerializerOptions WireJsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly HttpClient _httpClient;
-    private readonly LayoutCapabilityOptions _capability;
     private readonly StructaDocLayoutOptions _options;
     private readonly SemaphoreSlim _exchangeGate;
     private readonly ILogger<StructaDocLayoutClient> _logger;
 
     public StructaDocLayoutClient(
         HttpClient httpClient,
-        LayoutCapabilityOptions capability,
         StructaDocLayoutOptions options,
         ILogger<StructaDocLayoutClient> logger)
     {
         _httpClient = httpClient;
-        _capability = capability;
         _options = options;
         var concurrency = Math.Clamp(options.MaxConcurrentExchanges,
             StructaDocLayoutOptions.MinAcceptedConcurrentExchanges, StructaDocLayoutOptions.MaxAcceptedConcurrentExchanges);
@@ -58,14 +51,10 @@ public sealed class StructaDocLayoutClient : ILayoutDetectionClient
         LayoutDetectionImage image, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
-        if (!_capability.Enabled)
-            throw new LayoutDetectionException(
-                LayoutDetectionFailure.CapabilityDisabled,
-                "The Mistake layout capability is disabled; no layout request was sent.");
         if (string.IsNullOrWhiteSpace(_options.BaseUrl) || string.IsNullOrWhiteSpace(_options.ApiKey))
             throw new LayoutDetectionException(
                 LayoutDetectionFailure.Configuration,
-                "The layout capability is enabled but its base URL or scoped credential is not configured.");
+                "The layout base URL or scoped credential is missing.");
 
         cancellationToken.ThrowIfCancellationRequested();
         var inspection = InspectImage(image);
@@ -193,10 +182,10 @@ public sealed class StructaDocLayoutClient : ILayoutDetectionClient
 
     private async Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        if (response.Content.Headers.ContentLength is long declared && declared > _options.MaxResponseBytes)
+        if (response.Content.Headers.ContentLength is long declared && declared > StructaDocLayoutOptions.MaxResponseBytes)
             throw Failure(
                 LayoutDetectionFailure.MalformedResponse,
-                $"The layout answer exceeds the configured {_options.MaxResponseBytes}-byte response bound.");
+                $"The layout answer exceeds the {StructaDocLayoutOptions.MaxResponseBytes}-byte response bound.");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
@@ -204,10 +193,10 @@ public sealed class StructaDocLayoutClient : ILayoutDetectionClient
         {
             var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
             if (read == 0) break;
-            if (buffer.Length + read > _options.MaxResponseBytes)
+            if (buffer.Length + read > StructaDocLayoutOptions.MaxResponseBytes)
                 throw Failure(
                     LayoutDetectionFailure.MalformedResponse,
-                    $"The layout answer exceeds the configured {_options.MaxResponseBytes}-byte response bound.");
+                    $"The layout answer exceeds the {StructaDocLayoutOptions.MaxResponseBytes}-byte response bound.");
             await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
         }
         return buffer.ToArray();

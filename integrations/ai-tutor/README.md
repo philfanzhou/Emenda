@@ -11,22 +11,27 @@ Inject provider secrets through runtime configuration, not source control or bro
 
 The feature remains unavailable unless both settings are configured and the selected model is currently enabled. Existing private-listener and compatibility-listener source restrictions remain in effect. Browser `Origin` and `Sec-Fetch-Site` requests are rejected. Do not expose the private endpoint directly to browsers or public networks. If using the compatibility listener, retain its explicit source allowlist and existing bind restrictions.
 
-Configure the paired Emenda section `Emenda:Extraction`:
+Configure both upstreams on Emenda. Inject the two credentials at deployment time.
 
 ```json
 {
   "Emenda": {
     "Extraction": {
-      "Enabled": false,
       "TutorBaseUrl": "http://127.0.0.1:8787",
-      "TutorApiKey": "",
+      "TutorApiKey": "<injected AI Tutor key, 32 to 256 characters>",
       "OperationTimeoutSeconds": 600
+    }
+  },
+  "Mistake": {
+    "Layout": {
+      "BaseUrl": "https://layout.example.internal",
+      "ApiKey": "<injected layout key>"
     }
   }
 }
 ```
 
-Enable only when the operator has configured the paired service and injected the independent key. `TutorBaseUrl` is an operator-controlled HTTP(S) origin, never a caller-supplied URL; it cannot contain userinfo, path, query, or fragment. Restricted LAN HTTP is supported; use TLS over untrusted networks. Register the typed client with its redirect-disabled `CreateHandler()` and an infinite `HttpClient.Timeout`, allowing its own operation timeout to govern cancellation. Neither side logs the service key or analysis content.
+Omit all four upstream inputs for a deployment without analysis. Partial configuration fails startup. `TutorBaseUrl` is an operator-controlled HTTP(S) origin, never a caller-supplied URL; it cannot contain userinfo, path, query, or fragment. Restricted LAN HTTP is supported; use TLS over untrusted networks. Register the typed client with its redirect-disabled `CreateHandler()` and an infinite `HttpClient.Timeout`, allowing its own operation timeout to govern cancellation. Neither side logs the service key or analysis content.
 
 ## Wire contract and behavior
 

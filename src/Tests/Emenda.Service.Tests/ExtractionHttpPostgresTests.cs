@@ -149,7 +149,6 @@ public sealed class ExtractionHttpPostgresTests
         using var factory = root.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Emenda:WorksheetUpload:TargetPixels"] = "100",
                 [trust + "CallerName"] = "http-tests", [trust + "Issuer"] = "https://portal.example",
                 [trust + "Audience"] = "emenda-images", [trust + "PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem()
             })));
@@ -171,13 +170,15 @@ public sealed class ExtractionHttpPostgresTests
         }
         var policyPath = rootPath + "/worksheet-pages/policy";
         var policy = await Data<JsonElement>(await Send(HttpMethod.Get, policyPath));
-        Assert.Equal(100, policy.GetProperty("targetPixels").GetInt32());
+        Assert.Equal(16_000_000, policy.GetProperty("targetPixels").GetInt32());
+        Assert.Equal(8192, policy.GetProperty("targetEdge").GetInt32());
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, policyPath, routeClaim: examPath)).StatusCode);
-        var oversized = ExtractionTestImages.Page(1);
+        using var widePage = RasterFixture.Solid(ImageMagick.MagickColors.White, 9000, 80);
+        var oversized = widePage.ToByteArray(ImageMagick.MagickFormat.Png);
         async Task<Guid> UploadOversized()
         {
-            using var content = new ByteArrayContent(oversized.Content);
-            content.Headers.ContentType = new(oversized.ContentType);
+            using var content = new ByteArrayContent(oversized);
+            content.Headers.ContentType = new("image/png");
             var result = await Data<JsonElement>(await Send(HttpMethod.Put, rootPath + "/worksheet-pages", content));
             return result.GetProperty("imageId").GetGuid();
         }
@@ -185,8 +186,8 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(normalizedId, await UploadOversized());
         using (var stored = database.CreateContext())
         {
-            var pixels = await stored.Database.SqlQuery<int>($"SELECT width * height AS \"Value\" FROM worksheet_page WHERE id={normalizedId}").SingleAsync();
-            Assert.InRange(pixels, 1, 100);
+            var width = await stored.Database.SqlQuery<int>($"SELECT width AS \"Value\" FROM worksheet_page WHERE id={normalizedId}").SingleAsync();
+            Assert.Equal(policy.GetProperty("targetEdge").GetInt32(), width);
         }
         var originalBytes = ExtractionTestImages.Png();
         var page = new ByteArrayContent(originalBytes);
@@ -648,14 +649,12 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
         File.WriteAllText(Path.Combine(_root, "callers.json"), "{\"version\":1,\"callers\":[]}");
         var settings = new Dictionary<string, string?>
         {
-            ["ConnectionStrings__Emenda"] = connection, ["Mistake__Layout__Enabled"] = "false",
+            ["ConnectionStrings__Emenda"] = connection,
             ["Emenda__Security__Callers__0__Name"] = callerName, ["Emenda__Security__Callers__0__ApiKey"] = CallerKey,
             ["Emenda__Security__DynamicCallers__Path"] = Path.Combine(_root, "callers.json"),
             ["Emenda__Admin__Oidc__Authority"] = "http://127.0.0.1:5111",
             ["Emenda__Admin__Oidc__ClientId"] = "emenda-tests", ["Emenda__Admin__Oidc__ClientSecret"] = "test-identity-secret",
             ["Emenda__Admin__Oidc__RedirectUri"] = "http://127.0.0.1:5010/admin/auth/oidc/callback",
-            ["Emenda__Admin__Oidc__PostLogoutRedirectUri"] = "http://127.0.0.1:5010/admin/auth/oidc/logout/return",
-            ["Emenda__Extraction__Enabled"] = "false"
         };
         foreach (var pair in settings)
         {
@@ -679,7 +678,7 @@ public sealed class ExtractionHostFixture : WebApplicationFactory<Program>
             services.RemoveAll<ILayoutDetectionClient>();
             services.AddSingleton<ILayoutDetectionClient, ControlledLayout>();
             services.RemoveAll<IOptions<ExtractionOptions>>();
-            services.AddSingleton(Options.Create(new ExtractionOptions { Enabled = true }));
+            services.AddSingleton(Options.Create(TestExtraction.Configured()));
             foreach (var registration in services.Where(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
                 && (d.ImplementationType == typeof(ExtractionHostedService)
                     || d.ImplementationType == typeof(Emenda.Host.Services.Images.ImageVariantWorker))).ToList()) services.Remove(registration);

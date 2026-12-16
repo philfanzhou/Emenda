@@ -39,11 +39,8 @@ public static partial class ExtractionEndpoints
     /// <summary>The cache lifetime an immutable image response keeps in the browser.</summary>
     private const string ImmutableImageCacheControl = "private, max-age=86400";
 
-    public static IServiceCollection AddExtraction(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddExtraction(this IServiceCollection services, IConfiguration configuration, ExtractionOptions settings)
     {
-        var settings = configuration.GetSection(ExtractionOptions.SectionName).Get<ExtractionOptions>() ?? new();
-        if (settings.Enabled && (!settings.IsConfigured || !configuration.GetValue<bool>("Mistake:Layout:Enabled")))
-            throw new InvalidOperationException("Enabled Emenda:Extraction requires valid TutorBaseUrl, TutorApiKey, OperationTimeoutSeconds and Mistake:Layout:Enabled.");
         services.AddSingleton<IOptions<ExtractionOptions>>(Options.Create(settings));
         services.AddHttpClient<IQuestionAnalysisClient, AiTutorQuestionClient>(client => client.Timeout = Timeout.InfiniteTimeSpan)
             .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(AiTutorQuestionClient.CreateHandler);

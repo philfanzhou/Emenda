@@ -136,17 +136,16 @@ public sealed class ProductCallerAuthenticationTests
     [InlineData(true, StatusCodes.Status401Unauthorized)]
     [InlineData(false, StatusCodes.Status403Forbidden)]
     public async Task ExtractionOperationsGateDoesNotTrustCallerNameOrRequestHeaders(
-        bool allowAnonymous, int expectedStatus)
+        bool missingKey, int expectedStatus)
     {
         using var services = new ServiceCollection().Configure<ProductCallerAuthenticationOptions>(options =>
         {
-            options.AllowAnonymous = allowAnonymous;
             options.Callers = [new ProductCallerCredential { Name = "administrator", ApiKey = CallerKey }];
         }).BuildServiceProvider();
         var registry = new CallerRegistry(services.GetRequiredService<IOptionsMonitor<ProductCallerAuthenticationOptions>>());
         var http = new DefaultHttpContext { RequestServices = services };
         http.Request.Path = "/api/probe";
-        http.Request.Headers[ProductCallerAuthenticationOptions.ApiKeyHeaderName] = CallerKey;
+        if (!missingKey) http.Request.Headers[ProductCallerAuthenticationOptions.ApiKeyHeaderName] = CallerKey;
         http.Request.Headers["X-Emenda-Caller"] = "administrator";
         http.Request.Headers["X-Emenda-Can-Operate-Extractions"] = "true";
         http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] = "administrator";

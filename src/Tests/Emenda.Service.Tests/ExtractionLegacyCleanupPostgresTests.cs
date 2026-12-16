@@ -338,7 +338,7 @@ public sealed class ExtractionLegacyCleanupPostgresTests
 
     private static ExtractionService Service(PostgresTestDatabase db) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, new Analyzer(),
-        new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true, CleanupLegacyObjects = false }), NullLogger<ExtractionService>.Instance);
+        new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
     private static async Task<ExtractionJobView> SubmitAsync(ExtractionService service)
     {

@@ -397,7 +397,7 @@ public sealed class ExtractionDeletionPostgresTests
                 Assert.True(originals.Remove(image)); return Task.CompletedTask;
             });
         var service = new ExtractionService(new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options,
-            database.Oss.Object, new Analyzer(1), new LayoutClient(), Options.Create(new ExtractionOptions {Enabled=true}), NullLogger<ExtractionService>.Instance, student.Object);
+            database.Oss.Object, new Analyzer(1), new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance, student.Object);
         var png = Image(4);
         await Assert.ThrowsAsync<ExtractionException>(() => service.SubmitImagesAsync(Caller, "student", [png]));
         Assert.Equal("Staging", (await service.GetAsync(Caller, jobId)).Status);
@@ -443,7 +443,7 @@ public sealed class ExtractionDeletionPostgresTests
 
     private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
-        new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
     private static ExtractionImage Image(int n)
     {

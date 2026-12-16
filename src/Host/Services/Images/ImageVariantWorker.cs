@@ -5,14 +5,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host.Services.Images;
 
-public sealed class ImageVariantOptions
-{
-    public const string SectionName = "Emenda:ImageVariants";
-    /// <summary>Backfill and new-image variant generation; reads still render a missing variant on demand.</summary>
-    public bool Enabled { get; set; } = true;
-    public int BatchSize { get; set; } = 8;
-}
-
 /// <summary>
 /// Drains <c>image_variant_task</c>: every listed stored image gets all display variants. Existing data
 /// was seeded by the v23 upgrade; writers enqueue new originals, supplements and crops.
@@ -151,14 +143,10 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
     }
 }
 
-public sealed class ImageVariantWorker(IServiceProvider services, ImageVariantOptions options,
+public sealed class ImageVariantWorker(IServiceProvider services,
     ILogger<ImageVariantWorker> logger) : BackgroundService
 {
-    /// <summary>Emenda: the smallest accepted variant batch size.</summary>
-    private const int MinBatchSize = 1;
-
-    /// <summary>Emenda: the largest accepted variant batch size.</summary>
-    private const int MaxBatchSize = 64;
+    private const int BatchSize = 8;
 
     /// <summary>Emenda: the wait after an iteration that claimed no task, in seconds.</summary>
     private const int IdleDelaySeconds = 5;
@@ -171,7 +159,6 @@ public sealed class ImageVariantWorker(IServiceProvider services, ImageVariantOp
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Enabled) return;
         using (var scope = services.CreateScope())
             if (!scope.ServiceProvider.GetRequiredService<MistakeDbContext>().Database.IsRelational()) return;
         while (!stoppingToken.IsCancellationRequested)
@@ -180,7 +167,7 @@ public sealed class ImageVariantWorker(IServiceProvider services, ImageVariantOp
             {
                 using var scope = services.CreateScope();
                 var backlog = scope.ServiceProvider.GetRequiredService<ImageVariantBacklog>();
-                var claimed = await backlog.RunOnceAsync(Math.Clamp(options.BatchSize, MinBatchSize, MaxBatchSize), stoppingToken);
+                var claimed = await backlog.RunOnceAsync(BatchSize, stoppingToken);
                 await Task.Delay(claimed == 0 ? TimeSpan.FromSeconds(IdleDelaySeconds) : TimeSpan.FromMilliseconds(BusyDelayMilliseconds), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }

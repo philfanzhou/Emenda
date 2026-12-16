@@ -9,7 +9,7 @@ public sealed partial class ExtractionService
 {
     internal async Task RunQueuedSupplementOrientationAsync(CancellationToken ct)
     {
-        if (!options.Value.Enabled) return;
+        if (!options.Value.IsConfigured) return;
         await using var db = Open();
         var jobs = await db.ExtractionSupplements.Where(s => s.Status == "Queued" &&
                 db.ExtractionJobs.Any(j => j.Id == s.JobId && j.Status != "Archived"))
@@ -33,7 +33,7 @@ public sealed partial class ExtractionService
 
     private async Task<int> PrepareRevisionPagesAsync(Guid id, int version, RevisionOrientation revision, CancellationToken ct)
     {
-        if (!options.Value.Enabled || !options.Value.AutoOrientPages) return version;
+        if (!options.Value.IsConfigured) return version;
         return (await CorrectStoredOrientationAsync(id, version, null, ct, revision: revision)).Version;
     }
 
@@ -94,8 +94,7 @@ public sealed partial class ExtractionService
                     var old = sources[i];
                     if (revision == null && old.UploadRotation != null && old.PendingTurn == null || supplementWork && !selected.Contains(old.Id)
                         || revisionPages != null && !revisionPages.Contains(old.Id)) continue;
-                    if ((lease != null || supplementWork) && old.PendingTurn == null &&
-                        (old.OrientationChecked || !options.Value.AutoOrientPages)) continue;
+                    if ((lease != null || supplementWork) && old.PendingTurn == null && old.OrientationChecked) continue;
                     var shared = StudentOriginalReference.From(old.Path);
                     var fileId = Payload.Identity($"{id:N}:{old.Id:N}:{old.Sha256}:orientation");
                     var directory = IsWorksheetPath(old.Path) ? JobStoragePrefix(id) + "originals" : old.Path[..old.Path.LastIndexOf('/')];

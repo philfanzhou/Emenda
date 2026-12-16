@@ -27,7 +27,7 @@ public sealed partial class ExtractionService
 
     public async Task RunQueuedAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.Enabled) return;
+        if (!options.Value.IsConfigured) return;
         JobLease lease;
         await using (var db = Open())
         await using (var tx = await db.Database.BeginTransactionAsync(stoppingToken))
@@ -126,7 +126,7 @@ public sealed partial class ExtractionService
             ?? throw new ExtractionException("lease_lost", 409);
         var sources = Sources(job);
         if (sources.Any(s => s.PendingTurn.HasValue || s.UploadRotation?.PreviousPath != null
-            || options.Value.AutoOrientPages && !s.OrientationChecked && s.UploadRotation == null))
+            || !s.OrientationChecked && s.UploadRotation == null))
         {
             await CorrectStoredOrientationAsync(job.Id, 0, lease, ct);
             await using var db = Open();

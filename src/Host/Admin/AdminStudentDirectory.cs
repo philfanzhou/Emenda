@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -44,6 +45,29 @@ internal sealed class AdminStudentDirectory(HttpClient client, IConfiguration co
         }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 
+    private const string Section = "Emenda:Admin:StudentDirectory";
+
+    internal static void CheckConfiguration(IConfiguration configuration)
+    {
+        var settings = configuration.GetSection(Section);
+        if ((!string.IsNullOrEmpty(settings["ApiKey"]) || !string.IsNullOrEmpty(settings["BaseUrl"])) &&
+            !TryRead(settings, out _, out _))
+            throw new InvalidOperationException($"Invalid {Section} BaseUrl or ApiKey.");
+    }
+
+    private static bool TryRead(IConfiguration settings, [NotNullWhen(true)] out string? key,
+        [NotNullWhen(true)] out Uri? origin)
+    {
+        origin = null;
+        key = settings["ApiKey"];
+        if (string.IsNullOrWhiteSpace(key) || key.Length is < MinApiKeyLength or > MaxApiKeyLength || key.Any(c => c < '!' || c > '~') ||
+            !Uri.TryCreate(settings["BaseUrl"], UriKind.Absolute, out origin) ||
+            origin.Scheme is not ("http" or "https") || origin.Host.Length == 0 || origin.UserInfo.Length != 0 ||
+            origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0)
+            return false;
+        return true;
+    }
+
     internal async Task<IResult> SearchAsync(string? q, int? page, CancellationToken ct)
     {
         var keyword = q?.Trim();
@@ -51,13 +75,7 @@ internal sealed class AdminStudentDirectory(HttpClient client, IConfiguration co
         if (string.IsNullOrEmpty(keyword) || keyword.Length > MaxKeywordLength || current is < MinPage or > MaxPage)
             return Results.BadRequest(new { message = "请输入 1 至 100 个字符的姓名关键字和有效页码。" });
 
-        var settings = config.GetSection("Emenda:Admin:StudentDirectory");
-        var key = settings["ApiKey"];
-        if (string.IsNullOrWhiteSpace(key) || key.Length is < MinApiKeyLength or > MaxApiKeyLength || key.Any(c => c < '!' || c > '~') ||
-            !Uri.TryCreate(settings["BaseUrl"], UriKind.Absolute, out var origin) ||
-            origin.Scheme is not ("http" or "https") || origin.Host.Length == 0 || origin.UserInfo.Length != 0 ||
-            origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0)
-            return Unavailable();
+        if (!TryRead(config.GetSection(Section), out var key, out var origin)) return Unavailable();
 
         var path = QueryHelpers.AddQueryString("/api/admin/integrations/student-directory/search",
             new Dictionary<string, string?> { ["q"] = keyword, ["page"] = current.ToString(System.Globalization.CultureInfo.InvariantCulture) });

@@ -370,7 +370,6 @@ public sealed partial class AdminConsoleEndpointTests
         "Emenda__Admin__Oidc__ClientId",
         "Emenda__Admin__Oidc__ClientSecret",
         "Emenda__Admin__Oidc__RedirectUri",
-        "Emenda__Admin__Oidc__PostLogoutRedirectUri",
         "ConnectionStrings__Emenda",
     ];
 
@@ -405,8 +404,6 @@ public sealed partial class AdminConsoleEndpointTests
                 configured ? "test-secret-value" : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__RedirectUri",
                 configured ? ((backchannel as TestOidcProvider)?.CallbackOrigin ?? "http://localhost") + "/admin/auth/oidc/callback" : null);
-            Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__PostLogoutRedirectUri",
-                configured ? ((backchannel as TestOidcProvider)?.CallbackOrigin ?? "http://localhost") + "/admin/auth/oidc/logout/return" : null);
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__Emenda",
                 "Host=127.0.0.1;Port=5432;Database=emenda_admin_tests;Username=emenda;Password=admin-tests-only");

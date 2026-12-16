@@ -54,8 +54,7 @@ public sealed record AdminConsoleSettings(
             "Emenda:Admin:Oidc:Authority",
             "Emenda:Admin:Oidc:ClientId",
             "Emenda:Admin:Oidc:ClientSecret",
-            "Emenda:Admin:Oidc:RedirectUri",
-            "Emenda:Admin:Oidc:PostLogoutRedirectUri"
+            "Emenda:Admin:Oidc:RedirectUri"
         };
         var missing = required.Where(key => string.IsNullOrWhiteSpace(configuration[key])).ToArray();
         var requiredRole = string.IsNullOrWhiteSpace(configuration["Emenda:Admin:RequiredRole"])
@@ -66,19 +65,15 @@ public sealed record AdminConsoleSettings(
 
         var authority = (configuration["Emenda:Admin:Oidc:Authority"] ?? "").TrimEnd('/');
         var redirect = configuration["Emenda:Admin:Oidc:RedirectUri"] ?? "";
-        var postLogout = configuration["Emenda:Admin:Oidc:PostLogoutRedirectUri"] ?? "";
         if (!IsSafeUri(authority, out _)) throw new InvalidOperationException("Emenda:Admin:Oidc:Authority");
         if (!IsSafeUri(redirect, out var redirectUri)
             || redirectUri!.AbsolutePath != AdminConsoleConstants.CallbackPath
             || redirectUri.AbsoluteUri != redirect || redirect.Length > MaxRedirectUriLength
             || redirect.Any(c => c > MaxUriCharCode))
             throw new InvalidOperationException("Emenda:Admin:Oidc:RedirectUri");
-        if (!IsSafeUri(postLogout, out var postLogoutUri)
-            || postLogoutUri!.AbsolutePath != AdminConsoleConstants.LogoutReturnPath
-            || postLogoutUri.AbsoluteUri != postLogout || postLogout.Length > MaxRedirectUriLength
-            || postLogout.Any(c => c > MaxUriCharCode)
-            || postLogoutUri.GetLeftPart(UriPartial.Authority) != redirectUri.GetLeftPart(UriPartial.Authority))
-            throw new InvalidOperationException("Emenda:Admin:Oidc:PostLogoutRedirectUri");
+        var postLogout = redirectUri.GetLeftPart(UriPartial.Authority) + AdminConsoleConstants.LogoutReturnPath;
+        if (postLogout.Length > MaxRedirectUriLength)
+            throw new InvalidOperationException("Emenda:Admin:Oidc:RedirectUri produces an oversized logout callback.");
         var requireHttps = configuration["Emenda:Admin:Oidc:Provider"]?.ToLowerInvariant() switch
         {
             null or "" or "signacore" => false,

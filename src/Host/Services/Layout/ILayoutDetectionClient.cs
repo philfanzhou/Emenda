@@ -23,7 +23,7 @@ public sealed record LayoutDetectionImage(byte[] Bytes, string? DeclaredMediaTyp
 public interface ILayoutDetectionClient
 {
     /// <exception cref="LayoutDetectionException">Any classified exchange failure, including
-    /// the capability-disabled and local input-validation categories, which are reported
+    /// missing configuration and local input-validation failures, which are reported
     /// without any network exchange.</exception>
     Task<Domain.Models.LayoutDetectionResult> DetectLayoutAsync(
         LayoutDetectionImage image, CancellationToken cancellationToken = default);

@@ -41,10 +41,12 @@ public sealed class StudentOriginalSettings
     public static StudentOriginalSettings Read(IConfiguration configuration)
     {
         var cfg = configuration.GetSection(Section);
-        var enabled = cfg.GetValue<bool>("Enabled");
-        if (!enabled && cfg["StudentBaseUrl"] is null && cfg["EmendaKeyId"] is null && cfg["EmendaKeyPath"] is null) return new();
-        var students = enabled ? cfg.GetSection("EnabledStudents").Get<string[]>() ?? [] : Array.Empty<string>();
-        if (enabled && students.Length == 0) throw Invalid("EnabledStudents");
+        var students = cfg.GetSection("EnabledStudents").Get<string[]>() ?? [];
+        // Existing holds still require the signing key and Student endpoint after enrollment stops.
+        if (students.Length == 0 && cfg["StudentBaseUrl"] is null && cfg["EmendaKeyId"] is null && cfg["EmendaKeyPath"] is null)
+            return new();
+        if (students.Length > 0 && cfg["Enabled"] is { } old && !bool.TrueString.Equals(old, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Remove obsolete {Section}:Enabled. Clear EnabledStudents to stop enrollment.");
         if (students.Any(id => id is null || !ValidStudent(id))) throw Invalid("EnabledStudents");
         if (!Uri.TryCreate(cfg["StudentBaseUrl"], UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps ||
             url.AbsolutePath != "/" || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0) throw Invalid("StudentBaseUrl");

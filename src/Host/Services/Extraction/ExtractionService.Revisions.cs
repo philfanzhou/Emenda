@@ -22,7 +22,7 @@ public sealed partial class ExtractionService
     {
         await RequireIdleAsync(db, id, ct, executing);
         await EnsureKeyAvailableAsync(db, id, requestKey, ct);
-        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         if (job.Version != expectedVersion) throw new ExtractionException("version_conflict", 409);
         await RequireOrientedSupplementsAsync(db, id, ct);
         if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);

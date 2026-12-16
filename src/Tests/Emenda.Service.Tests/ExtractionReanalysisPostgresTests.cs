@@ -371,7 +371,7 @@ public sealed class ExtractionReanalysisPostgresTests
     private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer, LayoutClient? layout = null,
         Func<byte[], CancellationToken, Task<int>>? detector = null) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
-        layout ?? new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance)
+        layout ?? new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance)
         { DetectWorksheetTurnAsync = detector ?? WorksheetOrientation.DetectAsync };
 
     private static async Task<ExtractionJobView> Completed(ExtractionService service, int expected = 3)

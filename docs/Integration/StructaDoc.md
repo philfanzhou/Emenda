@@ -2,16 +2,17 @@
 
 Mistake 通过专用非归档端点 `POST /api/v1/layout/detect` 调用外部仓库 [StructaDoc](https://github.com/philfanzhou/StructaDoc)（v0.1.13，`6ec800ca729307fd3ac1ccfa8776e6877aef3140`）做学习照片的版面检测，为自动拆题保留区域提案（[ADR-0023](../../../../../docs/adr/0023-mistake-structadoc-layout-detection.md)）。一次调用即一次同步 HTTP 交换：无提交、无轮询、无可再取回的任务资源；StructaDoc 对该路由不归档任何内容。区域是版面提案，不是题目，也不是学生答错的证据。本文是消费侧契约权威；上游行为以其仓库文档为准。
 
-## 能力开关与配置
+## 配置
 
-- `Mistake:Layout:Enabled`（环境键 `Mistake__Layout__Enabled`）：启动快照，默认 `false`，只接受 bool。关闭时零 layout 请求：客户端注册到保留占位地址 `http://structadoc-layout-disabled.invalid`，应用接口立即报告版面阶段失败，既有处理完全不变。
+版面检测与 AI Tutor 分析共用一套启动检查。两组服务地址和密钥都未配置时不会发送版面请求，配置不完整时启动失败。
+
 - `Mistake:Layout:BaseUrl`：管理员配置的 StructaDoc 服务根地址（绝对 HTTP(S)，不含凭据、路径、查询或片段；客户端追加 `api/v1/layout/detect`）。启用时必填。
 - `Mistake:Layout:ApiKey`：scoped 部署密钥（专用客户端 `ruoyu-study-layout`，仅 `layout:detect` scope）。启用时必填；以 `Authorization: ApiKey <credential>` 呈现，只经部署密钥配置解析，日志中仅以 `SensitiveDataMasker.MaskApiKey` 掩码形态出现。不接受调用方提供的 URL 或凭据，不转发终端用户 JWT。
 - `Mistake:Layout:PerImageBudgetSeconds`：单图预算，默认 180（1–3600）。云交换自身的 120 秒执行期截止之后仍有排队余量；HTTP 客户端注册为无限超时，绝不继承框架 100 秒默认。
 - `Mistake:Layout:MaxConcurrentExchanges`：进程内并发交换上限，默认 4（1–16），与已部署云适配端的四路并发一致。
-- `Mistake:Layout:MaxResponseBytes`：单响应体上限，默认 4 MiB（4096–67108864）。
+- 单次响应体固定上限为 4 MiB，同时检查声明长度与实际读取长度。
 
-启用时上述校验在任何数据库访问前以键名失败；修改任一值须重启进程。自动提取要求启用本能力，配置见[自动提取](../modules/AutomaticExtraction.md)。
+启用时上述校验在任何数据库访问前以键名失败；修改任一值须重启进程。配套配置见[自动提取](../modules/AutomaticExtraction.md)。
 
 ## 请求契约
 
@@ -32,7 +33,6 @@ multipart/form-data，恰好一个名为 `file` 的文件节、无其他表单�
 
 | 状态 + code | 分类 | 瞬态 |
 |---|---|---|
-| 本地：能力关闭 | `CapabilityDisabled` | 否 |
 | 本地：启用但配置不完整 | `Configuration` | 否 |
 | 本地：签名/MIME/字节/像素校验、400 `layout-request-invalid`、413 `layout-input-too-large`、415 `layout-media-type-unsupported` | `InvalidInput` | 否 |
 | 401 / 403 | `Authentication` | 否 |
@@ -54,7 +54,7 @@ multipart/form-data，恰好一个名为 `file` 的文件节、无其他表单�
 
 消费侧 fixture `src/Tests/Ruoyu.Study.Mistake.Service.Tests/Fixtures/structadoc-layout-v0.1.13-openapi.json` 钉住 v0.1.13 的 `/api/v1/layout/detect` 操作（请求形状、响应模式、错误状态与 code 全集、可选元数据、无 schemaVersion 字段）；实现沙箱不可达部署实例，fixture 由 v0.1.13 tagged 源码重建，可达时应拉取部署的 `/api/v1/openapi.json` 比对刷新。
 
-验证：`LayoutGeometryTests`（几何已知坐标、EXIF 全 8 向、往返、快照旋转元数据、校验规则）、`StructaDocLayoutClientTests`（请求形状、分类表、零请求本地校验、Retry-After、取消）、`StructaDocLayoutContractServerTests`（loopback Kestrel 临时端口的真实 HTTP：multipart 实交换、预算治理、并发上限、流式超限拒绝）、`StructaDocLayoutContractFixtureTests`（fixture 钉住与分类交叉验证）、`LayoutCapabilityStartupTests`（启动快照：默认关闭、非法 bool、启用配置门禁、掩码凭钥、预算与无限客户端超时证据、启动零请求）。在 `src/services/ruoyu.mistake/src` 运行 `dotnet build Ruoyu.Study.Mistake.sln --configuration Release` 与 `dotnet test Ruoyu.Study.Mistake.sln --configuration Release`；无需 PostgreSQL。
+验证：`LayoutGeometryTests`（几何已知坐标、EXIF 全 8 向、往返、快照旋转元数据、校验规则）、`StructaDocLayoutClientTests`（请求形状、分类表、零请求本地校验、Retry-After、取消）、`StructaDocLayoutContractServerTests`（loopback Kestrel 临时端口的真实 HTTP：multipart 实交换、预算治理、并发上限、流式超限拒绝）、`StructaDocLayoutContractFixtureTests`（fixture 钉住与分类交叉验证）、`LayoutCapabilityStartupTests`（无依赖启动、缺项与旧开关冲突、凭据掩码、预算及启动零请求）。在仓库根目录运行 `dotnet test src/Emenda.sln -c Release --filter "FullyQualifiedName!~PostgresTests"`；无需 PostgreSQL。
 
 ## 已部署端点冒烟
 
@@ -76,7 +76,7 @@ curl --cacert '<CA-file>' -H "Authorization: ApiKey <layout-scoped-key>" \
 #    scoped Key 权限只有 layout:detect，无文档库权限
 ```
 
-第 2 步要求既有受管来源修订（`Mistake:Layout:Enabled` 开启并配置完成后由受管 intake 产生）；执行后核对响应与持久结果一致。任何一步失败即如实记录，不得改用商业 API 或 Document/Parse Run 兜底。
+第 2 步要求既有受管来源修订（配置完整后由受管 intake 产生）；执行后核对响应与持久结果一致。任何一步失败即如实记录，不得改用商业 API 或 Document/Parse Run 兜底。
 
 ## 边界
 

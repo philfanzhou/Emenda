@@ -159,7 +159,7 @@ public sealed partial class ExtractionService
         var accepted = await publish.ExtractionSupplements.SingleAsync(r => r.Id == staged.Id, ct);
         var added = Sources(current, accepted.SourcesJson);
         var priorIds = Sources(current).Select(s => s.Id).ToHashSet();
-        accepted.Status = options.Value.AutoOrientPages && added.Any(s => !priorIds.Contains(s.Id)) ? "Queued" : "Completed";
+        accepted.Status = added.Any(s => !priorIds.Contains(s.Id)) ? "Queued" : "Completed";
         accepted.AcceptedVersion = current.Version + 1;
         pending.Status = "Fulfilled";
         current.SourcesJson = Payload.Serialize(Sources(current).Concat(added).DistinctBy(s => s.Id).ToList());

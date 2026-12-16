@@ -144,7 +144,7 @@ public sealed class StructaDocLayoutContractServerTests
             context.Response.StatusCode = (int)HttpStatusCode.OK;
             context.Response.ContentType = "application/json";
             // No Content-Length: the bound must hold while streaming.
-            var chunk = new string('x', 1024);
+            var chunk = new string('x', 65536);
             await context.Response.WriteAsync("[");
             for (var i = 0; i < 64; i++) await context.Response.WriteAsync(chunk);
             await context.Response.WriteAsync("]");
@@ -153,7 +153,6 @@ public sealed class StructaDocLayoutContractServerTests
         {
             BaseUrl = server.BaseUrl,
             ApiKey = "server-test-layout-key",
-            MaxResponseBytes = 4096,
         });
 
         var failure = await Assert.ThrowsAsync<LayoutDetectionException>(
@@ -274,7 +273,7 @@ public sealed class StructaDocLayoutContractServerTests
         {
             return new StructaDocLayoutClient(
                 new HttpClient { BaseAddress = new Uri(BaseUrl) },
-                new LayoutCapabilityOptions(true),
+
                 options ?? new StructaDocLayoutOptions
                 {
                     BaseUrl = BaseUrl,

@@ -11,12 +11,6 @@ public sealed class ProductCallerAuthenticationOptions
     public const string SectionName = "Emenda:Security";
     public const string ApiKeyHeaderName = "X-Emenda-Api-Key";
 
-    /// <summary>
-    /// Local-development escape hatch only. Every deployment reachable by
-    /// untrusted clients must leave this false and configure callers.
-    /// </summary>
-    public bool AllowAnonymous { get; set; }
-
     public List<ProductCallerCredential> Callers { get; set; } = new();
 
     public IReadOnlyList<ProductCallerCredential> ValidCallers =>
