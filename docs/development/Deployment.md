@@ -27,7 +27,6 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 | Reverse proxy headers | `EMENDA_FORWARDED_HEADERS` | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` |
 | Worksheet extraction | `EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY` | `Emenda:Extraction:TutorBaseUrl`, `TutorApiKey` |
 | Layout detection | `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY`, optional `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:BaseUrl`, `ApiKey`, `PerImageBudgetSeconds` |
-| Historical object cleanup | `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` (default false) | `Emenda:Extraction:CleanupLegacyObjects`. Only opt in after reviewing the [inventory](../operations/extraction-crop-inventory.md). |
 | Portal student assertions | `EMENDA_STUDENT_ASSERTION_ISSUER`; then `EMENDA_STUDENT_ASSERTION_AUDIENCE`, `EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE` (a PEM file; required), `EMENDA_STUDENT_ASSERTION_CALLER` (default the caller name) | `Emenda:Security:PortalStudentAssertions:0:*` ([Integration](../Integration/README.md)) |
 
 ## Upgrading configuration
@@ -48,6 +47,8 @@ Remove obsolete keys from the environment and appsettings before deploying. Revi
 | Removed Host fields | Replacement |
 |---|---|
 | `Emenda:Extraction:Enabled` and `Mistake:Layout:Enabled` | Set both base URLs and both API keys together. For a deployment without analysis, remove all four values and the optional layout budget. Queries and storage cleanup remain available. |
+| `Emenda:SharedOriginals:Issuer`, `Audience` and `Subject` | Align Student's `Student:Integration:Mistake` trust settings with the [fixed token claims](#optional-student-managed-originals) before upgrading. |
+| `Emenda:Extraction:CleanupLegacyObjects` | Cleanup skips rows marked `legacy=true`. Explicit job deletion, revisions and orientation repairs can still retire specific objects after reference checks. |
 | `Emenda:SharedOriginals:Enabled` | Only explicitly listed students enroll. Remove the list to stop new enrollment, retaining credentials for existing jobs. |
 | `Emenda:Security:AllowAnonymous` | Use a caller key even in local development. Health, root and contract endpoints remain public. |
 | `Emenda:Admin:Oidc:PostLogoutRedirectUri` | Register `/admin/auth/oidc/logout/return` on the same origin as the login callback with the identity provider. Emenda derives the URL. |
@@ -61,9 +62,10 @@ For `start.sh` remove `EMENDA_EXTRACTION_ENABLED`, `EMENDA_LAYOUT_ENABLED`,
 `EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI`. Preflight rejects old off switches paired with
 retained analysis inputs or a shared-original student list. Clear the inputs before removing
 the switches if the previous deployment deliberately disabled those integrations.
-Review `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` separately. Leave it unset to protect
-historical objects. The script rejects an opt-in without analysis inputs to avoid activating
-a previously ignored deletion setting.
+
+Remove `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` from launch environments. Even a stale
+`true` value has no effect. Before any separate historical cleanup, review the
+[object inventory](../operations/extraction-crop-inventory.md) and live references.
 
 ### Repair a stored worksheet
 
@@ -82,7 +84,7 @@ Standalone installations need no Student endpoint or key. To enroll new **assert
 | `EMENDA_SHARED_ORIGINALS_KEY_ID` | `EmendaKeyId` | Dedicated RSA signing key's `kid` in Student's local public ring |
 | `EMENDA_SHARED_ORIGINALS_KEY_FILE` | `EmendaKeyPath` | Absolute path to a private PEM file (RSA ≥ 2048, mode 0600 in a private directory), mounted read-only. Do not reuse Portal, Tutor or OSS keys. |
 
-Emenda signs a fresh 60-second `originals.hold` token for each Student call: `iss=urn:ruoyu:mistake`, `aud=urn:ruoyu:student-integration`, `sub=ruoyu.mistake`. Host settings `Issuer`, `Audience`, `Subject` can match a customized Student deployment. Rotate by adding the new public key on Student first, switching Emenda, then retiring the old trust after the token lifetime and clock skew (at least 65 seconds). No redirect, anonymous retry, or shared bucket configuration is used.
+Emenda signs a fresh 60-second `originals.hold` token for each Student call with fixed claims `iss=urn:ruoyu:mistake`, `aud=urn:ruoyu:student-integration`, `sub=ruoyu.mistake`. These claims are independent of the incoming Portal assertion settings. Rotate by adding the new public key on Student first, switching Emenda, then retiring the old trust after the token lifetime and clock skew (at least 65 seconds). No redirect, anonymous retry, or shared bucket configuration is used.
 
 To stop enrolling, unset `EMENDA_SHARED_ORIGINALS_STUDENTS` **and retain the HTTPS origin and key**. Complete any staging retries before removing the student from Student's own enrollment. Existing jobs retain their source format; managed pages still need the Student reader and release service. Do not downgrade to a version that reads every `sources_json.path` as a local OSS key. Back up Student's registry, holds and bucket as well as Emenda's database and crops. See [storage and failure handling](../Integration/Storage.md#student-managed-extraction-originals).
 

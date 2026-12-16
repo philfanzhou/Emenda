@@ -134,9 +134,9 @@ Schema v20 adds persistent AI proposals, original-question supplements and crop 
 Only current incorrect items have formal crops; originals and accepted supplements stay.
 Old geometry, checkpoints and log crop snapshots are retired irreversibly while version
 and idempotency receipts remain. Object references are fenced against physical cleanup.
-Read [extraction corrections](docs/Integration/extraction-corrections-v2.md) before deployment:
-the existing-data geometry migration requires a reviewed inventory and authorization,
-even when `CleanupLegacyObjects` is false. Shared test/production acceptance is separate
+Cleanup skips objects marked `legacy=true`. Explicit job deletion or revision can still
+retire objects after reference checks. The [existing-data geometry migration](docs/Integration/extraction-corrections-v2.md)
+requires a reviewed inventory and authorization. Shared test/production acceptance is separate
 from a successful build.
 
 ### Database schema v19

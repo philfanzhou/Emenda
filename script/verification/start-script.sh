@@ -34,7 +34,8 @@ reject() {
 }
 upstreams=(EMENDA_TUTOR_BASE_URL=https://tutor.invalid EMENDA_TUTOR_API_KEY=tutor-key
            EMENDA_LAYOUT_BASE_URL=https://layout.invalid EMENDA_LAYOUT_API_KEY=layout-key)
-reject EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS=true
+deploy EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS=true
+if grep -q 'CleanupLegacyObjects' "$log"; then exit 1; fi
 reject EMENDA_TUTOR_API_KEY=partial
 reject EMENDA_LAYOUT_BASE_URL=https://layout.invalid
 reject EMENDA_STUDENT_ASSERTION_AUDIENCE=partial
@@ -65,7 +66,7 @@ grep -q 'SharedOriginals__StudentBaseUrl=https://student.invalid' "$log"
 if grep -q 'EnabledStudents' "$log"; then exit 1; fi
 deploy EMENDA_EXTRACTION_ENABLED=false EMENDA_LAYOUT_ENABLED=false
 if grep -Eq 'TutorBaseUrl|Layout__BaseUrl|__Enabled=|PostLogoutRedirectUri|DynamicCallers__Path' "$log"; then exit 1; fi
-deploy "${upstreams[@]}" EMENDA_EXTRA_HTTP_PORTS="5010 5011" EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI=obsolete
+deploy "${upstreams[@]}" EMENDA_EXTRA_HTTP_PORTS="5010 5011" EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI=obsolete EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS=true
 grep -q '^run .*--check-config$' "$log"
 if grep -Eq '__Enabled=|PostLogoutRedirectUri|AutoOrientPages|CleanupLegacyObjects' "$log"; then exit 1; fi
 grep -q '^create .*5010:5007 .*5011:5007 .*Emenda__Extraction__TutorApiKey=tutor-key .*Mistake__Layout__ApiKey=layout-key' "$log"

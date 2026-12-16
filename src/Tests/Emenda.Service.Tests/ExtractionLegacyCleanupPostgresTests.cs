@@ -6,6 +6,7 @@ using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Layout;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -18,6 +19,44 @@ public sealed class ExtractionLegacyCleanupPostgresTests
     private static readonly ExtractionAccess Admin = new("admin", "synthetic-admin", true);
     private static readonly byte[] StoredBytes = [1, 2, 3, 4];
     private static readonly string StoredHash = Convert.ToHexStringLower(SHA256.HashData(StoredBytes));
+
+    [Fact]
+    public async Task ObsoleteOptInCannotSweepLegacyCropsButExplicitDeletionStillRetiresThem()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var settings = TestExtraction.Configured();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Emenda:Extraction:CleanupLegacyObjects"] = "true";
+        config.GetSection(ExtractionOptions.SectionName).Bind(settings);
+        var service = Service(database, settings);
+        var job = await SubmitAsync(service);
+        var historical = LegacyCrop(job.Id);
+        var ordinary = LegacyCrop(job.Id);
+        await using (var db = database.CreateContext())
+        {
+            foreach (var path in new[] { historical, ordinary })
+            {
+                await PutAsync(database, path);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO extraction_object(path,job_id,pending,legacy,attempts,next_attempt)
+                    VALUES ({path},{job.Id},true,{path == historical},0,clock_timestamp())
+                    """);
+            }
+        }
+
+        await service.RunCleanupAsync();
+
+        Assert.False(await database.Files.ObjectExistsAsync(ordinary));
+        Assert.True(await database.Files.ObjectExistsAsync(historical));
+        database.Oss.Verify(o => o.DeleteDerivedAsync(historical), Times.Never);
+        await using (var db = database.CreateContext())
+            Assert.True(await db.ExtractionObjects.AnyAsync(o => o.Path == historical && o.Legacy && o.Pending));
+
+        await service.DeleteAsync(Admin, job.Id);
+        await service.RunCleanupAsync();
+        Assert.False(await database.Files.ObjectExistsAsync(historical));
+        Assert.Equal("Completed", (await service.GetDeletionAsync(Admin, job.Id)).Status);
+    }
 
     [Fact]
     public async Task DeletionInventoriesUntrackedPreV20CropsBeforeRemovingTheirJobAndRevision()
@@ -336,9 +375,9 @@ public sealed class ExtractionLegacyCleanupPostgresTests
             OssBucket.Mistakes, path["mistakes/".Length..separator]);
     }
 
-    private static ExtractionService Service(PostgresTestDatabase db) => new(
+    private static ExtractionService Service(PostgresTestDatabase db, ExtractionOptions? settings = null) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, new Analyzer(),
-        new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
+        new LayoutClient(), Options.Create(settings ?? TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
     private static async Task<ExtractionJobView> SubmitAsync(ExtractionService service)
     {

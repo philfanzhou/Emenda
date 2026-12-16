@@ -81,4 +81,4 @@ The portal submits `POST .../{id}/reanalysis-requests` with the same validated i
 
 schema v20 不可逆：清空旧版本几何、成功模型/版面检查点及日志旧框；保留原图、当前错题、练习及必要审核元数据。裁图写入前登记，未发布和退役对象经持久队列回收，失败退避后重试。S3 内容版本逐一删除；零字节删除标记不等于未回收图片内容。当前共享引用及独立练习有对象级并发保护。
 
-`Emenda:Extraction:CleanupLegacyObjects=false` 默认不删除存量对象，但**不阻止数据库几何迁移**。测试/生产部署前须审查目标数据清单并取得相应授权；不能只打开开关当作验收。盘点和边界见 [存量裁图盘点](../operations/extraction-crop-inventory.md)。
+后台回收跳过 `legacy=true` 的存量对象，即使 `pending=true` 也不会批量删除。显式删除任务、发布修订或修正原图方向时，对应对象可解除历史标记，仍须通过引用检查才能回收。该保护**不阻止数据库几何迁移**。测试和生产部署前须审查目标数据清单并取得相应授权。盘点和边界见 [存量裁图盘点](../operations/extraction-crop-inventory.md)。

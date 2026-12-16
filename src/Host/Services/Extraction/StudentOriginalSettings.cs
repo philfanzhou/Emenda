@@ -33,7 +33,7 @@ public sealed class StudentOriginalSettings
     internal Uri? BaseUri { get; private init; }
     internal HashSet<string> Students { get; private init; } = new(StringComparer.Ordinal);
     private RSAParameters key;
-    private string kid = "", issuer = "", audience = "", subject = "";
+    private string kid = "";
 
     internal static bool ValidStudent(string id) => id.Length is >= MinStudentIdLength and <= MaxStudentIdLength && char.IsAsciiLetterOrDigit(id[0])
         && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -52,9 +52,7 @@ public sealed class StudentOriginalSettings
             url.AbsolutePath != "/" || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0) throw Invalid("StudentBaseUrl");
         var kid = cfg["EmendaKeyId"];
         if (kid is not {Length: >=MinKeyIdLength and <=MaxKeyIdLength} || kid.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))) throw Invalid("EmendaKeyId");
-        string Claim(string name,string fallback) => (cfg[name] ?? fallback) is {Length: >0} value && !value.Any(char.IsWhiteSpace) ? value : throw Invalid(name);
-        var result = new StudentOriginalSettings { BaseUri=url, Students=new(students,StringComparer.Ordinal), kid=kid,
-            issuer=Claim("Issuer","urn:ruoyu:mistake"), audience=Claim("Audience","urn:ruoyu:student-integration"), subject=Claim("Subject","ruoyu.mistake") };
+        var result = new StudentOriginalSettings { BaseUri = url, Students = new(students, StringComparer.Ordinal), kid = kid };
         try
         {
             var path = cfg["EmendaKeyPath"] ?? "";
@@ -75,7 +73,15 @@ public sealed class StudentOriginalSettings
         rsa.ImportParameters(key);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         string Part(object value) => Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(value));
-        var unsigned = Part(new { alg="RS256",typ="JWT",kid }) + "." + Part(new {iss=issuer,aud=audience,sub=subject,iat=now,nbf=now,exp=now+HoldTokenLifetimeSeconds,jti=Guid.NewGuid().ToString("N"),scope="originals.hold"});
+        var unsigned = Part(new { alg = "RS256", typ = "JWT", kid }) + "." + Part(new
+        {
+            iss = "urn:ruoyu:mistake",
+            aud = "urn:ruoyu:student-integration",
+            sub = "ruoyu.mistake",
+            iat = now, nbf = now, exp = now + HoldTokenLifetimeSeconds,
+            jti = Guid.NewGuid().ToString("N"),
+            scope = "originals.hold"
+        });
         return unsigned + "." + Base64Url.EncodeToString(rsa.SignData(Encoding.ASCII.GetBytes(unsigned), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
     }
 }

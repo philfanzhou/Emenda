@@ -96,13 +96,6 @@ if [[ -n ${EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS:-} ]]; then
     require_env EMENDA_LAYOUT_BASE_URL
     optional+=(-e "Mistake__Layout__PerImageBudgetSeconds=$EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS")
 fi
-# Do not activate a previously ignored destructive option on standalone deployments.
-if [[ -n ${EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS:-} ]]; then
-    if [[ ! ${EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS} =~ ^[Ff][Aa][Ll][Ss][Ee]$ ]]; then
-        require_env EMENDA_TUTOR_BASE_URL
-    fi
-    optional+=(-e "Emenda__Extraction__CleanupLegacyObjects=$EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS")
-fi
 if [[ -n ${EMENDA_ADMIN_AUTHORITY:-}${EMENDA_ADMIN_CLIENT_ID:-}${EMENDA_ADMIN_CLIENT_SECRET:-}${EMENDA_ADMIN_REDIRECT_URI:-} ]]; then
     require_env EMENDA_ADMIN_AUTHORITY
     require_env EMENDA_ADMIN_CLIENT_ID
