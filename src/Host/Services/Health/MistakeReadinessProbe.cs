@@ -4,10 +4,7 @@ using Emenda.Database;
 namespace Emenda.Host.Services.Health;
 
 /// <summary>
-/// Startup snapshot of the readiness dependency matrix (IKJFIX): which optional
-/// capabilities this process actually wired. The values mirror the startup
-/// switches resolved in Program.cs and are fixed for the process lifetime, so
-/// the set of probed components never changes while the process runs.
+/// Probes StructaDoc only when the extraction pipeline is configured at startup.
 /// </summary>
 public sealed record MistakeReadinessSnapshot(
     bool LayoutEnabled = false,

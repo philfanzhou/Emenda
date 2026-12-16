@@ -48,12 +48,7 @@ public sealed class StartupReadinessTests
     [Fact]
     public void CallerAuthentication_FailsWithoutAnyCredential()
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Emenda:Security:AllowAnonymous"] = "false"
-            })
-            .Build();
+        var configuration = new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
 
         Action act = () => services.AddProductCallerAuthentication(configuration);
@@ -63,7 +58,7 @@ public sealed class StartupReadinessTests
     }
 
     [Fact]
-    public void CallerAuthentication_AllowsAnonymousOnlyForLocalDevelopment()
+    public void CallerAuthentication_ObsoleteAnonymousSettingCannotBypassCredentials()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -75,7 +70,7 @@ public sealed class StartupReadinessTests
 
         Action act = () => services.AddProductCallerAuthentication(configuration);
 
-        act.Should().NotThrow();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Callers*ApiKey*");
     }
 
     [Fact]

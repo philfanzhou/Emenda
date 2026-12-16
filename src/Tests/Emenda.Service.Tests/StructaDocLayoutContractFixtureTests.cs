@@ -117,7 +117,7 @@ public sealed class StructaDocLayoutContractFixtureTests
                     code is null ? "{}" : $$"""{"title":"Layout detection failed","code":"{{code}}"}""",
                     Encoding.UTF8, "application/problem+json"),
             }))) { BaseAddress = new Uri("http://127.0.0.1:9/") },
-            new LayoutCapabilityOptions(true),
+
             new StructaDocLayoutOptions { BaseUrl = "http://127.0.0.1:9/", ApiKey = "fixture-key-1234567890" },
             NullLogger<StructaDocLayoutClient>.Instance);
 

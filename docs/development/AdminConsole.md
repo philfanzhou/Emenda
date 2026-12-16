@@ -32,11 +32,12 @@ wired through `start.sh`):
 | `Emenda:Admin:Oidc:ClientId` | yes | Confidential web application's registered client ID |
 | `Emenda:Admin:Oidc:ClientSecret` | yes | The application's client secret |
 | `Emenda:Admin:Oidc:RedirectUri` | yes | Exact callback, `<origin>/admin/auth/oidc/callback` |
-| `Emenda:Admin:Oidc:PostLogoutRedirectUri` | yes | `<origin>/admin/auth/oidc/logout/return` (same origin as the redirect) |
 | `Emenda:Admin:RequiredRole` | no | Case-sensitive ID-token role value. Defaults to `admin`. |
-| `Emenda:Security:DynamicCallers:Path` | no | Dynamic caller file path (default `./data/emenda-callers.json`; `start.sh` pins `/app/data/emenda-callers.json`) |
+| `Emenda:Security:DynamicCallers:Path` | no | Dynamic caller file path (the official image sets `/app/data/emenda-callers.json`) |
 
-Missing Oidc keys never block startup: the public API keeps running, `GET /admin`
+Register `<origin>/admin/auth/oidc/logout/return` at the provider. Emenda derives it from
+the configured callback origin, including any non-default port. `start.sh` rejects incomplete
+OIDC credentials. When OIDC is omitted the public API keeps running, `GET /admin`
 shows the not-configured card and every `/admin/auth/oidc/*` endpoint answers a
 fixed 503.
 

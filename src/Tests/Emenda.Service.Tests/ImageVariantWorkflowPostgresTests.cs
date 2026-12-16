@@ -182,7 +182,7 @@ public sealed class ImageVariantWorkflowPostgresTests
 
     private static ExtractionService Service(PostgresTestDatabase db) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, new Analyzer(),
-        new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
     // Stable bytes: a replay must present the same payload as the original submission.
     private static readonly ExtractionImage[] Pages = [Image(1), Image(2)];

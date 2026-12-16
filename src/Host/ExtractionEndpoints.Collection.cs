@@ -73,8 +73,7 @@ public static partial class ExtractionEndpoints
                 throw new ExtractionException("student_assertion_invalid", 403);
             return await next(context);
         });
-        var policy = app.Configuration.GetSection("Emenda:WorksheetUpload").Get<WorksheetUploadPolicy>() ?? new();
-        policy.Validate();
+        var policy = WorksheetUploadPolicy.Current;
         group.MapGet("/worksheet-pages/policy", () => Ok(policy));
         group.MapPut("/worksheet-pages", async (string student, HttpRequest request, ExtractionService service, CancellationToken ct) =>
         {
@@ -88,7 +87,7 @@ public static partial class ExtractionEndpoints
                 if (memory.Length + count > policy.MaxUploadBytes) throw new ExtractionException("image_too_large", 413);
                 memory.Write(buffer, 0, count);
             }
-            var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct, policy);
+            var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct);
             return Ok(new { imageId });
         }).WithMetadata(new RequestSizeLimitAttribute(policy.MaxUploadBytes));
         MapWorksheets(group);

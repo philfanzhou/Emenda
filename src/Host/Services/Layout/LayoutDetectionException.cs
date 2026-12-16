@@ -9,11 +9,7 @@ namespace Emenda.Host.Services.Layout;
 /// </summary>
 public enum LayoutDetectionFailure
 {
-    /// <summary>The Mistake:Layout:Enabled startup snapshot is false; the capability makes
-    /// zero requests and reports a layout-stage failure instead.</summary>
-    CapabilityDisabled,
-
-    /// <summary>Enabled configuration is incomplete or invalid (missing base URL, credential
+    /// <summary>Configuration is incomplete or invalid (missing base URL, credential
     /// or bounded settings).</summary>
     Configuration,
 

@@ -19,6 +19,15 @@ using Emenda.Database;
 
 namespace Emenda.Service.Tests;
 
+internal static class TestExtraction
+{
+    internal static Host.Services.Extraction.ExtractionOptions Configured() => new()
+    {
+        TutorBaseUrl = "http://localhost:8787",
+        TutorApiKey = new string('k', 32)
+    };
+}
+
 /// <summary>Isolated PostgreSQL database initialized to the product schema, plus a file-backed OSS mock.</summary>
 internal sealed class PostgresTestDatabase : IAsyncDisposable
 {

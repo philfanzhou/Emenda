@@ -103,7 +103,7 @@ public sealed partial class ExtractionService(
     {
         if (ids is not { Length: >= 1 and <= Rules.MaxWorksheetPages } || ids.Contains(Guid.Empty))
             throw new ExtractionException("invalid_page_reference");
-        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         await using var db = Open();
         var pages = await ResolvePagesAsync(db, studentId, ids, ct);
         var sourceKey = worksheet.HasValue ? $"images-manual:worksheet:{Payload.Identity($"{studentId}:{worksheet:N}"):N}" :
@@ -155,7 +155,7 @@ public sealed partial class ExtractionService(
             }
             else
             {
-                if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+                if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
                 jobId = Guid.NewGuid();
                 var originals = new List<ExtractionSource>();
                 for (var i = 0; i < identity.Count; i++)
@@ -204,7 +204,7 @@ public sealed partial class ExtractionService(
             }
             await tx.CommitAsync(ct);
         }
-        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         // The immutable payload binding survives storage failure or a lost upload response.
         await using var jobLock = await SerializeJobAsync(jobId, ct);
         await using var staged = Open();
@@ -330,7 +330,7 @@ public sealed partial class ExtractionService(
         var started = job.Status == "AwaitingStart";
         if (started)
         {
-            if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+            if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
             job.Status = "Queued";
             job.UpdatedAt = await NowAsync(db, ct);
             await db.SaveChangesAsync(ct);
@@ -353,7 +353,7 @@ public sealed partial class ExtractionService(
         var newRequest = !keys.Contains(request.RequestKey);
         if (newRequest)
         {
-            if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+            if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
             if (job.Status != "Failed" || job.Version != 0) throw new ExtractionException("retry_not_available", 409);
             if (!access.Administrator && job.Attempt >= Rules.MaxAttempts) throw new ExtractionException("attempts_exhausted", 409);
             keys.Add(request.RequestKey);

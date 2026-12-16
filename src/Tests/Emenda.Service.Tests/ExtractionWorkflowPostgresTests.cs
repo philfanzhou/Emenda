@@ -589,7 +589,7 @@ public sealed class ExtractionWorkflowPostgresTests
 
     private static ExtractionService Service(PostgresTestDatabase database, Analyzer analyzer, LayoutClient? layout = null) =>
         new(new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options,
-            database.Oss.Object, analyzer, layout ?? new(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+            database.Oss.Object, analyzer, layout ?? new(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
     private static async Task<ExtractionJobView> Completed(ExtractionService service)
     {
         var job = await service.SubmitAsync(Caller, Upload());

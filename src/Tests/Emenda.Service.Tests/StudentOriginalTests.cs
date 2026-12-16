@@ -12,14 +12,23 @@ namespace Emenda.Service.Tests;
 public sealed class StudentOriginalTests
 {
     [Fact]
-    public void ExplicitlyDisabledWithoutCredentialsKeepsStandaloneDeploymentIndependent()
+    public void EnrollmentRequiresStudentCredentialsOnlyWhenConfigured()
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> {
-            ["Emenda:SharedOriginals:Enabled"]="false" }).Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
         using var http = new HttpClient();
         Assert.False(new StudentOriginalClient(http,StudentOriginalSettings.Read(config)).Enrolled("student"));
-        config["Emenda:SharedOriginals:Enabled"]="true";
+        config["Emenda:SharedOriginals:EnabledStudents:0"]="student";
         Assert.Throws<InvalidOperationException>(() => StudentOriginalSettings.Read(config));
+    }
+
+    [Fact]
+    public void StaleDisabledEnrollmentCannotActivateRetainedList()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Emenda:SharedOriginals:EnabledStudents:0"] = "student";
+        config["Emenda:SharedOriginals:Enabled"] = "false";
+        var error = Assert.Throws<InvalidOperationException>(() => StudentOriginalSettings.Read(config));
+        Assert.Contains("obsolete", error.Message);
     }
 
     [Theory]
@@ -35,7 +44,7 @@ public sealed class StudentOriginalTests
             await File.WriteAllTextAsync(path, rsa.ExportPkcs8PrivateKeyPem());
             var section = "Emenda:SharedOriginals:";
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> {
-                [section+"Enabled"]="true", [section+"EnabledStudents:0"]="student", [section+"StudentBaseUrl"]="https://student.invalid",
+                [section+"EnabledStudents:0"]="student", [section+"StudentBaseUrl"]="https://student.invalid",
                 [section+"EmendaKeyId"]="test", [section+"EmendaKeyPath"]=path }).Build();
             var settings = StudentOriginalSettings.Read(config);
             byte[] input = [1,2,3];
@@ -70,6 +79,11 @@ public sealed class StudentOriginalTests
             Assert.False(client.Enrolled("Student"));
             var source = new ExtractionSource(Guid.NewGuid(), "", "image/png", input.Length, hash, 2, 2, null);
             Assert.Equal(image, await client.AttachAsync("student",job,source,input,default));
+            // Removing the list stops new enrollment but preserves existing holds.
+            var retained = new ConfigurationBuilder().AddInMemoryCollection(
+                config.AsEnumerable().Where(p => !p.Key.Contains("EnabledStudents"))).Build();
+            client = new StudentOriginalClient(http, StudentOriginalSettings.Read(retained));
+            Assert.False(client.Enrolled("student"));
             if (corrupt) {
                 var err = await Assert.ThrowsAsync<ExtractionException>(() => client.ReadAsync("student",job,image,source,default));
                 Assert.Equal("source_bytes_conflict", err.Code);

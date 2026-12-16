@@ -14,7 +14,7 @@ public sealed class AiTutorQuestionClientTests
     private static readonly ExtractionRegion Region = new(Source, 0, 0, 1, 1);
     private static QuestionAnalysisRequest Request() => new(3, [new(Source, "image/png", 8, 100, 100, [Region], _ => Task.FromResult(Convert.FromBase64String("iVBORw0KGgo=")))]);
     private static ExtractionQuestionDraft Draft() => new() { Subject = 2, Statement = "1+1", Outcome = "unknown", Regions = [Region] };
-    private static ExtractionOptions Settings() => new() { Enabled = true, TutorBaseUrl = "http://localhost:8787", TutorApiKey = new string('k', 32) };
+    private static ExtractionOptions Settings() => TestExtraction.Configured();
 
     [Fact]
     public async Task SixtyPagesKeepOneBoundaryQuestionAcrossBoundedAnalysisRequests()

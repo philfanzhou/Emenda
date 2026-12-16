@@ -70,11 +70,7 @@ public static class PortalStudentAssertion
         if (trust is null) return false;
         var issuer = trust["Issuer"];
         var audience = trust["Audience"];
-        var pem = trust["PublicKeyPem"].AsSpan().Trim();
-        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(audience) ||
-            !PemEncoding.TryFind(pem, out var key) || !pem[key.Label].SequenceEqual("PUBLIC KEY") ||
-            key.Location.GetOffsetAndLength(pem.Length) != (0, pem.Length))
-            return false;
+        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(audience)) return false;
 
         try
         {
@@ -86,11 +82,7 @@ public static class PortalStudentAssertion
                 if (!property.NameEquals("alg") && !property.NameEquals("typ")) return false;
 
             using var rsa = RSA.Create();
-            var publicKey = new byte[key.DecodedDataLength];
-            if (!Convert.TryFromBase64Chars(pem[key.Base64Data], publicKey, out var keyLength) || keyLength != publicKey.Length)
-                return false;
-            rsa.ImportSubjectPublicKeyInfo(publicKey, out var consumed);
-            if (consumed != publicKey.Length || rsa.KeySize < MinRsaKeySizeBits) return false;
+            if (!ImportPublicKey(rsa, trust["PublicKeyPem"])) return false;
 
             Span<byte> signingInput = stackalloc byte[lastDot];
             Encoding.ASCII.GetBytes(token.AsSpan(0, lastDot), signingInput);
@@ -124,6 +116,32 @@ public static class PortalStudentAssertion
         catch (Exception error) when (error is JsonException or FormatException or CryptographicException or InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    private static bool ImportPublicKey(RSA rsa, string? value)
+    {
+        var pem = value.AsSpan().Trim();
+        if (!PemEncoding.TryFind(pem, out var key) || !pem[key.Label].SequenceEqual("PUBLIC KEY") ||
+            key.Location.GetOffsetAndLength(pem.Length) != (0, pem.Length)) return false;
+        var publicKey = new byte[key.DecodedDataLength];
+        if (!Convert.TryFromBase64Chars(pem[key.Base64Data], publicKey, out var keyLength) || keyLength != publicKey.Length)
+            return false;
+        rsa.ImportSubjectPublicKeyInfo(publicKey, out var consumed);
+        return consumed == publicKey.Length && rsa.KeySize >= MinRsaKeySizeBits;
+    }
+
+    internal static void CheckConfiguration(IConfiguration configuration)
+    {
+        var callers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in configuration.GetSection(ConfigurationSection).GetChildren())
+        {
+            var caller = entry["CallerName"];
+            using var rsa = RSA.Create();
+            if (string.IsNullOrWhiteSpace(caller) || !callers.Add(caller) ||
+                string.IsNullOrWhiteSpace(entry["Issuer"]) || string.IsNullOrWhiteSpace(entry["Audience"]) ||
+                !ImportPublicKey(rsa, entry["PublicKeyPem"]))
+                throw new InvalidOperationException($"Invalid {entry.Path}.");
         }
     }
 

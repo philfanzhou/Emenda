@@ -9,7 +9,7 @@ namespace Emenda.Service.Tests;
 /// <summary>
 /// IKQA2N client unit tests with a stub HTTP handler: request-shape guarantees, the pinned
 /// status-plus-code failure classification, local pre-send validation with zero requests,
-/// response contract validation, Retry-After handling, the disabled capability's zero-request
+/// response contract validation, Retry-After handling, missing configuration's zero-request
 /// guarantee and cancellation propagation.
 /// </summary>
 public sealed class StructaDocLayoutClientTests
@@ -43,12 +43,12 @@ public sealed class StructaDocLayoutClientTests
 
     private static (StructaDocLayoutClient Client, StubHandler Handler) CreateClient(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-        StructaDocLayoutOptions? options = null, bool enabled = true)
+        StructaDocLayoutOptions? options = null)
     {
         var handler = new StubHandler(send);
         var client = new StructaDocLayoutClient(
             new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:9/") },
-            new LayoutCapabilityOptions(enabled),
+
             options ?? new StructaDocLayoutOptions { BaseUrl = "http://127.0.0.1:9/", ApiKey = "test-layout-secret-key-1" },
             NullLogger<StructaDocLayoutClient>.Instance);
         return (client, handler);
@@ -76,6 +76,7 @@ public sealed class StructaDocLayoutClientTests
         Assert.True(options.PerImageBudget > TimeSpan.FromSeconds(120), CloudExchangeDeadlineNote);
         Assert.Equal(180, options.PerImageBudgetSeconds);
         Assert.Equal(4, options.MaxConcurrentExchanges);
+        Assert.Equal(4 * 1024 * 1024, StructaDocLayoutOptions.MaxResponseBytes);
         Assert.Empty(options.Validate());
     }
 
@@ -310,12 +311,12 @@ public sealed class StructaDocLayoutClientTests
     }
 
     [Fact]
-    public async Task DisabledCapabilityFailsClosedWithZeroRequests()
+    public async Task MissingConfigurationFailsClosedWithZeroRequests()
     {
         (StructaDocLayoutClient client, StubHandler handler) = CreateClient(
-            (_, _) => Task.FromResult(Json(HttpStatusCode.OK, SuccessBody())), enabled: false);
+            (_, _) => Task.FromResult(Json(HttpStatusCode.OK, SuccessBody())), options: new StructaDocLayoutOptions());
         var failure = await FailureOf(client);
-        Assert.Equal(LayoutDetectionFailure.CapabilityDisabled, failure.Failure);
+        Assert.Equal(LayoutDetectionFailure.Configuration, failure.Failure);
         Assert.Equal(0, handler.RequestCount);
     }
 

@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using Microsoft.Extensions.Options;
 
 namespace Emenda.Host.Security;
 
@@ -47,10 +46,7 @@ public sealed class ProductCallerAuthenticationMiddleware
         HttpContext context,
         CallerRegistry registry)
     {
-        var options = context.RequestServices
-            .GetRequiredService<IOptionsMonitor<ProductCallerAuthenticationOptions>>()
-            .CurrentValue;
-        if (options.AllowAnonymous || !context.Request.Path.StartsWithSegments("/api"))
+        if (!context.Request.Path.StartsWithSegments("/api"))
         {
             await _next(context).ConfigureAwait(false);
             return;

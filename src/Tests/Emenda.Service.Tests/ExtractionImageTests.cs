@@ -32,24 +32,22 @@ public sealed class ExtractionImageTests
     [Fact]
     public void WorksheetUploadPreservesSmallImagesAndNormalizesOnlyOversizedPages()
     {
-        var policy = new Host.Services.Extraction.WorksheetUploadPolicy
-        {
-            MaxInputPixels = 10000, MaxInputEdge = 200, TargetEdge = 80, TargetPixels = 4000
-        };
-        policy.Validate();
+        var policy = Host.Services.Extraction.WorksheetUploadPolicy.Current;
+        Assert.Equal((15 * 1024 * 1024, 16384, 48_000_000, 8192, 16_000_000),
+            (policy.MaxUploadBytes, policy.MaxInputEdge, policy.MaxInputPixels, policy.TargetEdge, policy.TargetPixels));
         var small = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 40, 40), ContentType = "image/png" };
         Assert.Same(small, policy.Prepare(small));
-        var large = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 120, 80), ContentType = "image/png" };
+        var large = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 9000, 80), ContentType = "image/png" };
         var prepared = policy.Prepare(large);
         Assert.Equal("image/jpeg", prepared.ContentType);
         var info = QuestionImage.Inspect(prepared.Content, prepared.ContentType);
-        Assert.True(info.Width <= 80 && info.Width * info.Height <= 4000);
+        Assert.Equal(policy.TargetEdge, info.Width);
+        Assert.InRange(info.Width * info.Height, 1, policy.TargetPixels);
         Assert.Equal(prepared.Content, policy.Prepare(large).Content);
-        var thin = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 1, 200), ContentType = "image/png" };
-        var narrowPolicy = new Host.Services.Extraction.WorksheetUploadPolicy { TargetPixels = 10 };
-        var narrow = narrowPolicy.Prepare(thin);
-        Assert.Equal(10, QuestionImage.Inspect(narrow.Content, narrow.ContentType).Height);
-        var excessive = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 150, 100), ContentType = "image/png" };
+        var thin = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 1, 9000), ContentType = "image/png" };
+        var narrow = policy.Prepare(thin);
+        Assert.Equal(8192, QuestionImage.Inspect(narrow.Content, narrow.ContentType).Height);
+        var excessive = new Service.Intake.ExtractionImage { Content = Page(ImageMagick.MagickColors.White, 16385, 10), ContentType = "image/png" };
         Assert.Equal("image_dimensions_exceeded", Assert.Throws<Service.Intake.ExtractionException>(() => policy.Prepare(excessive)).Code);
     }
 

@@ -25,4 +25,4 @@ JWT JOSE 头只包含 `alg: RS256` 和 `typ: emenda-student-assertion+jwt`。JWT
 | `sub` | Portal 的规范学生 ID，格式 `[A-Za-z0-9][A-Za-z0-9_-]{0,35}`；区分大小写，不作归一化 |
 | `iat`, `exp` | 整数 Unix 秒；`iat <= now < exp` 且 `exp - iat <= 120`，无时钟宽限。可选 `nbf` 若存在也必须为整数 Unix 秒，且不得晚于当前时间 |
 
-在 `Emenda:Security:PortalStudentAssertions` 列表中为每个获准调用方配置唯一条目，字段为 `CallerName`、`Issuer`、`Audience`、`PublicKeyPem`。`PublicKeyPem` 是至少 2048 位的 RSA SubjectPublicKeyInfo PEM（`BEGIN PUBLIC KEY`），不是私钥、证书或远程密钥地址。现有 API key 中间件的响应不变；即使启用了匿名开发模式，本入口没有中间件认证出的调用方也返回 `401 caller_required`。调用方已认证但信任配置缺失、不完整或断言校验失败时统一返回 `403 student_assertion_invalid`，不回显细节。
+在 `Emenda:Security:PortalStudentAssertions` 列表中为每个获准调用方配置唯一条目，字段为 `CallerName`、`Issuer`、`Audience`、`PublicKeyPem`。`PublicKeyPem` 是至少 2048 位的 RSA SubjectPublicKeyInfo PEM（`BEGIN PUBLIC KEY`），不是私钥、证书或远程密钥地址。开发环境也必须提供有效的调用方 API Key，否则中间件返回 401。调用方已认证但信任配置缺失、不完整或断言校验失败时统一返回 `403 student_assertion_invalid`，不回显细节。

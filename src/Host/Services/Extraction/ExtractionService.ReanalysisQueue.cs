@@ -82,7 +82,7 @@ public sealed partial class ExtractionService
             return new(id, job.StudentId, key, prior.Status[prefix.Length..]);
         }
         await EnsureKeyAvailableAsync(db, id, key, ct);
-        if (!options.Value.Enabled) throw new ExtractionException("extraction_disabled", 503);
+        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         if (job.Version != version) throw new ExtractionException("version_conflict", 409);
         await RequireIdleAsync(db, id, ct);
         if (job.Status != SucceededStatus)
@@ -111,7 +111,7 @@ public sealed partial class ExtractionService
 
     public async Task RunQueuedReanalysisAsync(CancellationToken ct)
     {
-        if (!options.Value.Enabled) return;
+        if (!options.Value.IsConfigured) return;
         await using var db = Open();
         var pending = ActiveCorrections(db);
         var candidates = await pending.OrderBy(p => p.CreatedAt).Select(p => p.Id).Take(ReanalysisBatchSize).ToListAsync(ct);

@@ -88,10 +88,10 @@ public sealed partial class ExtractionService
 
     private static readonly SemaphoreSlim PagePreparationSlots = new(2);
 
-    internal async Task<Guid> UploadPageAsync(string student, ExtractionImage input, CancellationToken ct, WorksheetUploadPolicy? policy = null)
+    internal async Task<Guid> UploadPageAsync(string student, ExtractionImage input, CancellationToken ct)
     {
         await PagePreparationSlots.WaitAsync(ct);
-        try { input = (policy ?? new WorksheetUploadPolicy()).Prepare(input); }
+        try { input = WorksheetUploadPolicy.Current.Prepare(input); }
         finally { PagePreparationSlots.Release(); }
         Rules.ValidateImages(student, [input]);
         return await RegisterPageAsync(student, input, ct);

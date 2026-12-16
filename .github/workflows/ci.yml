@@ -49,6 +49,9 @@ jobs:
       - name: Build
         run: dotnet build src/Emenda.sln --configuration Release --no-restore
 
+      - name: Deployment script checks
+        run: bash script/verification/start-script.sh
+
       - name: Domain tests
         run: >-
           dotnet test
@@ -112,6 +115,19 @@ jobs:
             APP_REVISION=${{ github.sha }}
             APP_CHANNEL=ci
           cache-from: type=gha,scope=emenda-release
+
+      - name: Verify offline configuration check with the packaged caller registry
+        run: |
+          export EMENDA_IMAGE=emenda:ci
+          export EMENDA_DATA_DIR="$(mktemp -d)"
+          ./start.sh --init-callers
+          docker run --rm --network none -v "$EMENDA_DATA_DIR:/app/data:ro" \
+            -e 'ConnectionStrings__Emenda=Host=127.0.0.1;Port=1;Database=fixture;Username=fixture' \
+            -e Emenda__Security__Callers__0__Name=fixture \
+            -e Emenda__Security__Callers__0__ApiKey=offline-fixture \
+            -e Oss__InternalEndpoint=127.0.0.1:9000 -e Oss__BucketName=fixture \
+            -e Oss__AccessKey=fixture -e Oss__SecretKey=fixture \
+            "$EMENDA_IMAGE" --check-config
 
       - name: Build MinIO acceptance fixture
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

@@ -108,7 +108,8 @@ def verify(image, previous_image=None):
         ).returncode == 0, "PostgreSQL")
         if previous_image:
             docker("run", "--rm", "--network", name, "-e", "ConnectionStrings__Emenda=" + connection,
-                   "-e", "Emenda__Security__AllowAnonymous=true", previous_image, "--upgrade-empty-db")
+                   "-e", "Emenda__Security__Callers__0__Name=fixture", "-e", "Emenda__Security__Callers__0__ApiKey=" + token,
+                   previous_image, "--upgrade-empty-db")
             assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "31"
             seed(sentinel)
         app = start(image, "app", ["-p", "127.0.0.1::5007"], {

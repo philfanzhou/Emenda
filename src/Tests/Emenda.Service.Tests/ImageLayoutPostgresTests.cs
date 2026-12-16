@@ -26,7 +26,7 @@ public sealed class ImageLayoutPostgresTests
         var store = new LayoutObjectStore(options, raw);
         var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
             Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
-            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+            Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
         const string student = "v38-exam";
         var bytes = ExtractionTestImages.Png();
         var hash = Payload.HashBytes(bytes);
@@ -95,7 +95,7 @@ public sealed class ImageLayoutPostgresTests
         var store = new LayoutObjectStore(options, raw);
         var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
             Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
-            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+            Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
         const string student = "new-upload";
         var bytes = ExtractionTestImages.Png();
         var receipt = await service.UploadPageAsync(student, new() { Content = bytes, ContentType = "image/png" }, default);
@@ -143,7 +143,7 @@ public sealed class ImageLayoutPostgresTests
         var store = new LayoutObjectStore(options, raw);
         var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
             Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
-            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+            Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
         const string student = "reused-upload";
         var bytes = ExtractionTestImages.Png();
         var caller = new ExtractionAccess("test", "student");
@@ -182,7 +182,7 @@ public sealed class ImageLayoutPostgresTests
         var store = new LayoutObjectStore(options, database.Files);
         var service = new ExtractionService(options, store, Moq.Mock.Of<IQuestionAnalysisClient>(),
             Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
-            Microsoft.Extensions.Options.Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+            Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
         const string student = "recovered-worksheet";
         var bytes = ExtractionTestImages.Png();
         var hash = Payload.HashBytes(bytes);

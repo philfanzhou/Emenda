@@ -12,7 +12,6 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 
 | Purpose | `start.sh` environment | Host configuration |
 |---|---|---|
-| Worksheet orientation detection (default enabled) | `EMENDA_EXTRACTION_AUTO_ORIENT_PAGES` | `Emenda:Extraction:AutoOrientPages` |
 | Dedicated PostgreSQL connection | `EMENDA_DB_CONNECTION` (required) | `ConnectionStrings:Emenda` |
 | Static caller credential | `EMENDA_API_KEY` (required) | `Emenda:Security:Callers:0:ApiKey` |
 | Stable caller name | `EMENDA_CALLER_NAME` (default `platform`) | `Emenda:Security:Callers:0:Name` |
@@ -28,9 +27,34 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 | Container log rotation | `EMENDA_LOG_MAX_SIZE` (default `20m`), `EMENDA_LOG_MAX_FILE` (default `3`) | docker `json-file` `max-size` / `max-file` |
 | Extra host ports | `EMENDA_EXTRA_HTTP_PORTS` (space separated) | more published ports for container port `5007` |
 | Reverse proxy headers | `EMENDA_FORWARDED_HEADERS` | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` |
-| Worksheet extraction | `EMENDA_EXTRACTION_ENABLED`; then `EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY` (required), `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` | `Emenda:Extraction:*` ([Automatic extraction](../modules/AutomaticExtraction.md)) |
-| Layout detection | `EMENDA_LAYOUT_ENABLED`; then `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY` (required), `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:*` ([StructaDoc](../Integration/StructaDoc.md)) |
+| Worksheet extraction | `EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY` | `Emenda:Extraction:TutorBaseUrl`, `TutorApiKey` |
+| Layout detection | `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY`, optional `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:BaseUrl`, `ApiKey`, `PerImageBudgetSeconds` |
+| Historical object cleanup | `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` (default false) | `Emenda:Extraction:CleanupLegacyObjects`. Only opt in after reviewing the [inventory](../operations/extraction-crop-inventory.md). |
 | Portal student assertions | `EMENDA_STUDENT_ASSERTION_ISSUER`; then `EMENDA_STUDENT_ASSERTION_AUDIENCE`, `EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE` (a PEM file; required), `EMENDA_STUDENT_ASSERTION_CALLER` (default the caller name) | `Emenda:Security:PortalStudentAssertions:0:*` ([Integration](../Integration/README.md)) |
+
+## Upgrading configuration
+
+Remove obsolete keys from the environment and appsettings before deploying. Review explicit overrides first.
+
+| Removed Host fields | Replacement |
+|---|---|
+| `Emenda:Extraction:Enabled` and `Mistake:Layout:Enabled` | Set both base URLs and both API keys together. For a deployment without analysis, remove all four values and the optional layout budget. Queries and storage cleanup remain available. |
+| `Emenda:SharedOriginals:Enabled` | Only explicitly listed students enroll. Remove the list to stop new enrollment, retaining credentials for existing jobs. |
+| `Emenda:Security:AllowAnonymous` | Use a caller key even in local development. Health, root and contract endpoints remain public. |
+| `Emenda:Admin:Oidc:PostLogoutRedirectUri` | Register `/admin/auth/oidc/logout/return` on the same origin as the login callback with the identity provider. Emenda derives the URL. |
+| `Emenda:Extraction:AutoOrientPages` | Automatic orientation checks run for extractions, supplements and revisions. Check Tesseract availability and image retention before upgrading from an explicit opt-out. |
+| `Emenda:ImageVariants:Enabled` and `BatchSize` | The worker runs in batches of eight. Check the backlog and storage capacity if it was paused. |
+| `Mistake:Layout:MaxResponseBytes` | Fixed 4 MiB maximum, enforced for declared and streamed responses. |
+| `Emenda:WorksheetUpload:MaxUploadBytes`, `MaxInputEdge`, `MaxInputPixels`, `TargetEdge`, `TargetPixels` | Fixed limits are published by [the upload policy endpoint](../modules/AutomaticExtraction.md). Check tighter legacy limits against proxy and memory budgets. |
+
+For `start.sh` remove `EMENDA_EXTRACTION_ENABLED`, `EMENDA_LAYOUT_ENABLED`,
+`EMENDA_SHARED_ORIGINALS_ENABLED`, `EMENDA_EXTRACTION_AUTO_ORIENT_PAGES` and
+`EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI`. Preflight rejects old off switches paired with
+retained analysis inputs or a shared-original student list. Clear the inputs before removing
+the switches if the previous deployment deliberately disabled those integrations.
+Review `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` separately. Leave it unset to protect
+historical objects. The script rejects an opt-in without analysis inputs to avoid activating
+a previously ignored deletion setting.
 
 ### Repair a stored worksheet
 
@@ -44,7 +68,6 @@ Standalone installations need no Student endpoint or key. To enroll new **assert
 
 | `start.sh` variable | Host key under `Emenda:SharedOriginals` | Value |
 |---|---|---|
-| `EMENDA_SHARED_ORIGINALS_ENABLED` | `Enabled` | `true` enables new intake; default `false` |
 | `EMENDA_SHARED_ORIGINALS_STUDENTS` | `EnabledStudents:<index>` | Space-separated exact student IDs; no wildcards |
 | `EMENDA_SHARED_ORIGINALS_STUDENT_URL` | `StudentBaseUrl` | Trusted Student HTTPS origin; certificate must validate in the container |
 | `EMENDA_SHARED_ORIGINALS_KEY_ID` | `EmendaKeyId` | Dedicated RSA signing key's `kid` in Student's local public ring |
@@ -52,16 +75,15 @@ Standalone installations need no Student endpoint or key. To enroll new **assert
 
 Emenda signs a fresh 60-second `originals.hold` token for each Student call: `iss=urn:ruoyu:mistake`, `aud=urn:ruoyu:student-integration`, `sub=ruoyu.mistake`. Host settings `Issuer`, `Audience`, `Subject` can match a customized Student deployment. Rotate by adding the new public key on Student first, switching Emenda, then retiring the old trust after the token lifetime and clock skew (at least 65 seconds). No redirect, anonymous retry, or shared bucket configuration is used.
 
-To stop enrolling, set `Enabled=false` **and retain the HTTPS origin and key**. Complete any staging retries before removing the student from Student's own enrollment. Existing jobs retain their source format; managed pages still need the Student reader and release service. Do not downgrade to a version that reads every `sources_json.path` as a local OSS key. Back up Student's registry, holds and bucket as well as Emenda's database and crops. See [storage and failure handling](../Integration/Storage.md#student-managed-extraction-originals).
+To stop enrolling, unset `EMENDA_SHARED_ORIGINALS_STUDENTS` **and retain the HTTPS origin and key**. Complete any staging retries before removing the student from Student's own enrollment. Existing jobs retain their source format; managed pages still need the Student reader and release service. Do not downgrade to a version that reads every `sources_json.path` as a local OSS key. Back up Student's registry, holds and bucket as well as Emenda's database and crops. See [storage and failure handling](../Integration/Storage.md#student-managed-extraction-originals).
 
 `start.sh` is the deployment entry point for Emenda; product repositories only call its API and do not start it.
-Each optional capability stays off unless its switch is set, and the script refuses to start when the switch is set
-but a required setting is missing.
+The script checks the required inputs for each configured integration before replacing the container.
 
 The connection is explicit; there is no fallback connection.
 Callers must be trusted application backends. `X-Emenda-Api-Key` identifies the backend, not
 a student or a tenant boundary; the backend must authorize every student and resource it
-accesses. Anonymous API mode is for local development only.
+accesses. Use a temporary caller key for local development.
 
 The bucket stays private. Returned pre-signed URLs are short-lived bearer capabilities;
 configure the public endpoint/proxy so the signed host and object path reach the same bucket.
@@ -99,9 +121,13 @@ export OSS_PUBLIC_BASE_URL='https://example.internal/oss'
 ./start.sh
 ```
 
-`start.sh` validates required variables and the presence of the credential file before
-replacing its named container. A bad registry causes business authentication to return 503,
-not a fallback to old static credentials. Management changes are immediate; external file
+`start.sh` checks inputs, runs the new image with `--check-config` and networking disabled,
+then creates the candidate container before stopping the previous instance. Preflight reads
+the caller registry and validates local configuration without database migration, listeners
+or background work. Missing or invalid caller state blocks deployment. If Docker cannot start
+the candidate, the script restores the old container name and its prior running state.
+A successful Docker start does not guarantee application readiness. Check `/health/ready`
+after deployment. No automatic rollback occurs after the new process starts. Management changes are immediate; external file
 edits require a restart. For static-only deployments outside `start.sh`, explicitly set
 `Emenda:Security:DynamicCallers:Path` to an empty value and manage keys through deployment
 configuration only.
@@ -152,7 +178,7 @@ every historical legacy-schema conversion on PostgreSQL 18.
 Mistakes enter through the AI Tutor-backed path only:
 
 - `POST /api/intake/extractions` — asynchronous automatic extraction (StructaDoc layout plus
-  AI Tutor recognition and judgement). It defaults off; see
+  AI Tutor recognition and judgement). It requires both configured upstreams. See
   [Automatic extraction](../modules/AutomaticExtraction.md) for configuration, limits and
   the `emenda-extraction-v24` contract. Upgrade Emenda to schema 40 before enabling Portal exam links (mistake-http-v15). Upgrade Emenda to schema 37 and the student portal before accepting photo-only exams. Schema 37 preserves existing records and allows missing titles, subjects and dates. The previous schema requires all three fields for every record before downgrade. The portal uses its existing caller key and student assertion signer for worksheet page receipts. Back up the Emenda database and private mistakes bucket together. Deploy schema 41 and complete [worksheet recovery](#worksheet-recovery) before switching archive clients. v17 stores one picture per new question: `questions[].images` is `[]` for new results and the picture is `questions[].primaryImage`. Release a Portal that reads `primaryImage` (falling back to `images` for older records) before or together with this Emenda; an older Portal that reads only `images` shows no task picture for new results, although the grouped summary and the mistake item still show the one picture. v16 added the optional `start=manual` query on `POST /api/intake/extractions/images`, the `AwaitingStart` status and `POST /api/intake/extractions/{id}/start`; callers that omit the query keep immediate queueing. Before enabling v15 withdrawals, upgrade all extraction writers and cleanup workers together so every running worker recognizes withdrawal crop references. On `jobArchived: true` close the review dialog and preserve the saved group.
 
@@ -164,8 +190,7 @@ process logs and presigned reads. Rejection persists `Rejected` and its process
 log without moving images. Extraction-generated items are reviewed through
 `/api/intake/extractions/{id}/questions/{questionId}/review`.
 
-Image display sizes are generated in the background (`Emenda__ImageVariants__Enabled`, default
-`true`; `Emenda__ImageVariants__BatchSize`, default 8). Schema v23 queues every existing image on
+Image display sizes are generated in the background in batches of eight. Schema v23 queues every existing image on
 upgrade, so the first start after upgrading backfills thumbnails without manual steps. See
 [Display sizes](../Integration/ImageVariants.md).
 
@@ -174,7 +199,7 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 | Route | Authentication | Purpose |
 |---|---|---|
 | `GET /health/live` | Anonymous | Process liveness |
-| `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when layout detection is enabled |
+| `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when both analysis upstreams are configured |
 | `GET /contracts/mistake-http-v14.json` | Anonymous | Lifecycle contract |
 | `GET /contracts/emenda-extraction-v24.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |

@@ -19,8 +19,8 @@ after the report is triaged.
 Emenda stores learner mistake data, including images. Treat every deployment as sensitive:
 
 - Never expose the API without caller authentication. Emenda requires a
-  per-caller credential under `Emenda:Security:Callers`; anonymous access is a local
-  development-only escape hatch.
+  per-caller credential under `Emenda:Security:Callers` in every environment.
+  Use a temporary caller key for local development.
 - Keep the object-storage bucket private. Pre-signed URLs are bearer capabilities and
   expire.
 - Do not commit deployment secrets (database connection strings, caller credentials,

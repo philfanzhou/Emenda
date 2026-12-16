@@ -33,7 +33,7 @@ with `./start.sh` (or the same environment variables):
 | `EMENDA_API_KEY` | yes | Per-caller credential value (`Emenda__Security__Callers__0__ApiKey`) |
 | `EMENDA_CALLER_NAME` | no | Stable caller name for audit and the intake idempotency namespace (default `platform`) |
 | `OSS_INTERNAL_ENDPOINT` / `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` / `OSS_BUCKET_NAME` / `OSS_PUBLIC_BASE_URL` | yes | S3-compatible object storage (`Oss__*`) |
-| `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` / `EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI` | no | Identity provider and registered callbacks for the admin console (`Emenda__Admin__Oidc__*`) |
+| `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` | no | Identity provider and registered callbacks for the admin console (`Emenda__Admin__Oidc__*`) |
 | `EMENDA_ADMIN_OIDC_PROVIDER` / `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | All providers use standard OIDC. The optional `Standard` profile requires HTTPS. The ID-token role claim defaults to `role`. |
 
 The **admin console** at `GET /admin` lists upload jobs and mistakes, supports exact
@@ -60,8 +60,11 @@ results remain available without creating mistakes.
 
 In **上传任务** at `/admin`, open a task’s **详情** to see its original images and grading results.
 Submit a hint to adjust one pending mistake or reanalyze a completed upload. Version history and failed-job retry are available. A task submitted with manual start shows **待开始分析** and a **开始分析** button.
-The feature defaults off; see [Automatic extraction](docs/modules/AutomaticExtraction.md)
-and the [paired AI Tutor implementation](integrations/ai-tutor/README.md) before enabling it.
+Provide both upstreams together (`EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY`,
+`EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY`) or omit all four for an installation
+without analysis. Partial configuration fails preflight. See [Automatic extraction](docs/modules/AutomaticExtraction.md),
+the [paired AI Tutor implementation](integrations/ai-tutor/README.md) and the
+[configuration upgrade guide](docs/development/Deployment.md#upgrading-configuration).
 
 ### HTTP contracts
 

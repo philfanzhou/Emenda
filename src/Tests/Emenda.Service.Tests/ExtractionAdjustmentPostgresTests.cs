@@ -272,7 +272,7 @@ public sealed class ExtractionAdjustmentPostgresTests
 
     private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
-        new LayoutClient(), Options.Create(new ExtractionOptions { Enabled = true }), NullLogger<ExtractionService>.Instance);
+        new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
     private static async Task<ExtractionJobView> Completed(ExtractionService service)
     {
