@@ -22,7 +22,7 @@ deploy() {
     : > "$log"
     (
         unset "${!EMENDA_@}" "${!OSS_@}" fail previous_id
-        export EMENDA_DB_CONNECTION=fixture EMENDA_API_KEY=fixture OSS_INTERNAL_ENDPOINT=fixture
+        export EMENDA_DB_CONNECTION=fixture EMENDA_API_KEY=fixture OSS_INTERNAL_ENDPOINT=http://s3:8333
         export OSS_ACCESS_KEY=fixture OSS_SECRET_KEY=fixture OSS_PUBLIC_BASE_URL=https://example.invalid
         if (( $# )); then export "$@"; fi
         bash -c '[[ $(type -t docker) == function ]] || exit 2; source start.sh'
@@ -44,9 +44,17 @@ reject EMENDA_SHARED_ORIGINALS_STUDENTS=student
 reject "${upstreams[@]}" EMENDA_LAYOUT_ENABLED=false
 reject "${upstreams[@]}" EMENDA_EXTRACTION_ENABLED=false
 reject EMENDA_SHARED_ORIGINALS_ENABLED=false EMENDA_SHARED_ORIGINALS_STUDENTS=student
+reject OSS_INTERNAL_ENDPOINT=s3:8333 OSS_INTERNAL_SECURE=true
+reject OSS_INTERNAL_ENDPOINT=ftp://s3:8333
 reject fail=preflight
 reject fail=create
-deploy previous_id=
+deploy previous_id= EMENDA_LOG_MAX_SIZE=99m EMENDA_LOG_MAX_FILE=8
+grep -q '^create .*--log-opt max-size=20m --log-opt max-file=3 ' "$log"
+grep -q '^create .*Oss__InternalEndpoint=http://s3:8333 ' "$log"
+deploy previous_id= OSS_INTERNAL_ENDPOINT=https://s3:443 OSS_INTERNAL_SECURE=false
+grep -q '^run .*Oss__InternalEndpoint=https://s3:443 ' "$log"
+grep -q '^create .*Oss__InternalEndpoint=https://s3:443 ' "$log"
+if grep -q 'Oss__InternalSecure' "$log"; then exit 1; fi
 if grep -Eq '^(stop|inspect|rm) ' "$log"; then exit 1; fi
 shared=(EMENDA_SHARED_ORIGINALS_STUDENT_URL=https://student.invalid
         EMENDA_SHARED_ORIGINALS_KEY_ID=fixture EMENDA_SHARED_ORIGINALS_KEY_FILE="$PWD/start.sh")

@@ -190,7 +190,7 @@ if (extraction.IsConfigured)
 }
 
 app.Logger.LogInformation("OSS: Endpoint={Endpoint}, Bucket={Bucket}, Prefixes=emenda/,mistakes/",
-    ossConfig.InternalEndpoint, ossConfig.BucketName);
+    OssEndpoint.Parse(ossConfig.InternalEndpoint).Origin, ossConfig.BucketName);
 
 // Deployment preflight validates local inputs without connecting to dependencies,
 // upgrading the database, starting background workers or binding a listener.

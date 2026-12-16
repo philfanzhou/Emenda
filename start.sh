@@ -39,7 +39,10 @@ require_env OSS_ACCESS_KEY
 require_env OSS_SECRET_KEY
 require_env OSS_PUBLIC_BASE_URL
 
-OSS_INTERNAL_SECURE="${OSS_INTERNAL_SECURE:-false}"
+if [[ ! ${OSS_INTERNAL_ENDPOINT,,} =~ ^https?://[^/]+/?$ ]]; then
+    echo "Error: OSS_INTERNAL_ENDPOINT must be an http:// or https:// origin with an optional port." >&2
+    exit 1
+fi
 OSS_BUCKET_NAME="${OSS_BUCKET_NAME:-emenda}"
 
 # Shared Student originals are opt-in. Keep the mount/endpoint when disabling new intake
@@ -148,7 +151,6 @@ runtime=(
   -e Emenda__Security__Callers__0__Name="${EMENDA_CALLER_NAME:-platform}"
   -e Emenda__Security__Callers__0__ApiKey="${EMENDA_API_KEY}"
   -e Oss__InternalEndpoint="${OSS_INTERNAL_ENDPOINT}"
-  -e Oss__InternalSecure="${OSS_INTERNAL_SECURE}"
   -e Oss__AccessKey="${OSS_ACCESS_KEY}"
   -e Oss__SecretKey="${OSS_SECRET_KEY}"
   -e Oss__LegacyImageBucket="${OSS_LEGACY_IMAGE_BUCKET:-}"
@@ -170,8 +172,8 @@ if [[ ! $CONTAINER_NAME =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]+$ ]]; then
 fi
 previous=$(docker ps -aq --filter "name=^/${CONTAINER_NAME//./[.]}$")
 candidate=$(docker create --restart unless-stopped \
-    --log-opt max-size="${EMENDA_LOG_MAX_SIZE:-20m}" \
-    --log-opt max-file="${EMENDA_LOG_MAX_FILE:-3}" \
+    --log-opt max-size=20m \
+    --log-opt max-file=3 \
     "${ports[@]}" "${runtime[@]}" "$IMAGE_NAME")
 trap 'docker rm "$candidate" >/dev/null 2>&1 || true' EXIT
 if [[ -n $previous ]]; then

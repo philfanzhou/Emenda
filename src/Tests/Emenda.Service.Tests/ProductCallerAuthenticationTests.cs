@@ -204,7 +204,6 @@ public sealed class ProductCallerAuthenticationTests
             "Emenda__Security__DynamicCallers__Path",
             "ConnectionStrings__Emenda",
             "Oss__InternalEndpoint",
-            "Oss__InternalSecure",
             "Oss__AccessKey",
             "Oss__SecretKey",
             "Oss__BucketName",
@@ -225,8 +224,7 @@ public sealed class ProductCallerAuthenticationTests
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__Emenda",
                 "Host=127.0.0.1;Port=5432;Database=emenda_standalone_tests;Username=emenda;Password=standalone-tests-only");
-            Environment.SetEnvironmentVariable("Oss__InternalEndpoint", "127.0.0.1:19031");
-            Environment.SetEnvironmentVariable("Oss__InternalSecure", "false");
+            Environment.SetEnvironmentVariable("Oss__InternalEndpoint", "http://127.0.0.1:19031");
             Environment.SetEnvironmentVariable("Oss__AccessKey", "standalone-test-access");
             Environment.SetEnvironmentVariable("Oss__SecretKey", "standalone-test-secret");
             Environment.SetEnvironmentVariable("Oss__BucketName", "emenda-standalone-tests");

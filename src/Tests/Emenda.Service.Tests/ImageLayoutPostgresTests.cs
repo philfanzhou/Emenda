@@ -220,7 +220,7 @@ public sealed class ImageLayoutPostgresTests
         var bucket = "private-" + Guid.NewGuid().ToString("N");
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Oss:InternalEndpoint"] = endpoint ?? "127.0.0.1:1",
+            ["Oss:InternalEndpoint"] = endpoint ?? "http://127.0.0.1:1",
             ["Oss:BucketName"] = "shared-fixture",
             ["Oss:LegacyImageBucket"] = bucket,
             ["Oss:AccessKey"] = "layout-test",

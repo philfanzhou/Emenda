@@ -145,7 +145,6 @@ public sealed class StartupReadinessTests
             "Emenda__Security__Callers__0__ApiKey",
             "ConnectionStrings__Emenda",
             "Oss__InternalEndpoint",
-            "Oss__InternalSecure",
             "Oss__AccessKey",
             "Oss__SecretKey",
             "Oss__BucketName",
@@ -159,8 +158,7 @@ public sealed class StartupReadinessTests
             Environment.SetEnvironmentVariable(
                 "ConnectionStrings__Emenda",
                 "Host=127.0.0.1;Port=5432;Database=emenda_readiness_tests;Username=emenda;Password=readiness-tests-only");
-            Environment.SetEnvironmentVariable("Oss__InternalEndpoint", "127.0.0.1:19051");
-            Environment.SetEnvironmentVariable("Oss__InternalSecure", "false");
+            Environment.SetEnvironmentVariable("Oss__InternalEndpoint", "http://127.0.0.1:19051");
             Environment.SetEnvironmentVariable("Oss__AccessKey", "readiness-test-access");
             Environment.SetEnvironmentVariable("Oss__SecretKey", "readiness-test-secret");
             Environment.SetEnvironmentVariable("Oss__BucketName", "emenda-readiness-tests");

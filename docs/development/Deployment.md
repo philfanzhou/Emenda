@@ -17,14 +17,12 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 | Stable caller name | `EMENDA_CALLER_NAME` (default `platform`) | `Emenda:Security:Callers:0:Name` |
 | Persistent credential mount | `EMENDA_DATA_DIR` (default named volume `emenda-data`) | file `/app/data/emenda-callers.json` |
 | Private bucket for managed legacy images | `OSS_LEGACY_IMAGE_BUCKET` (optional) | `Oss:LegacyImageBucket` |
-| Internal S3 endpoint | `OSS_INTERNAL_ENDPOINT` (required) | `Oss:InternalEndpoint` |
-| Internal TLS | `OSS_INTERNAL_SECURE` (default `false`) | `Oss:InternalSecure` |
+| Internal S3 origin | `OSS_INTERNAL_ENDPOINT` (required, `http://` or `https://` with host and optional port) | `Oss:InternalEndpoint` |
 | S3 credentials | `OSS_ACCESS_KEY`, `OSS_SECRET_KEY` (required) | `Oss:AccessKey`, `Oss:SecretKey` |
 | Private bucket | `OSS_BUCKET_NAME` (default `emenda`) | `Oss:BucketName` |
 | Public pre-signed URL base | `OSS_PUBLIC_BASE_URL` (required) | `Oss:PublicBaseUrl` |
 | Host port | `EMENDA_HTTP_PORT` (default `5007`) | published container port `5007` |
 | Image | `EMENDA_IMAGE` (default local `emenda:latest`) | container image |
-| Container log rotation | `EMENDA_LOG_MAX_SIZE` (default `20m`), `EMENDA_LOG_MAX_FILE` (default `3`) | docker `json-file` `max-size` / `max-file` |
 | Extra host ports | `EMENDA_EXTRA_HTTP_PORTS` (space separated) | more published ports for container port `5007` |
 | Reverse proxy headers | `EMENDA_FORWARDED_HEADERS` | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` |
 | Worksheet extraction | `EMENDA_TUTOR_BASE_URL`, `EMENDA_TUTOR_API_KEY` | `Emenda:Extraction:TutorBaseUrl`, `TutorApiKey` |
@@ -35,6 +33,17 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 ## Upgrading configuration
 
 Remove obsolete keys from the environment and appsettings before deploying. Review explicit overrides first.
+
+- Upgrade the image, launch script and internal S3 URL together. Prefix the existing host and port in
+  `OSS_INTERNAL_ENDPOINT` (`Oss:InternalEndpoint`) with `https://` if `OSS_INTERNAL_SECURE`
+  (`Oss:InternalSecure`) was true, or `http://` if false or unset. Remove the old TLS flag.
+  For example, `seaweedfs:8333` becomes `http://seaweedfs:8333` and a TLS endpoint
+  `Store.example.org:443` becomes `https://Store.example.org:443`. Preserve host spelling and
+  explicit ports exactly because managed legacy images use the stored origin and bucket as their identity.
+  Preflight rejects bare host names, credentials, paths, queries and fragments. A trailing slash is optional.
+  Keep `OSS_PUBLIC_BASE_URL` unchanged for pre-signed links.
+- Remove `EMENDA_LOG_MAX_SIZE` and `EMENDA_LOG_MAX_FILE`. On container creation, `start.sh`
+  now sets Docker log rotation to `max-size=20m` and `max-file=3` even for previously customized deployments.
 
 | Removed Host fields | Replacement |
 |---|---|
@@ -113,7 +122,7 @@ Configure secrets in your deployment environment, not in source control:
 export EMENDA_DB_CONNECTION='Host=postgres;Port=5432;Database=emenda;Username=emenda;Password=<secret>'
 export EMENDA_API_KEY='<random 32+ character secret>'
 export EMENDA_CALLER_NAME='learning-backend'
-export OSS_INTERNAL_ENDPOINT='seaweedfs:8333'
+export OSS_INTERNAL_ENDPOINT='http://seaweedfs:8333'
 export OSS_ACCESS_KEY='<secret>'
 export OSS_SECRET_KEY='<secret>'
 export OSS_BUCKET_NAME='emenda'

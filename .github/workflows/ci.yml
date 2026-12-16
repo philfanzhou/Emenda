@@ -125,7 +125,7 @@ jobs:
             -e 'ConnectionStrings__Emenda=Host=127.0.0.1;Port=1;Database=fixture;Username=fixture' \
             -e Emenda__Security__Callers__0__Name=fixture \
             -e Emenda__Security__Callers__0__ApiKey=offline-fixture \
-            -e Oss__InternalEndpoint=127.0.0.1:9000 -e Oss__BucketName=fixture \
+            -e Oss__InternalEndpoint=http://127.0.0.1:9000 -e Oss__BucketName=fixture \
             -e Oss__AccessKey=fixture -e Oss__SecretKey=fixture \
             "$EMENDA_IMAGE" --check-config
 
