@@ -18,6 +18,10 @@ using Emenda.Host.Authentication;
 using Emenda.Host.Security;
 using Emenda.Service;
 
+// A malformed preflight command must never fall through to a schema upgrade or normal startup.
+if (args.Any(arg => arg.StartsWith("--check-config", StringComparison.OrdinalIgnoreCase)) && args is not ["--check-config"])
+    throw new ArgumentException("Usage: dotnet Emenda.Host.dll --check-config");
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Emenda is configured from standard appsettings/environment configuration, logs to the

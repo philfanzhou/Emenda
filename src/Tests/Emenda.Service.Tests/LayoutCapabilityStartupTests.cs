@@ -15,6 +15,15 @@ public sealed class LayoutCapabilityStartupTests
     };
 
     [Fact]
+    public async Task PreflightCannotBeCombinedWithAWriteCommand()
+    {
+        var result = await HostProcess.RunHostAsync(["--check-config", "--upgrade-known-db"], BaseSettings());
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("Usage: dotnet Emenda.Host.dll --check-config", result.Output);
+        Assert.DoesNotContain("DatabaseConnectionSource", result.Output);
+    }
+
+    [Fact]
     public async Task NoUpstreamsAllowsStandalonePreflightWithoutDatabaseOrLayout()
     {
         var settings = BaseSettings();
