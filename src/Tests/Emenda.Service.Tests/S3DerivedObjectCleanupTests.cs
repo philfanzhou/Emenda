@@ -46,7 +46,7 @@ public sealed class S3DerivedObjectCleanupTests
                 context.Response.Close();
             }
         });
-        using var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
+        using var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
             AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
         var probe = service.ObjectExistsOrThrowAsync("mistakes/legacy/test.png", stop.Token);
         if (bucketDisappeared || objectStatus == 403)
@@ -108,7 +108,7 @@ public sealed class S3DerivedObjectCleanupTests
         });
         try
         {
-            var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
+            var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
                 AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
             Assert.Equal(!failDeletion, await (original ? service.DeleteExtractionOriginalAsync(key) : service.DeleteDerivedAsync(key)).WaitAsync(stop.Token));
             Assert.Equal(failDeletion ? 2 : 0, versions.Count(v => v != "marker"));

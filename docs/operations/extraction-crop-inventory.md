@@ -19,7 +19,9 @@
 
 ## 复现
 
-`script/verification/CropInventory` 复用仓库的 EF/Npgsql 和 Minio 依赖，不初始化或升级数据库。数据库事务强制 `READ ONLY`；S3 仅列举指定前缀。发生数据库或 S3 错误时退出失败，不把空列表冒充成功；输出只含数量和字节数，不含凭据、学生内容或对象地址。
+`script/verification/CropInventory` 复用仓库的 EF/Npgsql 和 Minio 依赖，不初始化或升级数据库。数据库事务强制 `READ ONLY`；S3 仅列举指定前缀。发生数据库或 S3 错误时退出失败。报告可能包含候选对象路径、版本和任务标识，请限制访问范围。
+
+该工具只盘点旧的 `mistakes/extractions/` 前缀。已迁移图片布局的实例应先按 `image_location.handle` 解析实际对象键。映射就绪时使用 `target`，迁移中使用 `source`。旧前缀下查不到文件，不能据此判定图片丢失或可以回收。
 
 ```bash
 dotnet build script/verification/CropInventory/CropInventory.csproj
@@ -27,14 +29,16 @@ dotnet build script/verification/CropInventory/CropInventory.csproj
 
 标准输入是 JSON 对象，包含以下配置名对应的运行时值：
 
-`ConnectionStrings__Emenda`、`Oss__InternalEndpoint`、`Oss__InternalSecure`、`Oss__AccessKey`、`Oss__SecretKey`、`Oss__BucketName`。
+`ConnectionStrings__Emenda`、`Oss__InternalEndpoint`、`Oss__AccessKey`、`Oss__SecretKey`、`Oss__BucketName`。
 
-在服务所在网络执行，不传 `--host`。如果从本机使用已核实的测试机发布端口，可传 `--host 192.168.31.5`，仅覆盖盘点进程的数据库和 S3 主机名，保留配置端口；不会修改应用配置。不要把凭据 JSON 保存到项目或粘贴到聊天。示例通过已有 SSH 会话读取配置，直接通过管道传入盘点进程：
+`Oss__InternalEndpoint` 使用完整的 HTTP 或 HTTPS 地址，例如 `http://seaweedfs:8333`。旧版容器的地址缺少协议时，先按[升级说明](../development/Deployment.md#upgrading-configuration)在输入中补齐协议。下方示例适用于已升级的容器。
+
+在服务所在网络执行，不传 `--host`。如果从本机使用已核实的测试机发布端口，可传 `--host 192.168.31.5`，仅覆盖盘点进程的数据库和 S3 主机名，保留协议和端口（未显式指定时，HTTP 使用 80，HTTPS 使用 443）；不会修改应用配置。不要把凭据 JSON 保存到项目或粘贴到聊天。示例通过已有 SSH 会话读取配置，直接通过管道传入盘点进程：
 
 ```bash
 set -o pipefail
 ssh -o BatchMode=yes -o ConnectTimeout=8 zhf@192.168.31.5 \
-  'python3 -c '\''import json,subprocess; d=json.loads(subprocess.check_output(["docker","inspect","emenda"]))[0]; e=dict(x.split("=",1) for x in d["Config"]["Env"] if "=" in x); keys=["ConnectionStrings__Emenda","Oss__InternalEndpoint","Oss__InternalSecure","Oss__AccessKey","Oss__SecretKey","Oss__BucketName"]; print(json.dumps({k:e[k] for k in keys}))'\''' \
+  'python3 -c '\''import json,subprocess; d=json.loads(subprocess.check_output(["docker","inspect","emenda"]))[0]; e=dict(x.split("=",1) for x in d["Config"]["Env"] if "=" in x); keys=["ConnectionStrings__Emenda","Oss__InternalEndpoint","Oss__AccessKey","Oss__SecretKey","Oss__BucketName"]; print(json.dumps({k:e[k] for k in keys}))'\''' \
   | dotnet script/verification/CropInventory/bin/Debug/net10.0/CropInventory.dll --host 192.168.31.5
 ```
 

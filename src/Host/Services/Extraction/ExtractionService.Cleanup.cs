@@ -65,7 +65,7 @@ public sealed partial class ExtractionService
     {
         await using var db = Open();
         var now = await NowAsync(db, ct);
-        var jobs = await db.ExtractionObjects.Where(o => o.NextAttempt <= now && (!o.Legacy || options.Value.CleanupLegacyObjects))
+        var jobs = await db.ExtractionObjects.Where(o => o.NextAttempt <= now && !o.Legacy)
             .GroupBy(o => o.JobId).OrderBy(g => g.Min(o => o.NextAttempt)).Select(g => g.Key).Take(CleanupJobBatchSize).ToListAsync(ct);
         foreach (var id in jobs) await CollectJobAsync(id, ct);
     }
@@ -118,7 +118,7 @@ public sealed partial class ExtractionService
         if (job is not null) referenced.UnionWith(await WithdrawalPathsAsync(db, id, ct));
         var prefix = JobStoragePrefix(id);
         var now = await NowAsync(db, ct);
-        var eligible = db.ExtractionObjects.Where(o => o.JobId == id && (!o.Legacy || options.Value.CleanupLegacyObjects));
+        var eligible = db.ExtractionObjects.Where(o => o.JobId == id && !o.Legacy);
         var objects = requestedPaths is null
             ? await eligible.Where(o => o.NextAttempt <= now).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(CleanupObjectBatchSize).ToListAsync(ct)
             : await eligible.Where(o => requestedPaths.Contains(o.Path)).ToListAsync(ct);

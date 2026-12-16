@@ -17,7 +17,6 @@ public sealed class ExtractionOptions
     /// <summary>The longest accepted tutor API key.</summary>
     private const int MaxTutorApiKeyLength = 256;
 
-    public bool CleanupLegacyObjects { get; set; }
     public const string SectionName = "Emenda:Extraction";
     public string TutorBaseUrl { get; set; } = "";
     public string TutorApiKey { get; set; } = "";

@@ -78,7 +78,7 @@ public sealed partial class ExtractionService
             INSERT INTO public.extraction_object(path,job_id,pending,legacy,attempts,next_attempt)
             SELECT p,{id},false,false,0,{now} FROM unnest({paths}::text[]) p ON CONFLICT(path) DO NOTHING
             """, ct);
-        // An explicit purge also collects the job's legacy retired versions, regardless of the periodic legacy flag.
+        // Explicit deletion releases this job's legacy objects for the usual reference-checked cleanup.
         await db.ExtractionObjects.Where(o => o.JobId == id)
             .ExecuteUpdateAsync(update => update.SetProperty(o => o.Legacy, false).SetProperty(o => o.NextAttempt, now), ct);
 

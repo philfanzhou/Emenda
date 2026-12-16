@@ -154,8 +154,7 @@ internal static class HostProcess
         start.Environment["Emenda__Security__Callers__0__ApiKey"] = HostCallerKey;
         if (includeOss)
         {
-            start.Environment["Oss__InternalEndpoint"] = "127.0.0.1:19001";
-            start.Environment["Oss__InternalSecure"] = "false";
+            start.Environment["Oss__InternalEndpoint"] = "http://127.0.0.1:19001";
             start.Environment["Oss__AccessKey"] = "test-access";
             start.Environment["Oss__SecretKey"] = "test-secret";
             start.Environment["Oss__BucketName"] = "emenda-host-tests";
@@ -333,7 +332,6 @@ internal sealed class StandaloneWebApplicationFactory : WebApplicationFactory<Pr
         "Emenda__Security__Callers__0__ApiKey",
         "ConnectionStrings__Emenda",
         "Oss__InternalEndpoint",
-        "Oss__InternalSecure",
         "Oss__AccessKey",
         "Oss__SecretKey",
         "Oss__BucketName",
@@ -350,8 +348,7 @@ internal sealed class StandaloneWebApplicationFactory : WebApplicationFactory<Pr
         Environment.SetEnvironmentVariable(
             "ConnectionStrings__Emenda",
             connection ?? "Host=127.0.0.1;Port=1;Database=emenda_inmemory_tests;Username=unused");
-        Environment.SetEnvironmentVariable("Oss__InternalEndpoint", "127.0.0.1:19041");
-        Environment.SetEnvironmentVariable("Oss__InternalSecure", "false");
+        Environment.SetEnvironmentVariable("Oss__InternalEndpoint", "http://127.0.0.1:19041");
         Environment.SetEnvironmentVariable("Oss__AccessKey", "intake-test-access");
         Environment.SetEnvironmentVariable("Oss__SecretKey", "intake-test-secret");
         Environment.SetEnvironmentVariable("Oss__BucketName", "emenda-intake-tests");

@@ -60,6 +60,8 @@ public sealed class StudentOriginalTests
                 Assert.True(rsa.VerifyData(Encoding.ASCII.GetBytes(parts[0]+"."+parts[1]), System.Buffers.Text.Base64Url.DecodeFromChars(parts[2]), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
                 using var claims = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(parts[1]));
                 Assert.Equal("originals.hold", claims.RootElement.GetProperty("scope").GetString());
+                Assert.Equal("urn:ruoyu:mistake", claims.RootElement.GetProperty("iss").GetString());
+                Assert.Equal("urn:ruoyu:student-integration", claims.RootElement.GetProperty("aud").GetString());
                 Assert.Equal("ruoyu.mistake", claims.RootElement.GetProperty("sub").GetString());
                 requests.Add(request.Method);
                 if (request.Method == HttpMethod.Post) {
@@ -82,6 +84,10 @@ public sealed class StudentOriginalTests
             // Removing the list stops new enrollment but preserves existing holds.
             var retained = new ConfigurationBuilder().AddInMemoryCollection(
                 config.AsEnumerable().Where(p => !p.Key.Contains("EnabledStudents"))).Build();
+            // Stale overrides must not change the service identity on reads or releases.
+            retained[section + "Issuer"] = "obsolete-issuer";
+            retained[section + "Audience"] = "obsolete-audience";
+            retained[section + "Subject"] = "obsolete-subject";
             client = new StudentOriginalClient(http, StudentOriginalSettings.Read(retained));
             Assert.False(client.Enrolled("student"));
             if (corrupt) {

@@ -48,7 +48,7 @@ public sealed class HealthProbePostgresTests
                 Database = database.Name,
                 ApplicationName = SecretMarker,
             }.ConnectionString,
-            ["Oss__InternalEndpoint"] = $"127.0.0.1:{s3.Port}"
+            ["Oss__InternalEndpoint"] = $"http://127.0.0.1:{s3.Port}"
         };
         Assert.Equal(0, (await HostProcess.RunHostAsync(["--upgrade-empty-db"], settings)).ExitCode);
 
@@ -93,7 +93,7 @@ public sealed class HealthProbePostgresTests
             ["Mistake__Http__Port"] = port.ToString(),
             ["ConnectionStrings__Emenda"] = new NpgsqlConnectionStringBuilder(admin)
                 { Database = database.Name }.ConnectionString,
-            ["Oss__InternalEndpoint"] = $"127.0.0.1:{s3.Port}"
+            ["Oss__InternalEndpoint"] = $"http://127.0.0.1:{s3.Port}"
         };
         Assert.Equal(0, (await HostProcess.RunHostAsync(["--upgrade-empty-db"], settings)).ExitCode);
 
@@ -130,7 +130,7 @@ public sealed class HealthProbePostgresTests
             ["Mistake__Http__Port"] = port.ToString(),
             ["ConnectionStrings__Emenda"] = new NpgsqlConnectionStringBuilder(admin)
                 { Database = database.Name }.ConnectionString,
-            ["Oss__InternalEndpoint"] = $"127.0.0.1:{s3.Port}"
+            ["Oss__InternalEndpoint"] = $"http://127.0.0.1:{s3.Port}"
         };
         Assert.Equal(0, (await HostProcess.RunHostAsync(["--upgrade-empty-db"], settings)).ExitCode);
 

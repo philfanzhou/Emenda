@@ -72,7 +72,7 @@ jobs:
         run: >-
           dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
           --configuration Release --no-build
-          --filter "FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+          --filter "FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
 
       # Native decoder policy must take effect before any test fixture initializes ImageMagick.
       - name: Compose a cross-page picture in a fresh process
@@ -125,7 +125,7 @@ jobs:
             -e 'ConnectionStrings__Emenda=Host=127.0.0.1;Port=1;Database=fixture;Username=fixture' \
             -e Emenda__Security__Callers__0__Name=fixture \
             -e Emenda__Security__Callers__0__ApiKey=offline-fixture \
-            -e Oss__InternalEndpoint=127.0.0.1:9000 -e Oss__BucketName=fixture \
+            -e Oss__InternalEndpoint=http://127.0.0.1:9000 -e Oss__BucketName=fixture \
             -e Oss__AccessKey=fixture -e Oss__SecretKey=fixture \
             "$EMENDA_IMAGE" --check-config
 

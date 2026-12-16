@@ -116,7 +116,7 @@ def verify(image, previous_image=None):
             "ConnectionStrings__Emenda": connection,
             "Emenda__Security__Callers__0__Name": "fixture", "Emenda__Security__Callers__0__ApiKey": token,
             "Emenda__Security__DynamicCallers__Path": "",
-            "Oss__InternalEndpoint": "s3:9000", "Oss__AccessKey": "fixture", "Oss__SecretKey": password,
+            "Oss__InternalEndpoint": "http://s3:9000", "Oss__AccessKey": "fixture", "Oss__SecretKey": password,
             "Oss__BucketName": shared, "Oss__LegacyImageBucket": private,
         })
         api = "http://127.0.0.1:" + port(app, 5007)

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text.Json;
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
@@ -15,12 +16,20 @@ try
     string Required(string key) => env.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
         ? value : throw new InvalidDataException();
     var connection = new NpgsqlConnectionStringBuilder(Required("ConnectionStrings__Emenda"));
-    var endpoint = Required("Oss__InternalEndpoint");
+    OssEndpoint endpoint;
+    try { endpoint = OssEndpoint.Parse(Required("Oss__InternalEndpoint")); }
+    catch (ArgumentException)
+    {
+        Console.Error.WriteLine("Oss__InternalEndpoint must be an http:// or https:// origin with an optional port.");
+        Environment.ExitCode = 1;
+        return;
+    }
+    var authority = endpoint.Authority;
     // Explicit override for published test-host ports; no changes to the service configuration.
     if (args.Length == 2 && args[0] == "--host")
     {
         connection.Host = args[1];
-        endpoint = args[1] + ":" + new Uri("http://" + endpoint).Port;
+        authority = args[1] + ":" + endpoint.Port;
     }
     else if (args.Length != 0) throw new InvalidDataException();
     connection.Timeout = 10;
@@ -57,9 +66,9 @@ try
     await transaction.CommitAsync();
 
     using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-    using var s3 = new MinioClient().WithEndpoint(endpoint)
+    using var s3 = new MinioClient().WithEndpoint(authority)
         .WithCredentials(Required("Oss__AccessKey"), Required("Oss__SecretKey"))
-        .WithSSL(bool.Parse(Required("Oss__InternalSecure"))).Build();
+        .WithSSL(endpoint.Secure).Build();
     var objects = new Dictionary<string, long>(StringComparer.Ordinal);
     // Use the installed SDK directly: IOssService has no cross-job listing (ListExtractionObjectsAsync is scoped to one job).
     await foreach (var item in s3.ListObjectsEnumAsync(new ListObjectsArgs()

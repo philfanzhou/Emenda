@@ -314,7 +314,7 @@ def host_env(fixture):
             "Emenda__Security__Callers__1__Name": "verification-b", "Emenda__Security__Callers__1__ApiKey": fixture["api_keys"][1],
             "Emenda__Security__DynamicCallers__Path": "/tmp/emenda-verification-callers.json",
             "Mistake__Http__Port": "5007",
-            "Oss__InternalEndpoint": fixture["containers"]["s3"] + ":8333", "Oss__InternalSecure": "false",
+            "Oss__InternalEndpoint": "http://" + fixture["containers"]["s3"] + ":8333",
             "Oss__AccessKey": fixture["s3_access_key"], "Oss__SecretKey": fixture["s3_secret_key"], "Oss__BucketName": fixture["bucket"],
             "Oss__PublicBaseUrl": "http://" + fixture["s3_endpoint"]}
 

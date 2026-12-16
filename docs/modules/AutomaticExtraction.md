@@ -94,7 +94,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 
 业务后端按任务实际关联的 `studentId` 和目标题学科校验权限。单题提示请求包含 `requestKey`、`expectedVersion`、`itemId` 和 `instruction`。确认审核时使用返回的新版本。
 
-schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。`CleanupLegacyObjects=false` 默认不删存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
+schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。后台回收跳过标记为 `legacy=true` 的存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
 
 在「上传任务」按学生查询，打开任务详情后可对照原图、裁图和版本回执核对结果。任务完成后，在管理页直接点击「重新分析」会以空提示提交到 `POST /{id}/reanalysis-requests`。对于待审核错题，在「修改这道题」中输入说明并提交到 `POST /{id}/questions/{questionId}/adjustment-requests`。页面显示后台处理状态，完成后读取结果。
 

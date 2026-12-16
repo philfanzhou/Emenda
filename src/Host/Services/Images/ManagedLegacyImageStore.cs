@@ -22,7 +22,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         if (bucket == options.BucketName) throw new InvalidOperationException("Oss:LegacyImageBucket must be a separate private bucket.");
         options.BucketName = bucket;
         options.PublicBaseUrl = null;
-        Identity = $"{(options.InternalSecure ? "https" : "http")}://{options.InternalEndpoint}/{bucket}";
+        Identity = $"{OssEndpoint.Parse(options.InternalEndpoint).Origin}/{bucket}";
         storage = open(options);
     }
 

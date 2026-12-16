@@ -61,7 +61,7 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         });
         try
         {
-            using var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
+            using var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
                 AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
 
             var failure = await Assert.ThrowsAnyAsync<Exception>(() => service.ListExtractionObjectsAsync(jobId).WaitAsync(stop.Token));
@@ -134,7 +134,7 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         });
         try
         {
-            using var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
+            using var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
                 AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
             var inventory = await service.ListExtractionObjectsAsync(jobId).WaitAsync(stop.Token);
 
@@ -197,7 +197,7 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         });
         try
         {
-            using var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
+            using var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
                 AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
             await Assert.ThrowsAnyAsync<Exception>(() => service.ListExtractionObjectsAsync(Guid.NewGuid()).WaitAsync(stop.Token));
 
@@ -256,7 +256,7 @@ public sealed class S3ObjectListingTests(ITestOutputHelper output)
         });
         try
         {
-            using var service = new S3OssService(new() { InternalEndpoint = $"127.0.0.1:{port}", BucketName = "test-bucket",
+            using var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
                 AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
 
             var inventory = await service.ListExtractionObjectsAsync(jobId).WaitAsync(stop.Token);

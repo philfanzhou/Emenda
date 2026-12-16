@@ -64,11 +64,8 @@ public class S3OssService : IImageObjectStore, IDisposable
 
         _bucketName = options.BucketName;
         _prefixValidator = allowedPrefixes != null ? new PathPrefixValidator(allowedPrefixes) : null;
-        _internalClient = BuildClient(
-            options.InternalEndpoint,
-            options.AccessKey,
-            options.SecretKey,
-            options.InternalSecure);
+        var endpoint = OssEndpoint.Parse(options.InternalEndpoint);
+        _internalClient = BuildClient(endpoint.Authority, options.AccessKey, options.SecretKey, endpoint.Secure);
 
         _publicBaseUri = ParsePublicBaseUri(options.PublicBaseUrl);
         _presignClient = _publicBaseUri == null
@@ -445,8 +442,7 @@ public class S3OssService : IImageObjectStore, IDisposable
 
 public class OssOptions
 {
-    public string InternalEndpoint { get; set; } = "localhost:8333";
-    public bool InternalSecure { get; set; }
+    public string InternalEndpoint { get; set; } = "http://localhost:8333";
     public string AccessKey { get; set; } = "seaweedfs_admin";
     public string SecretKey { get; set; } = "seaweedfs_admin";
     public string BucketName { get; set; } = "ruoyu-study";

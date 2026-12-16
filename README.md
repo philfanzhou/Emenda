@@ -32,7 +32,9 @@ with `./start.sh` (or the same environment variables):
 | `EMENDA_DB_CONNECTION` | yes | PostgreSQL connection string of a dedicated Emenda database (`ConnectionStrings__Emenda`) |
 | `EMENDA_API_KEY` | yes | Per-caller credential value (`Emenda__Security__Callers__0__ApiKey`) |
 | `EMENDA_CALLER_NAME` | no | Stable caller name for audit and the intake idempotency namespace (default `platform`) |
-| `OSS_INTERNAL_ENDPOINT` / `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` / `OSS_BUCKET_NAME` / `OSS_PUBLIC_BASE_URL` | yes | S3-compatible object storage (`Oss__*`) |
+| `OSS_INTERNAL_ENDPOINT` | yes | Internal S3 origin including the scheme, e.g. `http://seaweedfs:8333` or `https://s3.example.org`. See [upgrade instructions](docs/development/Deployment.md#upgrading-configuration). |
+| `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` / `OSS_PUBLIC_BASE_URL` | yes | S3 credentials and public URL for pre-signed links |
+| `OSS_BUCKET_NAME` | no | Private S3 bucket (default `emenda`) |
 | `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` | no | Identity provider and registered callbacks for the admin console (`Emenda__Admin__Oidc__*`) |
 | `EMENDA_ADMIN_OIDC_PROVIDER` / `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | All providers use standard OIDC. The optional `Standard` profile requires HTTPS. The ID-token role claim defaults to `role`. |
 
@@ -132,9 +134,9 @@ Schema v20 adds persistent AI proposals, original-question supplements and crop 
 Only current incorrect items have formal crops; originals and accepted supplements stay.
 Old geometry, checkpoints and log crop snapshots are retired irreversibly while version
 and idempotency receipts remain. Object references are fenced against physical cleanup.
-Read [extraction corrections](docs/Integration/extraction-corrections-v2.md) before deployment:
-the existing-data geometry migration requires a reviewed inventory and authorization,
-even when `CleanupLegacyObjects` is false. Shared test/production acceptance is separate
+Cleanup skips objects marked `legacy=true`. Explicit job deletion or revision can still
+retire objects after reference checks. The [existing-data geometry migration](docs/Integration/extraction-corrections-v2.md)
+requires a reviewed inventory and authorization. Shared test/production acceptance is separate
 from a successful build.
 
 ### Database schema v19
