@@ -31,6 +31,13 @@ test('setup copies only the public origin and works without clipboard access', a
   assert.equal(await page.evaluate(() => getSelection().toString()), message);
   await page.goto('http://mcp.example.test/setup');
   assert.equal(await page.locator('#copy').isVisible(), false);
+  await page.goto('https://user:private@mcp.example.test/setup');
+  // Chromium may strip credentials before the page sees the URL.
+  assert.doesNotMatch(await page.locator('#prompt').textContent(), /user|private/);
+  if (await button.isVisible()) {
+    await button.click();
+    assert.equal(await page.evaluate(() => window.copied), message.replace(':8443', ''));
+  }
   await page.goto('http://127.0.0.1:5007/setup');
   await button.click();
   assert.match(await page.evaluate(() => window.copied), /http:\/\/127\.0\.0\.1:5007\/setup /);
