@@ -49,6 +49,13 @@ reject OSS_INTERNAL_ENDPOINT=s3:8333 OSS_INTERNAL_SECURE=true
 reject OSS_INTERNAL_ENDPOINT=ftp://s3:8333
 reject fail=preflight
 reject fail=create
+deploy EMENDA_ADMIN_AUTHORITY=http://identity.local EMENDA_ADMIN_CLIENT_ID=fixture \
+    EMENDA_ADMIN_CLIENT_SECRET=fixture EMENDA_ADMIN_REDIRECT_URI=http://console.local:5007/admin/auth/oidc/callback \
+    EMENDA_ADMIN_OIDC_PROVIDER=Standard EMENDA_ADMIN_OIDC_ROLE_CLAIM=roles
+if grep -q 'Emenda__Admin__Oidc__Provider' "$log"; then exit 1; fi
+grep -q '^run .*Emenda__Admin__Oidc__Authority=http://identity.local ' "$log"
+grep -q '^create .*Emenda__Admin__Oidc__RoleClaim=roles ' "$log"
+grep -q '^create .*Emenda__Admin__Oidc__RedirectUri=http://console.local:5007/admin/auth/oidc/callback ' "$log"
 deploy previous_id= EMENDA_LOG_MAX_SIZE=99m EMENDA_LOG_MAX_FILE=8
 grep -q '^create .*--log-opt max-size=20m --log-opt max-file=3 ' "$log"
 grep -q '^create .*Oss__InternalEndpoint=http://s3:8333 ' "$log"

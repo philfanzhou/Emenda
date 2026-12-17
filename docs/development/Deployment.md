@@ -51,6 +51,7 @@ Remove obsolete keys from the environment and appsettings before deploying. Revi
 | `Emenda:Extraction:CleanupLegacyObjects` | Cleanup skips rows marked `legacy=true`. Explicit job deletion, revisions and orientation repairs can still retire specific objects after reference checks. |
 | `Emenda:SharedOriginals:Enabled` | Only explicitly listed students enroll. Remove the list to stop new enrollment, retaining credentials for existing jobs. |
 | `Emenda:Security:AllowAnonymous` | Use a caller key even in local development. Health, root and contract endpoints remain public. |
+| `Emenda:Admin:Oidc:Provider` | Remove `EMENDA_ADMIN_OIDC_PROVIDER` from launch environments. Emenda ignores the former `Standard` and `SignaCore` values. Deployments that relied on `Standard` to enforce HTTPS should verify both `Authority` and `RedirectUri` use `https://`. Existing LAN HTTP URLs can stay unchanged. See [admin console configuration](AdminConsole.md). |
 | `Emenda:Admin:Oidc:PostLogoutRedirectUri` | Register `/admin/auth/oidc/logout/return` on the same origin as the login callback with the identity provider. Emenda derives the URL. |
 | `Emenda:Extraction:AutoOrientPages` | Automatic orientation checks run for extractions, supplements and revisions. Check Tesseract availability and image retention before upgrading from an explicit opt-out. |
 | `Emenda:ImageVariants:Enabled` and `BatchSize` | The worker runs in batches of eight. Check the backlog and storage capacity if it was paused. |

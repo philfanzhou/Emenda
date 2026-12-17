@@ -136,7 +136,6 @@ runtime=(
   -e Emenda__Admin__StudentDirectory__ApiKey="${EMENDA_STUDIA_ADMIN_DIRECTORY_KEY:-}"
   -e Emenda__Admin__RequiredRole="${EMENDA_ADMIN_REQUIRED_ROLE:-admin}"
   -e Emenda__Admin__Oidc__Authority="${EMENDA_ADMIN_AUTHORITY:-}"
-  -e Emenda__Admin__Oidc__Provider="${EMENDA_ADMIN_OIDC_PROVIDER:-}"
   -e Emenda__Admin__Oidc__RoleClaim="${EMENDA_ADMIN_OIDC_ROLE_CLAIM:-role}"
   -e Emenda__Admin__Oidc__ClientId="${EMENDA_ADMIN_CLIENT_ID:-}"
   -e Emenda__Admin__Oidc__ClientSecret="${EMENDA_ADMIN_CLIENT_SECRET:-}"

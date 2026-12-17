@@ -5,21 +5,24 @@ using System.Text;
 using System.Text.Json;
 using Emenda.Database;
 using Emenda.Database.Entities;
+using Emenda.Host.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.Net.Http.Headers;
 
 namespace Emenda.Service.Tests;
 
 public sealed partial class AdminConsoleEndpointTests
 {
     [Fact]
-    public async Task StandardProvider_AdmitsNewSessionAtCapacityAndKeepsRemovedTicketRevoked()
+    public async Task SessionStoreAdmitsNewSessionAtCapacityAndKeepsRemovedTicketRevoked()
     {
         using var factory = new AdminConsoleWebApplicationFactory(true);
         var store = factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
@@ -56,15 +59,33 @@ public sealed partial class AdminConsoleEndpointTests
         Assert.Equal("/admin?authError=identityUnavailable", response.Headers.Location?.OriginalString);
     }
 
+    [Fact]
+    public void ObsoleteProviderDoesNotOverrideLanUrlsOrBypassCallbackValidation()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Emenda:Admin:Oidc:Provider"] = "Standard";
+        config["Emenda:Admin:Oidc:Authority"] = "http://identity.local:5002";
+        config["Emenda:Admin:Oidc:ClientId"] = "console";
+        config["Emenda:Admin:Oidc:ClientSecret"] = "fixture";
+        config["Emenda:Admin:Oidc:RedirectUri"] = "http://console.local:5007/admin/auth/oidc/callback";
+
+        var settings = AdminConsoleSettings.Read(config);
+        Assert.True(settings.Available);
+        Assert.Equal("http://console.local:5007/admin/auth/oidc/logout/return", settings.PostLogoutRedirectUri);
+
+        config["Emenda:Admin:Oidc:RedirectUri"] = "http://console.local:5007/other";
+        Assert.Throws<InvalidOperationException>(() => AdminConsoleSettings.Read(config));
+    }
+
     [Theory]
-    [InlineData("admin", null, false)]
-    [InlineData("student", null, false)]
-    [InlineData("admin", "Standard", false)]
-    [InlineData("admin", "SignaCore", true)]
-    public async Task StandardProvider_CodeFlowGatesRegistryAndProtectsDeletion(string role, string? providerName, bool useHttp)
+    [InlineData("admin", false)]
+    [InlineData("student", false)]
+    [InlineData("admin", true)]
+    [InlineData("student", true)]
+    public async Task OidcCodeFlowGatesRegistryAndProtectsDeletion(string role, bool useHttp)
     {
         using var provider = new TestOidcProvider(role, useHttp);
-        using var factory = new AdminConsoleWebApplicationFactory(true, backchannel: provider, providerName: providerName);
+        using var factory = new AdminConsoleWebApplicationFactory(true, backchannel: provider);
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri(provider.CallbackOrigin), AllowAutoRedirect = false
@@ -89,6 +110,9 @@ public sealed partial class AdminConsoleEndpointTests
             return;
         }
         Assert.Equal("/admin/mistakes", callback.Headers.Location?.OriginalString);
+        var session = callback.Headers.GetValues("Set-Cookie").Select(value => SetCookieHeaderValue.Parse(value))
+            .Single(cookie => cookie.Name.Value == AdminConsoleConstants.SessionCookie);
+        Assert.Equal(!useHttp, session.Secure);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(auth + "/session")).StatusCode);
         var item = new MistakeItemEntity { StudentId = "student-a", SourceUploadId = "upload-a", SourceRegions = [new() {SourceImagePath = "mistakes/legacy/question.jpg"}] };
         using (var scope = factory.Services.CreateScope())

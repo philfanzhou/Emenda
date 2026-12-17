@@ -26,7 +26,6 @@ wired through `start.sh`):
 
 | Key | Required | Purpose |
 |---|---|---|
-| `Emenda:Admin:Oidc:Provider` | no | Optional transport profile. `Standard` requires HTTPS. Existing unset and `SignaCore` configurations also support operator-configured trusted-LAN HTTP. All use the same OIDC handler. |
 | `Emenda:Admin:Oidc:RoleClaim` | no | ID-token role claim name, such as `role` (default) or `roles`. |
 | `Emenda:Admin:Oidc:Authority` | yes | Provider issuer URL, including its tenant or realm path where applicable |
 | `Emenda:Admin:Oidc:ClientId` | yes | Confidential web application's registered client ID |
@@ -34,6 +33,11 @@ wired through `start.sh`):
 | `Emenda:Admin:Oidc:RedirectUri` | yes | Exact callback, `<origin>/admin/auth/oidc/callback` |
 | `Emenda:Admin:RequiredRole` | no | Case-sensitive ID-token role value. Defaults to `admin`. |
 | `Emenda:Security:DynamicCallers:Path` | no | Dynamic caller file path (the official image sets `/app/data/emenda-callers.json`) |
+
+Emenda accepts HTTP and HTTPS URLs. `Authority` determines whether discovery requires
+HTTPS. `RedirectUri` determines the `Secure` flag on the session, correlation and nonce
+cookies. Existing trusted LAN installations can keep their HTTP URLs. HTTP traffic is
+unencrypted, so use HTTPS outside a trusted network.
 
 Register `<origin>/admin/auth/oidc/logout/return` at the provider. Emenda derives it from
 the configured callback origin, including any non-default port. `start.sh` rejects incomplete
@@ -45,7 +49,7 @@ fixed 503.
 
 Register a confidential web client with authorization code,
 PKCE S256, and the `openid profile` scopes. Configure its issuer, client ID and
-secret. Register both HTTPS callback URLs from the table. Configure the provider
+secret. Register the exact login and logout URLs, including scheme and port. Configure the provider
 to emit the required administrator role in the signed ID token for this client.
 Set `EMENDA_ADMIN_OIDC_ROLE_CLAIM=roles` if the issuer emits a `roles` array.
 When terminating HTTPS at a reverse proxy with `start.sh`, set
@@ -65,7 +69,7 @@ Register in this order (see the [SignaCore hosted-login guide]):
 1. Create a **Confidential** application (`POST /api/admin/apps`); keep the
    one-time secret.
 2. Set the application's access-token audience mode to `PerApplication`.
-3. Register the exact `Redirect` and `PostLogout` URLs in the configuration table.
+3. Register `RedirectUri` and the derived logout return URL.
 4. Enable the authorization code flow and grant `openid profile`.
 5. Verify the required role in this client's signed ID token. SignaCore includes
    `role=admin` for a bootstrap administrator signing in with a password.
@@ -229,8 +233,7 @@ initiating browser lands on
 returns `200 {"outcome":"local_only","logoutUrl":null}`.
 
 The extraction workspace generates UUID v4 request keys with
-`crypto.getRandomValues`, which also works in the documented trusted-LAN HTTP
-deployment profile. No insecure random source is used.
+`crypto.getRandomValues`, which also works over HTTP on a trusted LAN. No insecure random source is used.
 
 
 ## Testing

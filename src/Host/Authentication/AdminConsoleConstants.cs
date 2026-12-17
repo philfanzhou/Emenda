@@ -74,15 +74,6 @@ public sealed record AdminConsoleSettings(
         var postLogout = redirectUri.GetLeftPart(UriPartial.Authority) + AdminConsoleConstants.LogoutReturnPath;
         if (postLogout.Length > MaxRedirectUriLength)
             throw new InvalidOperationException("Emenda:Admin:Oidc:RedirectUri produces an oversized logout callback.");
-        var requireHttps = configuration["Emenda:Admin:Oidc:Provider"]?.ToLowerInvariant() switch
-        {
-            null or "" or "signacore" => false,
-            "standard" => true,
-            _ => throw new InvalidOperationException("Emenda:Admin:Oidc:Provider must be Standard or SignaCore.")
-        };
-        if (requireHttps && (!authority.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || redirectUri.Scheme != Uri.UriSchemeHttps))
-            throw new InvalidOperationException("Standard OIDC requires HTTPS authority and callback URLs.");
         return new AdminConsoleSettings(
             true,
             authority,

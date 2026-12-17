@@ -36,10 +36,13 @@ with `./start.sh` (or the same environment variables):
 | `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` / `OSS_PUBLIC_BASE_URL` | yes | S3 credentials and public URL for pre-signed links |
 | `OSS_BUCKET_NAME` | no | Private S3 bucket (default `emenda`) |
 | `EMENDA_ADMIN_AUTHORITY` / `EMENDA_ADMIN_CLIENT_ID` / `EMENDA_ADMIN_CLIENT_SECRET` / `EMENDA_ADMIN_REDIRECT_URI` | no | Identity provider and registered callbacks for the admin console (`Emenda__Admin__Oidc__*`) |
-| `EMENDA_ADMIN_OIDC_PROVIDER` / `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | All providers use standard OIDC. The optional `Standard` profile requires HTTPS. The ID-token role claim defaults to `role`. |
+| `EMENDA_ADMIN_OIDC_ROLE_CLAIM` | no | ID-token role claim name, default `role`. |
 
 The **admin console** at `GET /admin` lists upload jobs and mistakes, supports exact
-student ID filters, detail and deletion, and manages caller credentials. Before a **new installation**, explicitly initialize the
+student ID filters, detail and deletion, and manages caller credentials. OIDC uses the
+configured issuer and callback URLs directly. Trusted LAN deployments can keep their HTTP URLs.
+
+Before a **new installation**, explicitly initialize the
 persistent caller file with `./start.sh --init-callers` using the same image/data mount as
 the service, then run `./start.sh`. Initialization never overwrites an existing file.
 Missing or invalid configured credential state fails closed with HTTP 503; restore lost
