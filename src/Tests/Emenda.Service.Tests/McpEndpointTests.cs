@@ -15,6 +15,32 @@ namespace Emenda.Service.Tests;
 public sealed partial class AdminConsoleEndpointTests
 {
     [Fact]
+    public async Task RemoteMcpKeysWithIdenticalLabelsCanBeRevokedIndependently()
+    {
+        using var factory = new AdminConsoleWebApplicationFactory(true);
+        using var admin = factory.CreateClient();
+        await AuthenticateWithCsrfAsync(factory, admin);
+        const string keys = "/admin/api/mcp-keys";
+        async Task<Guid> IssueAsync()
+        {
+            using var issued = await admin.PostAsJsonAsync(keys, new { caller = CallerName, studentId = "student-a", label = "WorkBuddy" });
+            issued.EnsureSuccessStatusCode();
+            return (await issued.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+        }
+
+        var oldId = await IssueAsync();
+        var newId = await IssueAsync();
+        Assert.NotEqual(oldId, newId);
+        var before = await admin.GetStringAsync("/admin/api/callers");
+        Assert.Contains(oldId.ToString(), before);
+        Assert.Contains(newId.ToString(), before);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"{keys}/{oldId}")).StatusCode);
+        var after = await admin.GetStringAsync("/admin/api/callers");
+        Assert.DoesNotContain(oldId.ToString(), after);
+        Assert.Contains(newId.ToString(), after);
+    }
+
+    [Fact]
     public async Task RemoteMcpRequiresItsOwnCredentialAndRestrictsEveryToolToTheGrant()
     {
         using var factory = new AdminConsoleWebApplicationFactory(true);

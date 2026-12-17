@@ -235,9 +235,10 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     for (const key of c.mcpKeys) {
       const row = element('div', '');
       const info = element('span', key.label);
-      info.append(element('div', '学生 ' + key.studentId + ' · ' + new Date(key.createdAt).toLocaleDateString(), 'muted'));
+      info.append(element('div', '学生 ' + key.studentId + ' · ' + new Date(key.createdAt).toLocaleString('zh-CN', {hour12:false}), 'muted'));
+      info.append(element('div', '编号 ' + key.id, 'muted'));
       row.append(info, action('撤销', async () => {
-        if (!confirm('撤销 ' + key.label + ' 的只读密钥？')) return;
+        if (!confirm('撤销 ' + key.label + ' 的只读密钥？\n学生 ' + key.studentId + '\n编号 ' + key.id)) return;
         await withCsrf('DELETE', '/admin/api/mcp-keys/' + key.id);
         dialog.close(); await reload();
       }));
@@ -254,7 +255,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       try {
         const result = await withCsrf('POST', '/admin/api/mcp-keys', {caller:c.name, studentId, label});
         dialog.close();
-        showKey('MCP 只读密钥 · 仅显示一次', result.data.token);
+        showKey('MCP 只读密钥 · 仅显示一次 · 编号 ' + result.data.id, result.data.token);
         await reload();
       } catch (error) { if (error.message !== 'unauthenticated') alert(error.message); }
       finally { $('issueMcp').disabled = !c.enabled; }
