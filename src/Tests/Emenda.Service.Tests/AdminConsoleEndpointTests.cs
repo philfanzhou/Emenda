@@ -366,7 +366,6 @@ public sealed partial class AdminConsoleEndpointTests
         "Emenda__Security__Callers__0__ApiKey",
         "Emenda__Security__DynamicCallers__Path",
         "Emenda__Admin__Oidc__Authority",
-        "Emenda__Admin__Oidc__Provider",
         "Emenda__Admin__Oidc__ClientId",
         "Emenda__Admin__Oidc__ClientSecret",
         "Emenda__Admin__Oidc__RedirectUri",
@@ -381,8 +380,7 @@ public sealed partial class AdminConsoleEndpointTests
             Path.Combine(Path.GetTempPath(), $"emenda-admin-tests-{Guid.NewGuid():N}");
 
         public AdminConsoleWebApplicationFactory(
-            bool configured = false, bool initializeStore = true, string? callerState = null, HttpMessageHandler? backchannel = null,
-            string? providerName = null)
+            bool configured = false, bool initializeStore = true, string? callerState = null, HttpMessageHandler? backchannel = null)
         {
             _configured = configured;
             _backchannel = backchannel;
@@ -397,7 +395,6 @@ public sealed partial class AdminConsoleEndpointTests
                 configured ? Path.Combine(_dataRoot, "emenda-callers.json") : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__Authority",
                 configured ? (backchannel as TestOidcProvider)?.Issuer ?? "http://127.0.0.1:5111" : null);
-            Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__Provider", providerName);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__ClientId",
                 configured ? "emenda-admin-console-tests" : null);
             Environment.SetEnvironmentVariable("Emenda__Admin__Oidc__ClientSecret",
