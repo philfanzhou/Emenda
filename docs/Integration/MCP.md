@@ -54,7 +54,16 @@ location / { return 404; }
 - 客户端实际发现三个工具并成功调用 `mistake_summary`，零条也算成功。若必须新开对话或重启，记录该步骤，不能将保存配置视为验证通过。
 - 撤销测试密钥，再发起新请求应返回 401。
 
-自动化覆盖范围包括 `RemoteMcpSetupTests` 的公开页面边界和 `McpPostgresTests` 的模板联调。后者从实际 Host 读取模板，使用 MCP SDK 连接临时测试库，不读写 WorkBuddy 配置。在具备 `playwright-core` 和 Chromium 的环境运行 `node --test script/verification/mcp-setup.cjs` 检查复制、地址处理和窄屏布局。
+自动化覆盖范围包括 `RemoteMcpSetupTests` 的公开页面边界、`RemoteMcp` 管理端测试的密钥授权与撤销，以及 `McpPostgresTests` 的真实 Host 模板联调。模板联调用合成数据检查三个工具、匿名和业务密钥拒绝、浏览器 Origin 拒绝、学生与审核状态隔离，以及没有可见错题时的成功空结果；不读写 WorkBuddy 配置。
+
+在已配置专用测试库的环境中，可运行以下针对性检查。`MISTAKE_MIGRATION_TEST_CONNECTION` 必须指向允许创建、删除临时数据库的专用 PostgreSQL 15 实例，不得使用业务数据库。
+
+```bash
+dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj -c Release \
+  --filter "FullyQualifiedName~RemoteMcp|FullyQualifiedName~McpPostgresTests"
+```
+
+浏览器脚本尚未纳入 CI。在已具备 `playwright-core` 和 Chromium 的环境运行 `node --test script/verification/mcp-setup.cjs`，可检查复制、地址处理和窄屏布局；它直接加载 HTML，不验证实际 Host 的安全响应头，也不等于真实 WorkBuddy 接入验收。
 
 ## 管理员手动配置参考
 

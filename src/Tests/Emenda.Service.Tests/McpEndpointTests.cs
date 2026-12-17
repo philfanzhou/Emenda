@@ -20,24 +20,39 @@ public sealed partial class AdminConsoleEndpointTests
         using var factory = new AdminConsoleWebApplicationFactory(true);
         using var admin = factory.CreateClient();
         await AuthenticateWithCsrfAsync(factory, admin);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
         const string keys = "/admin/api/mcp-keys";
-        async Task<Guid> IssueAsync()
+        async Task<(Guid Id, string Token)> IssueAsync()
         {
-            using var issued = await admin.PostAsJsonAsync(keys, new { caller = CallerName, studentId = "student-a", label = "WorkBuddy" });
+            using var issued = await admin.PostAsJsonAsync(keys, new { caller = CallerName, studentId = "student-a", label = "WorkBuddy" }, ct);
             issued.EnsureSuccessStatusCode();
-            return (await issued.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+            var data = (await issued.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("data");
+            return (data.GetProperty("id").GetGuid(), data.GetProperty("token").GetString()!);
         }
 
-        var oldId = await IssueAsync();
-        var newId = await IssueAsync();
-        Assert.NotEqual(oldId, newId);
-        var before = await admin.GetStringAsync("/admin/api/callers");
-        Assert.Contains(oldId.ToString(), before);
-        Assert.Contains(newId.ToString(), before);
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"{keys}/{oldId}")).StatusCode);
-        var after = await admin.GetStringAsync("/admin/api/callers");
-        Assert.DoesNotContain(oldId.ToString(), after);
-        Assert.Contains(newId.ToString(), after);
+        var oldKey = await IssueAsync();
+        var newKey = await IssueAsync();
+        Assert.NotEqual(oldKey.Id, newKey.Id);
+        var before = await admin.GetStringAsync("/admin/api/callers", ct);
+        Assert.Contains(oldKey.Id.ToString(), before);
+        Assert.Contains(newKey.Id.ToString(), before);
+        using var agent = factory.CreateClient();
+        var options = await RemoteMcpSetupTests.ReadOptionsAsync(agent, new Uri(agent.BaseAddress!, "/setup"), newKey.Token, ct);
+        await using var client = await McpClient.CreateAsync(new HttpClientTransport(options, agent), cancellationToken: ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"{keys}/{oldKey.Id}", ct)).StatusCode);
+        var after = await admin.GetStringAsync("/admin/api/callers", ct);
+        Assert.DoesNotContain(oldKey.Id.ToString(), after);
+        Assert.Contains(newKey.Id.ToString(), after);
+        using var revoked = factory.CreateClient();
+        revoked.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldKey.Token);
+        using var rejected = await revoked.PostAsJsonAsync("/mcp", new { }, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        var result = await client.CallToolAsync("mistake_summary", cancellationToken: ct);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.False(result.IsError is true, text);
+        Assert.Equal(0, JsonSerializer.Deserialize<JsonElement>(text).GetProperty("total").GetInt32());
     }
 
     [Fact]
