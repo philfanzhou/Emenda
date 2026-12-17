@@ -211,6 +211,8 @@ operations access.
 
 Open **MCP 密钥** for an enabled caller. Confirm the exact student ID and label before
 issuing a key. Copy it immediately. The console can revoke this key independently.
+Share the public `/setup` link separately from the key. Never include a credential in
+the link or a chat message. The public page cannot issue, accept or recover a key.
 The [MCP integration guide](../Integration/MCP.md) covers access scope and client setup.
 
 | Action | Endpoint | Result |

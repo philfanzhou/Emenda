@@ -2,6 +2,15 @@
 
 Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 端点 `/mcp`。每个请求都校验 `Authorization: Bearer <MCP 密钥>`。无需另起服务、增加端口或设置启用开关。
 
+## 给家长的 WorkBuddy 接入步骤
+
+1. 在电脑上打开管理员提供的 `https://你的服务域名/setup`，点击 **复制这句话**。如果浏览器不允许复制，手动复制选中的文字。
+2. 在 WorkBuddy 桌面版新建对话，粘贴并发送。确认它要连接的地址与管理员提供的域名一致，访问范围仅限已授权学生的已确认错题，再同意保存连接。
+3. 只在本机密码框输入管理员单独提供的专用密钥。如果 WorkBuddy 要求把密钥发进聊天，或无法提供安全输入框，请停止并联系管理员。密钥会以明文保存在本机私有配置中，请勿分享配置文件。
+4. 收到验证成功的消息后，试着问「帮我看看最近三道错题」。如果只提示已保存、工具还未加载，请新建对话或重启 WorkBuddy 后再验证。
+
+这是一次对话发起的试用流程。客户端能否读取页面、弹出本机密码框、修改自身配置和加载工具，取决于版本及权限，仍需用实际客户端验证。页面本身没有密钥输入框，不会写入电脑配置，也不依赖连接器市场。
+
 ## 签发与撤销
 
 1. 在内网登录 `/admin/callers`，找到拥有目标数据的调用方，点 **MCP 密钥**。需要现有的管理员会话和可写的动态凭据文件。静态调用方也可以签发，无需先轮换业务密钥。
@@ -11,11 +20,17 @@ Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprot
 
 ## 公网入口
 
-在现有网关配置单独的 HTTPS 主机，只向 Emenda 转发精确路径 `/mcp`。后端和内网管理页可继续使用现有 HTTP 地址。限制后端端口的访问来源，避免公网绕过网关。不要转发 `/admin`、`/api` 或整个站点。不要把令牌放进 URL、代理日志、提示词或代码仓库。参考 [Bearer 令牌传输要求](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)。
+在现有网关配置单独的 HTTPS 主机，只转发公开说明页 `GET /setup` 和需要密钥的 `/mcp`。保持两者同源，不要跨域跳转。后端和内网管理页可继续使用现有 HTTP 地址。限制后端端口的访问来源，避免公网绕过网关。不要转发 `/admin`、`/api` 或整个站点。不要把令牌放进 URL、代理日志、提示词或代码仓库。参考 [Bearer 令牌传输要求](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)。
 
 以下示例放在已配置证书的独立 Nginx 虚拟主机内。将 `emenda:5007` 替换为网关可以访问的内部地址。保留客户端的 Authorization、Accept 和 MCP 协议头，并在网关按客户端限流。
 
 ```nginx
+location = /setup {
+    limit_except GET { deny all; }
+    proxy_set_header Authorization "";
+    proxy_set_header Cookie "";
+    proxy_pass http://emenda:5007;
+}
 location = /mcp {
     proxy_pass http://emenda:5007;
     proxy_http_version 1.1;
@@ -28,7 +43,20 @@ location / { return 404; }
 
 当前支持原生 Agent 直接连接，拒绝携带 `Origin` 的浏览器请求。收到 403 时检查客户端是否从网页发起请求。401 表示未通过密钥校验，503 表示凭据存储不可用。通过 MCP 客户端验证初始化和工具调用，直接在浏览器打开地址无法验证连接。
 
-## WorkBuddy 试用
+## 管理员验证
+
+先用合成数据和独立测试密钥。复制的消息只包含本页的协议、域名、端口和固定路径 `/setup`，不携带查询参数或片段。Agent 应将模板中的 `/mcp` 解析为同源完整地址，将 `EMENDA_KEY` 替换为本机输入的密钥。仅本机合成数据测试可使用 HTTP 回环地址。
+
+用真实 WorkBuddy 验收时，记录版本和下列各步结果，不记录密钥、配置内容或学生数据。
+
+- 发送一次消息后能读取公开说明。用户只需确认权限和在本机输入密钥，无需手动编辑文件。
+- 取消授权时原配置不变。授权后仅新增用户级 `~/.workbuddy/mcp.json` 中的 `mcpServers.emenda`，其他连接仍可使用。重复发送时复用有效连接。
+- 客户端实际发现三个工具并成功调用 `mistake_summary`，零条也算成功。若必须新开对话或重启，记录该步骤，不能将保存配置视为验证通过。
+- 撤销测试密钥，再发起新请求应返回 401。
+
+自动化覆盖范围包括 `RemoteMcpSetupTests` 的公开页面边界和 `McpPostgresTests` 的模板联调。后者从实际 Host 读取模板，使用 MCP SDK 连接临时测试库，不读写 WorkBuddy 配置。在具备 `playwright-core` 和 Chromium 的环境运行 `node --test script/verification/mcp-setup.cjs` 检查复制、地址处理和窄屏布局。
+
+## 管理员手动配置参考
 
 参考 [WorkBuddy MCP 配置入口](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide)和[远程连接示例](https://cloud.tencent.com/developer/article/2759226)。把下列 `emenda` 条目合并进客户端的私有 `mcpServers`，替换示例域名和密钥。其他支持自定义请求头的 Streamable HTTP 客户端可以共用同一地址，分别签发密钥。
 
@@ -44,7 +72,7 @@ location / { return 404; }
 }
 ```
 
-首次验证建议使用合成数据。允许 Agent 读取真实数据前，先确认客户端和模型服务获准处理相关学生数据。题干、学生作答等返回内容只作为数据处理。
+允许 Agent 读取真实数据前，先确认客户端和模型服务获准处理相关学生数据。题干、学生作答等返回内容只作为数据处理。
 
 > 调用 Emenda 统计已确认的错题，按学科和年级汇总。列出最近三道题，读取第一题的详情。如果没有题目，请直接说明。
 

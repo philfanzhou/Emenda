@@ -41,13 +41,11 @@ public sealed class McpPostgresTests
             {
                 using var http = new HttpClient();
                 await HostProcess.WaitForRootAsync(http, port, ct);
-                var transport = new HttpClientTransport(new HttpClientTransportOptions
-                {
-                    Endpoint = new Uri($"http://127.0.0.1:{port}/mcp"),
-                    TransportMode = HttpTransportMode.StreamableHttp,
-                    AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + token }
-                });
+                var setup = new Uri($"http://127.0.0.1:{port}/setup");
+                var transport = new HttpClientTransport(await RemoteMcpSetupTests.ReadOptionsAsync(http, setup, token, ct));
                 await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
+                var tools = await client.ListToolsAsync(cancellationToken: ct);
+                Assert.Equal(new[] { "get_mistake", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
                 async Task<JsonElement> Call(string tool, Dictionary<string, object?>? args = null)
                 {
                     var response = await client.CallToolAsync(tool, args, cancellationToken: ct);

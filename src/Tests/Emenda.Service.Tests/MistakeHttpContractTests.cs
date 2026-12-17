@@ -87,8 +87,12 @@ public sealed class MistakeHttpContractTests
         foreach (var other in endpoints.Where(endpoint => !IsBusiness(endpoint.RoutePattern.RawText!)))
         {
             var path = other.RoutePattern.RawText!;
-            // The published v15 REST artifact predates MCP. Only the exact transport
-            // endpoint belongs to the separate MCP contract, with mandatory key checks.
+            // The published v15 REST artifact predates the MCP guide and transport.
+            if (path == "/setup")
+            {
+                other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().Equal("GET");
+                continue;
+            }
             if (path is "/mcp" or "/mcp/")
             {
                 other.Metadata.GetMetadata<McpAccessRequired>().Should().NotBeNull();
