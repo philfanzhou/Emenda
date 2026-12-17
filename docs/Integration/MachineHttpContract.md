@@ -8,7 +8,7 @@ v6 is the standalone-only surface: it removes the legacy upload/manual-add intak
 
 > The sections below were written for v3–v5 and still describe platform-era strict/resource authorization and managed-source behaviour; for v6 the published JSON is authoritative.
 
-[mistake-http-v15.json](./mistake-http-v15.json) 是当前 `/api/mistakes` 业务 wire 的唯一机器规格：OpenAPI 3.1、JSON Schema 2020-12 与显式 `x-ruoyu` 条件语义。人读文档不另建字段 catalog；旧 Portals 文档 中已标注过期的 gRPC 叙述不能用作当前 HTTP/managed 模式的 oracle。其他 namespace 由规格中的 `otherNamespaces` 单独登记；`/api/integrations/storage-audit/references` 曾属 StorageReferences v1，该端点已按 ADR-0030 第 4 步删除；不可变的 v3 规格仍登记这一 namespace，但服务不再提供它。
+[mistake-http-v15.json](./mistake-http-v15.json) 是当前 `/api/mistakes` 业务 wire 的唯一机器规格：OpenAPI 3.1、JSON Schema 2020-12 与显式 `x-ruoyu` 条件语义。人读文档不另建字段 catalog；旧 Portals 文档 中已标注过期的 gRPC 叙述不能用作当前 HTTP/managed 模式的 oracle。v15 发布时已有的其他 namespace 由规格中的 `otherNamespaces` 单独登记。新增的 [MCP 传输端点](./MCP.md) 独立于 REST 契约，路由清单仅接受精确的 `/mcp` 路径及其尾斜线形式，并检查专用密钥认证元数据。v15 已发布字节保持不变。`/api/integrations/storage-audit/references` 曾属 StorageReferences v1，该端点已按 ADR-0030 第 4 步删除；不可变的 v3 规格仍登记这一 namespace，但服务不再提供它。
 
 ## Worksheet mistake detail
 

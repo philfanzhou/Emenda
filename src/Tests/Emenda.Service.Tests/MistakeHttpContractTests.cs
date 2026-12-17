@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Emenda.Host;
+using Emenda.Host.Mcp;
 using Emenda.HttpContracts;
 
 namespace Emenda.Service.Tests;
@@ -86,6 +87,13 @@ public sealed class MistakeHttpContractTests
         foreach (var other in endpoints.Where(endpoint => !IsBusiness(endpoint.RoutePattern.RawText!)))
         {
             var path = other.RoutePattern.RawText!;
+            // The published v15 REST artifact predates MCP. Only the exact transport
+            // endpoint belongs to the separate MCP contract, with mandatory key checks.
+            if (path is "/mcp" or "/mcp/")
+            {
+                other.Metadata.GetMetadata<McpAccessRequired>().Should().NotBeNull();
+                continue;
+            }
             var namespaces = MistakeHttpContract.Definition.GetProperty("x-ruoyu")
                 .GetProperty("otherNamespaces").EnumerateObject().Select(entry => entry.Name);
             namespaces.Should().Contain(owner => BelongsToNamespace(path, owner),

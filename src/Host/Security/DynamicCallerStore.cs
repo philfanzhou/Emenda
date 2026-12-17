@@ -44,6 +44,8 @@ public sealed class DynamicCallerDocument
     [JsonRequired]
     [JsonPropertyName("callers")]
     public List<DynamicCallerEntry> Callers { get; set; } = new();
+
+    public List<McpKey> McpKeys { get; set; } = [];
 }
 
 /// <summary>
@@ -55,7 +57,7 @@ public sealed class DynamicCallerDocument
 /// The file is read once per process. Writes serialize on one async lock and
 /// publish the new cache only after an atomic temp-file move succeeds.
 /// </summary>
-public sealed class DynamicCallerStore
+public sealed partial class DynamicCallerStore
 {
     private const string TimestampFormat = "O";
     private const int MaxNameLength = 128;
@@ -190,7 +192,7 @@ public sealed class DynamicCallerStore
             entry.CanOperateExtractions = false;
             entry.ApiKey = string.Empty;
             entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString(TimestampFormat);
-            Save(next);
+            Save(next, _mcpKeys.Where(k => !string.Equals(k.Caller, name, StringComparison.OrdinalIgnoreCase)).ToList());
             return removed;
         }
         finally
@@ -218,6 +220,8 @@ public sealed class DynamicCallerStore
                 if (entry.Deleted && (document.Version != 2 || entry.Enabled || entry.ApiKey != string.Empty))
                     throw new InvalidDataException("Invalid caller deletion tombstone.");
             }
+            ValidateMcpKeys(document.McpKeys);
+            _mcpKeys = document.McpKeys;
             _cache = document.Callers;
             _loaded = true;
             _logger.LogInformation(
@@ -234,11 +238,11 @@ public sealed class DynamicCallerStore
     }
 
     /// <summary>Persists before publishing the next cache; a failed write leaves current keys unchanged.</summary>
-    private void Save(List<DynamicCallerEntry> next)
+    private void Save(List<DynamicCallerEntry> next, List<McpKey>? keys = null)
     {
         try
         {
-            var document = new DynamicCallerDocument { Callers = next };
+            var document = new DynamicCallerDocument { Callers = next, McpKeys = keys ?? _mcpKeys };
             var temp = _path + ".tmp";
             var fileOptions = new FileStreamOptions
             {
@@ -257,6 +261,7 @@ public sealed class DynamicCallerStore
             }
             File.Move(temp, _path, overwrite: true);
             _cache = next;
+            _mcpKeys = document.McpKeys;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

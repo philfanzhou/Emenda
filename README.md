@@ -49,6 +49,10 @@ Missing or invalid configured credential state fails closed with HTTP 503; resto
 state rather than bootstrapping over historical revocations. Console writes are immediate;
 direct file edits require a restart. See [Admin Console](docs/development/AdminConsole.md).
 
+[Remote MCP access](docs/Integration/MCP.md) runs at `/mcp` on the same listener.
+An administrator issues a dedicated read-only Bearer key for one caller and one student.
+Only confirmed mistakes are visible to the agent.
+
 Business requests under `/api/*` must carry `X-Emenda-Api-Key`. Health (`/health/live`,
 `/health/ready`), the contract endpoint (`/contracts/*`) and the root endpoint stay
 anonymous. Callers own student authorization; API keys identify trusted backends, not

@@ -14,6 +14,7 @@ using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Health;
 using Emenda.Host;
 using Emenda.Host.Admin;
+using Emenda.Host.Mcp;
 using Emenda.Host.Authentication;
 using Emenda.Host.Security;
 using Emenda.Service;
@@ -37,6 +38,10 @@ builder.Host.UseSerilog((_, _, logger) => logger
     .WriteTo.Console());
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddMcpServer()
+    .WithHttpTransport(options => options.Stateless = true)
+    .WithTools<MistakeTools>();
 // Admin console (OpenID Connect + caller management). Registers
 // the OIDC slice only when Emenda:Admin:Oidc is fully configured; a missing
 // configuration leaves the public API running and the console answers 503.
@@ -247,6 +252,7 @@ if (args.FirstOrDefault() == "orient-extraction")
 // Product callers present a per-caller credential; health, contract and
 // root endpoints stay anonymous.
 app.UseMiddleware<ProductCallerAuthenticationMiddleware>();
+app.UseMiddleware<McpAccessMiddleware>();
 // Admin console session boundary (fixed 401/403 before the console API).
 app.UseMiddleware<AdminConsoleSessionMiddleware>();
 app.Use(async (http, next) =>
@@ -269,6 +275,7 @@ app.Use(async (http, next) =>
             message = "题图已退役，请重新读取当前错题。" }, http.RequestAborted);
     }
 });
+app.MapMcp("/mcp").WithMetadata(new McpAccessRequired());
 app.MapMistakeHttpEndpoints();
 // Admin console page, hosted-login protocol endpoints and the caller management API.
 app.MapAdminConsole();

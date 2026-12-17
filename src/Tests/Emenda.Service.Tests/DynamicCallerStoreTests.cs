@@ -303,6 +303,38 @@ public sealed class DynamicCallerStoreTests : IDisposable
             (await registry.MatchAsync("ops-key")).Should().Be(new CallerAuthenticationMatch("ops-agent", originallyGranted));
     }
 
+    [Fact]
+    public async Task McpKeysSurviveNormalEditsAndAreRevokedWhenTheirCallerIsDeleted()
+    {
+        await BootstrapAsync();
+        var store = CreateStore();
+        await store.UpsertAsync("platform", "original", "admin", "");
+        var (first, _) = await store.IssueMcpKeyAsync("platform", "one", "agent", "admin", default);
+        var (other, _) = await store.IssueMcpKeyAsync("second", "two", "agent", "admin", default);
+        await store.UpsertAsync("platform", "rotated", "admin", "");
+        await store.UpdateAsync("platform", false, null);
+        var restarted = CreateStore();
+        Assert.Equal(new[] { first, other }, await restarted.ListMcpKeysAsync(default));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            restarted.IssueMcpKeyAsync("platform", "one", "new", "admin", default));
+        await restarted.RemoveAsync("PLATFORM");
+        await restarted.UpsertAsync("platform", "replacement", "admin", "");
+        Assert.Equal(other, Assert.Single(await CreateStore().ListMcpKeysAsync(default)));
+    }
+
+    [Fact]
+    public async Task FailedMcpRevocationDoesNotPublishAnUncommittedState()
+    {
+        await BootstrapAsync();
+        var store = CreateStore();
+        var (key, _) = await store.IssueMcpKeyAsync("platform", "one", "agent", "admin", default);
+        Directory.CreateDirectory(StorePath + ".tmp");
+        await Assert.ThrowsAsync<DynamicCallerStoreUnavailableException>(() =>
+            store.RevokeMcpKeyAsync(key.Id, "admin", default));
+        Assert.Equal(key, Assert.Single(await store.ListMcpKeysAsync(default)));
+        Assert.Equal(key, Assert.Single(await CreateStore().ListMcpKeysAsync(default)));
+    }
+
     private static CallerRegistry Registry(DynamicCallerStore? store, params (string Name, string Key)[] callers)
     {
         var options = new ProductCallerAuthenticationOptions();

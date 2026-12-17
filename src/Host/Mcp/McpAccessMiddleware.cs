@@ -1,0 +1,63 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using Emenda.Host.Security;
+using Microsoft.AspNetCore.Http.Features;
+
+namespace Emenda.Host.Mcp;
+
+internal sealed class McpAccessRequired;
+
+internal sealed class McpAccessMiddleware(RequestDelegate next)
+{
+    public async Task InvokeAsync(HttpContext context, CallerRegistry registry)
+    {
+        if (context.GetEndpoint()?.Metadata.GetMetadata<McpAccessRequired>() is null)
+        {
+            await next(context);
+            return;
+        }
+
+        context.Response.Headers.CacheControl = "no-store";
+        // Native agent clients do not need browser cross-origin access.
+        if (context.Request.Headers.ContainsKey("Origin"))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        McpKey? key;
+        try { key = await AuthenticateAsync(context.Request, registry, context.RequestAborted); }
+        catch (DynamicCallerStoreUnavailableException)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        if (key is null)
+        {
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = Math.Min(limit.MaxRequestBodySize ?? long.MaxValue, 64 * 1024);
+        context.Features.Set(key);
+        await next(context);
+    }
+
+    private static async Task<McpKey?> AuthenticateAsync(HttpRequest request, CallerRegistry registry, CancellationToken ct)
+    {
+        var headers = request.Headers.Authorization;
+        if (registry.DynamicStore is not { } store || headers.Count != 1 ||
+            !AuthenticationHeaderValue.TryParse(headers[0], out var auth) ||
+            !auth.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ||
+            auth.Parameter is not { Length: 69 } token || !token.StartsWith("emcp_", StringComparison.Ordinal))
+            return null;
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        var key = (await store.ListMcpKeysAsync(ct)).SingleOrDefault(k =>
+            CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(k.Digest)));
+        if (key is null) return null;
+        var callers = await registry.ListAsync(ct);
+        return callers.Any(c => c.Enabled && c.Name == key.Caller) ? key : null;
+    }
+}
