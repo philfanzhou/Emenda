@@ -207,6 +207,23 @@ its key, rotation preserves its grant, and recreating a deleted caller starts
 without a grant. A key shared by multiple effective callers never confers
 operations access.
 
+## Remote agent access
+
+Open **MCP 密钥** for an enabled caller. Confirm the exact student ID and label before
+issuing a key. Copy it immediately. The console can revoke this key independently.
+The [MCP integration guide](../Integration/MCP.md) covers access scope and client setup.
+
+| Action | Endpoint | Result |
+|---|---|---|
+| List | `GET /admin/api/callers` | Each caller's `mcpKeys` includes ID, label, student ID and creation time. A missing dynamic store makes key management unavailable. |
+| Issue | `POST /admin/api/mcp-keys` | Submit `caller`, `studentId` and `label`. Returns `data.id` and the one-time `data.token`. |
+| Revoke | `DELETE /admin/api/mcp-keys/{id}` | Returns 204 on success. The key stops working on the next request. |
+
+Both mutations use the admin session and existing CSRF protection. The caller file stores
+only a SHA-256 digest of each random MCP key alongside its grant. Back up the entire file.
+An older build that rewrites this file may drop the `mcpKeys` collection. Reissue missing
+keys after an upgrade and reconcile revocations before restoring a backup.
+
 ## Student search in the admin workspace
 
 Set `EMENDA_STUDIA_BASE_URL` to the internal Studia HTTP(S) origin and `EMENDA_STUDIA_ADMIN_DIRECTORY_KEY` to the dedicated random secret provisioned by Studia (`STUDIA_ADMIN_DIRECTORY_EMENDA_API_KEY`). Use a 32–4096 character printable ASCII token without spaces. The corresponding settings are `Emenda:Admin:StudentDirectory:BaseUrl` and `ApiKey` under the same section. Use HTTPS on untrusted networks.

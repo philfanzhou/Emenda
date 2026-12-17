@@ -29,6 +29,13 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 | Layout detection | `EMENDA_LAYOUT_BASE_URL`, `EMENDA_LAYOUT_API_KEY`, optional `EMENDA_LAYOUT_PER_IMAGE_BUDGET_SECONDS` | `Mistake:Layout:BaseUrl`, `ApiKey`, `PerImageBudgetSeconds` |
 | Portal student assertions | `EMENDA_STUDENT_ASSERTION_ISSUER`; then `EMENDA_STUDENT_ASSERTION_AUDIENCE`, `EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE` (a PEM file; required), `EMENDA_STUDENT_ASSERTION_CALLER` (default the caller name) | `Emenda:Security:PortalStudentAssertions:0:*` ([Integration](../Integration/README.md)) |
 
+## Remote agents
+
+The integrated [MCP endpoint](../Integration/MCP.md) uses the existing HTTP listener and
+caller file. For internet access, terminate TLS at the public ingress and forward only
+the exact `/mcp` path on a dedicated hostname. Keep the admin console and product API
+on their existing private routes. No MCP process, port, startup flag or global token is needed.
+
 ## Upgrading configuration
 
 Remove obsolete keys from the environment and appsettings before deploying. Review explicit overrides first.
