@@ -230,6 +230,13 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
   function callerUrl(c) { return '/admin/api/callers/' + encodeURIComponent(c.name); }
   function openMcp(c) {
     const dialog = $('mcpDialog'), form = $('mcpForm');
+    let pending = false;
+    function setPending(value) {
+      pending = value;
+      dialog.querySelectorAll('button, input').forEach(control => { control.disabled = value; });
+      $('issueMcp').disabled = value || !c.enabled;
+    }
+    dialog.oncancel = event => { if (pending) event.preventDefault(); };
     $('mcpTitle').textContent = c.name + ' · MCP 只读密钥';
     $('mcpKeys').replaceChildren();
     for (const key of c.mcpKeys) {
@@ -238,9 +245,12 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       info.append(element('div', '学生 ' + key.studentId + ' · ' + new Date(key.createdAt).toLocaleString('zh-CN', {hour12:false}), 'muted'));
       info.append(element('div', '编号 ' + key.id, 'muted'));
       row.append(info, action('撤销', async () => {
-        if (!confirm('撤销 ' + key.label + ' 的只读密钥？\n学生 ' + key.studentId + '\n编号 ' + key.id)) return;
-        await withCsrf('DELETE', '/admin/api/mcp-keys/' + key.id);
-        dialog.close(); await reload();
+        if (pending || !confirm('撤销 ' + key.label + ' 的只读密钥？\n学生 ' + key.studentId + '\n编号 ' + key.id)) return;
+        setPending(true);
+        try {
+          await withCsrf('DELETE', '/admin/api/mcp-keys/' + key.id);
+          dialog.close(); await reload();
+        } finally { setPending(false); }
       }));
       $('mcpKeys').append(row);
     }
@@ -251,14 +261,14 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       if ($('issueMcp').disabled) return;
       const studentId = $('mcpStudent').value.trim(), label = $('mcpLabel').value.trim();
       if (!studentId || !label || !confirm('允许 ' + label + ' 读取学生 ' + studentId + ' 的已确认错题？')) return;
-      $('issueMcp').disabled = true;
+      setPending(true);
       try {
         const result = await withCsrf('POST', '/admin/api/mcp-keys', {caller:c.name, studentId, label});
         dialog.close();
         showKey('MCP 只读密钥 · 仅显示一次 · 编号 ' + result.data.id, result.data.token);
         await reload();
       } catch (error) { if (error.message !== 'unauthenticated') alert(error.message); }
-      finally { $('issueMcp').disabled = !c.enabled; }
+      finally { setPending(false); }
     };
     dialog.showModal();
   }

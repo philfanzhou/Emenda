@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Emenda.Database;
 using Emenda.Database.Entities;
 using Emenda.Domain.Models;
 using Emenda.Host.Security;
@@ -85,6 +86,28 @@ public sealed class McpPostgresTests
                 Assert.Equal(item.Id, Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
                 var detail = await Call("get_mistake", new() { ["id"] = item.Id });
                 Assert.Equal(item.Id, detail.GetProperty("id").GetGuid());
+
+                // Legacy rows have no analysis text; preview cases use the extraction writer.
+                var job = Guid.NewGuid();
+                ExtractionJobFixture.AddSucceededJob(db, job, "caller:" + HostProcess.HostCallerName);
+                item.SourceUploadId = $"extract:{job:N}";
+                foreach (var (prefixLength, suffix, previewLength, truncated) in new[]
+                {
+                    (159, "\U0001D465 tail", 159, true),
+                    (159, "\U00020000 tail", 159, true),
+                    (158, "\U0001D465 tail", 160, true),
+                    (159, "a", 160, false),
+                    (160, "tail", 160, true)
+                })
+                {
+                    var statement = new string('a', prefixLength) + suffix;
+                    MistakeSource.SetAnalysis(item, JsonSerializer.Serialize(new { statement, sourceVersion = 1 }));
+                    await db.SaveChangesAsync(ct);
+                    var preview = Assert.Single((await Call("list_mistakes")).GetProperty("items").EnumerateArray());
+                    Assert.Equal(statement[..previewLength] + (truncated ? "…" : ""), preview.GetProperty("statement").GetString());
+                    var full = await Call("get_mistake", new() { ["id"] = item.Id });
+                    Assert.Equal(statement, full.GetProperty("statement").GetString());
+                }
 
                 async Task<string> Denied(Guid id)
                 {

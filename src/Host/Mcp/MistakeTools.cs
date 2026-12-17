@@ -72,7 +72,9 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     {
         using var json = JsonDocument.Parse(content);
         var value = Text(json, "statement");
-        return value is { Length: > 160 } ? value[..160] + "…" : value;
+        if (value is not { Length: > 160 }) return value;
+        var length = char.IsSurrogatePair(value, 159) ? 159 : 160;
+        return value[..length] + "…";
     }
 
     private static string? Text(JsonDocument json, string field) =>
