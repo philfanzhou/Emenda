@@ -8,7 +8,7 @@ namespace Emenda.Host;
 
 public static partial class ExtractionEndpoints
 {
-    private sealed record WorksheetInput(Guid[] Pages);
+    private sealed record WorksheetInput(Guid[] Pages, PageReuse[]? Reuse = null);
     private sealed record Worksheet(Guid Id, DateTimeOffset CreatedAt, int PageCount, Guid? AnalysisJob,
         int? ResultTotal, int? ResultIncorrect, int? ResultUncertain);
 
@@ -56,12 +56,12 @@ public static partial class ExtractionEndpoints
             return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct), mutable: true)
                 : Error("page_not_found", 404);
         });
-        group.MapPut("/{id:guid}", async (HttpContext http, string student, Guid id, WorksheetInput input,
+        group.MapPut("/{id:guid}", async (HttpContext http, string student, Guid id, WorksheetInput input, IConfiguration config,
             MistakeDbContext db, CancellationToken ct) =>
         {
             if (id == Guid.Empty || input.Pages is not { Length: >= 1 and <= Rules.MaxSources }) throw new ExtractionException("invalid_worksheet");
             var owner = WorksheetOwner(http);
-            await ExtractionService.SaveWorksheetAsync(db, student, owner, id, input.Pages, null, ct);
+            await ExtractionService.SaveWorksheetAsync(db, student, owner, id, input.Pages, null, ct, input.Reuse, ObserveOnly(config));
             return Ok(await WorksheetAsync(db, student, owner, id, ct));
         }).WithMetadata(new RequestSizeLimitAttribute(ExamRequestBudgetBytes));
 
