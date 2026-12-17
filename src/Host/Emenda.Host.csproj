@@ -10,6 +10,7 @@
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.4.1" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
     <EmbeddedResource Include="Admin/Assets/*" />
+    <EmbeddedResource Include="Mcp/Setup.html" />
     <InternalsVisibleTo Include="Emenda.Service.Tests" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

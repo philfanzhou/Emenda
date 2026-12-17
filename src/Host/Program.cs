@@ -275,6 +275,7 @@ app.Use(async (http, next) =>
             message = "题图已退役，请重新读取当前错题。" }, http.RequestAborted);
     }
 });
+app.MapGet("/setup", McpSetupPage.Get);
 app.MapMcp("/mcp").WithMetadata(new McpAccessRequired());
 app.MapMistakeHttpEndpoints();
 // Admin console page, hosted-login protocol endpoints and the caller management API.
