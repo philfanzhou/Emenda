@@ -416,3 +416,9 @@ signs them, so the operator removes that prefix from the bucket once the archive
 Down raises `conversation_collection_retirement_irreversible`; v31 is forward-only like v26-v30. The strict classifier
 expects the conversation tables, column, default, indexes and constraints only from v18 to v30
 (`ConversationRemovalSchema.Present`). Regression coverage: `ConversationRemovalPostgresTests`.
+
+## Schema 42 — archive page uses
+
+`archive_page_use` has a primary key on `(student_id, page_id, scope)` and stores the representative archive UUID and one-based position. Scope is `exam` or `worksheet:` followed by the exact stored caller. Each transaction that saves an archive or recovers a historical upload also inserts its page uses. Analysis cleanup never removes them.
+
+`archive_page_cursor` holds one keyset cursor per archive kind until backfill completes. On startup each transaction reads at most 200 ordered archives, inserts all their positions in a single statement and advances its cursor. The first committed use wins. Overlapping pages in older archives keep all their references. The migration never reads objects, changes manifests, regenerates admission hashes or merges archives. See [rollout](../development/Deployment.md#archive-page-index).

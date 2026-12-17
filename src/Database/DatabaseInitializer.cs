@@ -62,6 +62,7 @@ public static partial class DatabaseInitializer
         FlatExamImages.MigrationId,
         ExamMistakes.MigrationId,
         StudentWorksheets.MigrationId,
+        ArchivePageUses.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -166,6 +167,7 @@ public static partial class DatabaseInitializer
     {
         var logger = loggerFactory.CreateLogger("DatabaseInitializer");
         var result = await UpgradeToTargetAsync(context, null, cancellationToken).ConfigureAwait(false);
+        await ArchivePageBackfill.RunAsync(context, logger, cancellationToken).ConfigureAwait(false);
         if (result.ArchivedRows > 0 || result.ResetImagePaths > 0)
             logger.LogWarning(
                 "Mistake legacy schema converged: {ArchivedRows} removed or rewritten rows/values archived in legacy_archive; {ResetImagePaths} invalid mistake_practice.image_paths values reset to []",
@@ -428,6 +430,7 @@ public static partial class DatabaseInitializer
         if (schema.Corrections) expectedTables.UnionWith(ExtractionCorrectionsSchema.Tables);
         if (schema.Deletion) expectedTables.Add("extraction_deletion");
         if (version >= 38) expectedTables.Add("image_location");
+        if (version >= 42) expectedTables.UnionWith(["archive_page_use", "archive_page_cursor"]);
         if (version >= 41) expectedTables.Add("student_worksheet");
         if (version >= 36) expectedTables.UnionWith(["worksheet_page", "student_exam"]);
         if (version >= 23) expectedTables.UnionWith(ImageVariantSchema.Tables);
@@ -467,6 +470,11 @@ public static partial class DatabaseInitializer
         if (version >= 35) expectedColumns.UnionWith(["extraction_job|archived_at|timestamp with time zone|Y",
             "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
+        if (version >= 42) expectedColumns.UnionWith([
+            "archive_page_use|student_id|text|N", "archive_page_use|page_id|uuid|N", "archive_page_use|scope|text|N",
+            "archive_page_use|archive_id|uuid|N", "archive_page_use|position|smallint|N",
+            "archive_page_cursor|kind|text|N", "archive_page_cursor|student_id|text|N",
+            "archive_page_cursor|caller|text|N", "archive_page_cursor|id|uuid|N"]);
         if (version >= 41) expectedColumns.UnionWith([
             "student_worksheet|student_id|text|N", "student_worksheet|caller|text|N", "student_worksheet|id|uuid|N",
             "student_worksheet|pages|uuid[]|N", "student_worksheet|admission_hash|text|N",
@@ -575,6 +583,9 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedIndexes.UnionWith(ConversationMistakeSchema.Indexes);
         if (schema.Corrections) expectedIndexes.UnionWith(ExtractionCorrectionsSchema.Indexes);
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
+        if (version >= 42) expectedIndexes.UnionWith([
+            "archive_page_use_pkey|archive_page_use|student_id,page_id,scope|U",
+            "archive_page_cursor_pkey|archive_page_cursor|kind|U"]);
         if (version >= 41) expectedIndexes.UnionWith([
             "student_worksheet_pkey|student_worksheet|student_id,caller,id|U",
             "student_worksheet_date_idx|student_worksheet|student_id,caller,created_at,id|N",
@@ -640,6 +651,9 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedConstraints.UnionWith(ConversationMistakeSchema.Constraints);
         if (schema.Corrections) expectedConstraints.UnionWith(ExtractionCorrectionsSchema.Constraints);
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
+        if (version >= 42) expectedConstraints.UnionWith([
+            "archive_page_use_pkey|p|student_id,page_id,scope|-|-|-|V",
+            "archive_page_cursor_pkey|p|kind|-|-|-|V"]);
         if (version >= 41) expectedConstraints.Add("student_worksheet_pkey|p|student_id,caller,id|-|-|-|V");
         if (version >= 40) expectedConstraints.Add("mistake_item_source_exam_fk|f|student_id,source_exam_id|student_exam|student_id,id|a|V");
         if (version >= 38) expectedConstraints.Add("image_location_pkey|p|handle|-|-|-|V");

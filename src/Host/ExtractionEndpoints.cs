@@ -76,6 +76,10 @@ public static partial class ExtractionEndpoints
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             context.HttpContext.Response.Headers.XContentTypeOptions = "nosniff";
             try { return await next(context); }
+            catch (DuplicatePagesException error)
+            {
+                return Results.Json(new { success = false, errorCode = "DUPLICATE_PAGES", matches = error.Matches }, statusCode: 409);
+            }
             catch (ExtractionException error) { return Error(error.Code, error.Status); }
             catch (JsonException) { return Error("invalid_request", 400); }
             catch (BadHttpRequestException error) { return Error("invalid_request", error.StatusCode); }

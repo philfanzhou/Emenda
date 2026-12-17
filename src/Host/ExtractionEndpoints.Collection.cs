@@ -28,7 +28,7 @@ public static partial class ExtractionEndpoints
     private const int ExamPageSize = 20;
 
     /// <summary>The request body budget of the exam save endpoint.</summary>
-    private const int ExamRequestBudgetBytes = 8192;
+    private const int ExamRequestBudgetBytes = 16384;
 
     /// <summary>The request body budget of the exam details endpoint.</summary>
     private const int ExamDetailsRequestBudgetBytes = 2048;
@@ -44,7 +44,10 @@ public static partial class ExtractionEndpoints
         public bool Valid => Score is not < 0 && MaxScore is not <= 0 && !(Score > MaxScore);
     }
 
-    private sealed record Paper(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages);
+    private sealed record Paper(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        PageReuse[]? Reuse = null);
+    private sealed record CheckPages(string Destination, string?[] Hashes);
     private sealed record ExamDetails(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore)
     {
         public string? NormalizedTitle => string.IsNullOrWhiteSpace(Title) ? null : Title.Trim();
@@ -90,6 +93,15 @@ public static partial class ExtractionEndpoints
             var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct);
             return Ok(new { imageId });
         }).WithMetadata(new RequestSizeLimitAttribute(policy.MaxUploadBytes));
+        group.MapPost("/worksheet-pages/check", async (HttpContext http, string student, CheckPages input,
+            MistakeDbContext db, IConfiguration config, CancellationToken ct) =>
+        {
+            if (input.Destination is not ("worksheet" or "exam") || input.Hashes == null)
+                throw new ExtractionException("invalid_request");
+            if (ObserveOnly(config)) return Ok(Array.Empty<PageMatch>());
+            return Ok(await ArchivePageChecks.CheckAsync(db, student, WorksheetOwner(http),
+                input.Destination == "exam", input.Hashes, ct));
+        }).WithMetadata(new RequestSizeLimitAttribute(ExamRequestBudgetBytes));
         MapWorksheets(group);
         var exams = group.MapGroup("/exams");
         exams.MapGet("", async (string student, int? page, int? subject, MistakeDbContext db, CancellationToken ct) =>
@@ -137,15 +149,16 @@ public static partial class ExtractionEndpoints
     private static async Task<Exam> ExamAsync(MistakeDbContext db, string student, Guid id, CancellationToken ct) =>
         await Exams(db, student).SingleOrDefaultAsync(e => e.Id == id, ct) ?? throw new ExtractionException("exam_not_found", 404);
 
-    private static async Task<IResult> SaveExamAsync(string student, Guid id, Paper paper, MistakeDbContext db, CancellationToken ct)
+    private static bool ObserveOnly(IConfiguration config) => config.GetValue<bool>("Emenda:DuplicatePages:ObserveOnly");
+
+    private static async Task<IResult> SaveExamAsync(HttpContext http, IConfiguration config, string student, Guid id, Paper paper, MistakeDbContext db, CancellationToken ct)
     {
         var details = new ExamDetails(paper.Title, paper.Subject, paper.ExamDate, paper.Score, paper.MaxScore);
         var title = details.NormalizedTitle;
         if (id == Guid.Empty || !details.Valid ||
             paper.Pages is not { Length: >= 1 and <= Rules.MaxWorksheetPages }) throw new ExtractionException("invalid_exam");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var pages = await ExtractionService.ResolvePagesAsync(db, student, paper.Pages, ct);
-        var hash = Payload.HashJson(paper with { Title = title });
+        var hash = Payload.HashJson(paper with { Title = title, Reuse = null });
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,pages,admission_hash)
             VALUES({student},{id},{title},{paper.Subject},{paper.ExamDate},{paper.Score},{paper.MaxScore},{paper.Pages},{hash})
@@ -154,7 +167,12 @@ public static partial class ExtractionEndpoints
         if (inserted == 0 && !await db.Database.SqlQuery<string>($"""
             SELECT admission_hash AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
             """).AnyAsync(value => value == hash, ct)) throw new ExtractionException("exam_conflict", 409);
-        if (inserted == 1) await ExtractionService.BindArchiveFilesAsync(db, student, id, pages, ct);
+        if (inserted == 1)
+        {
+            var pages = await ArchivePageChecks.ClaimAsync(db, student, WorksheetOwner(http), true, id, paper.Pages,
+                paper.Reuse, ObserveOnly(config), ct);
+            await ExtractionService.BindArchiveFilesAsync(db, student, id, pages, ct);
+        }
         await tx.CommitAsync(ct);
         return Ok(new { id });
     }
