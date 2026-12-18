@@ -33,6 +33,7 @@ public sealed class ExtractionWorkflowPostgresTests
         Assert.Equal(2, pages.Length);
         Assert.Equal("AwaitingStart", (await service.GetAsync(Caller, job.Id)).Status);
         await service.DeleteAsync(Admin, job.Id);
+        Assert.NotEmpty(await ArchivePageChecks.FindAsync(db, upload.StudentId, "caller:school", false, pages, [], default));
         Assert.Equal(upload.Images[1].Content, (await service.ReadPageAsync(upload.StudentId, pages[1], null, default)).Bytes);
     }
 

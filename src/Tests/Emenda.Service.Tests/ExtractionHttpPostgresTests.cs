@@ -197,7 +197,11 @@ public sealed class ExtractionHttpPostgresTests
         using var privateRead = await client.PostAsJsonAsync("/api/mistakes/presigned-url",
             new { objectPath = "mistakes/worksheets/example/page.jpg" });
         Assert.Equal(HttpStatusCode.Forbidden, privateRead.StatusCode);
-        var paper = new { pages = new[] { image, image } };
+        var paper = new { pages = new[] { image, normalizedId } };
+        var repeated = new { pages = new[] { image, image } };
+        var draftError = await Send(HttpMethod.Put, examPath, JsonContent.Create(repeated));
+        Assert.Equal(HttpStatusCode.Conflict, draftError.StatusCode);
+        Assert.Contains("DUPLICATE_PAGES", await draftError.Content.ReadAsStringAsync());
         var worksheets = rootPath + "/worksheets";
         var sheet = worksheets + "/" + Guid.NewGuid();
         for (var replayIndex = 0; replayIndex < 2; replayIndex++)
@@ -210,7 +214,22 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, sheet, routeClaim: examPath)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, sheet, JsonContent.Create(new { pages = new[] { image } }))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, sheet + "/pages/3")).StatusCode);
-        Assert.Equal(originalBytes, await (await Send(HttpMethod.Get, sheet + "/pages/2")).Content.ReadAsByteArrayAsync());
+        Assert.Equal(originalBytes, await (await Send(HttpMethod.Get, sheet + "/pages/1")).Content.ReadAsByteArrayAsync());
+        var check = rootPath + "/worksheet-pages/check";
+        var hashes = new string?[] { null, Payload.HashBytes(originalBytes) };
+        var found = await Data<JsonElement>(await Send(HttpMethod.Post, check, JsonContent.Create(new { destination = "exam", hashes })));
+        var match = Assert.Single(found.EnumerateArray());
+        Assert.Equal("reuse", match.GetProperty("kind").GetString());
+        Assert.Equal(2, match.GetProperty("position").GetInt32());
+        Assert.Equal(image, match.GetProperty("imageId").GetGuid());
+        var sourceArchive = match.GetProperty("archiveId").GetGuid();
+        Assert.EndsWith(sourceArchive.ToString(), sheet);
+        var conflict = await Send(HttpMethod.Put, examPath, JsonContent.Create(paper));
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        var confirmed = new { paper.pages, reuse = paper.pages.Select(imageId => new { imageId, archiveId = sourceArchive }) };
+        (await Send(HttpMethod.Put, examPath, JsonContent.Create(confirmed))).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, worksheets + "/" + Guid.NewGuid(),
+            JsonContent.Create(new { pages = paper.pages.Reverse() }))).StatusCode);
         (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, examPath, routeClaim: examPath + "/analysis")).StatusCode);
         var unclassified = await Data<JsonElement>(await Send(HttpMethod.Get, rootPath + "/exams"));
@@ -275,7 +294,12 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal("Math", source.GetProperty("title").GetString());
         var otherId = Guid.NewGuid();
         var otherPath = rootPath + "/exams/" + otherId;
-        (await Send(HttpMethod.Put, otherPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, otherPath, JsonContent.Create(paper))).StatusCode);
+        using var newPage = RasterFixture.Solid(ImageMagick.MagickColors.Blue, 200, 200);
+        using var newContent = new ByteArrayContent(newPage.ToByteArray(ImageMagick.MagickFormat.Png));
+        newContent.Headers.ContentType = new("image/png");
+        var newReceipt = await Data<JsonElement>(await Send(HttpMethod.Put, rootPath + "/worksheet-pages", newContent));
+        (await Send(HttpMethod.Put, otherPath, JsonContent.Create(new { pages = new[] { newReceipt.GetProperty("imageId").GetGuid() } }))).EnsureSuccessStatusCode();
         var otherJob = await Data<JsonElement>(await Send(HttpMethod.Post, otherPath + "/analysis"));
         Assert.NotEqual(jobId, otherJob.GetProperty("id").GetGuid());
         Assert.Equal("AwaitingStart", otherJob.GetProperty("status").GetString());
@@ -333,6 +357,22 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(JsonValueKind.Null, retained.GetProperty("analysisJob").ValueKind);
         Assert.True(retained.GetProperty("resultTotal").GetInt32() > 0);
         Assert.Equal(originalBytes, await (await Send(HttpMethod.Get, sheet + "/pages/1")).Content.ReadAsByteArrayAsync());
+
+        // Simulate a v41 exam whose original admission predates both reuse and duplicate validation.
+        var legacyId = Guid.NewGuid();
+        var legacyPages = new[] { image, image };
+        var legacyHash = Payload.HashJson(new { title = (string?)null, subject = (int?)null,
+            examDate = (DateOnly?)null, score = (decimal?)null, maxScore = (decimal?)null, pages = legacyPages });
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO student_exam(student_id,id,pages,admission_hash,title,score)
+            VALUES({student},{legacyId},{legacyPages},{legacyHash},'Existing paper',89)
+            """);
+        var legacyPath = rootPath + "/exams/" + legacyId;
+        (await Send(HttpMethod.Put, legacyPath, JsonContent.Create(repeated))).EnsureSuccessStatusCode();
+        var preserved = await Data<JsonElement>(await Send(HttpMethod.Get, legacyPath));
+        Assert.Equal("Existing paper", preserved.GetProperty("title").GetString());
+        Assert.Equal(89, preserved.GetProperty("score").GetDecimal());
+        Assert.Equal(2, preserved.GetProperty("pageCount").GetInt32());
     }
 
     [Fact]

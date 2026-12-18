@@ -158,12 +158,24 @@ Records published earlier keep their per-region `images` (with or without the #1
 
 ## Worksheet archives
 
-Schema 41 introduces `student_worksheet`. The [v24 contract](../Integration/emenda-extraction-v24.json) uses the existing signed collection routes under `/api/intake/extractions/collection/{student}`. Every request verifies caller, student, HTTP method and route.
+Schema 41 introduces `student_worksheet`. The [v25 contract](../Integration/emenda-extraction-v25.json) uses the existing signed collection routes under `/api/intake/extractions/collection/{student}`. Every request verifies caller, student, HTTP method and route.
 
 1. PUT each page to `worksheet-pages`. PUT `{"pages":[...]}` to `worksheets/{id}` with 1–30 ordered receipts and a fresh UUID. Repeating the manifest returns the same group. Changing it returns 409. Neither saving nor reading admits an extraction.
 2. GET `worksheets?page=1` for up to 20 recent groups and `hasMore`. GET `worksheets/{id}` or its one-based `pages/{position}` with the existing optional display size. The page registry and relocation worker preserve access before and after copying to private archive storage.
 3. GET `worksheets/{id}/analysis` for optional counts and a reviewable job ID. A trusted caller can POST on that path to bind a task in `AwaitingStart`. Replays return the existing live job. Starting it is a separate trusted request. The family upload flow never calls either operation.
 4. Published counts survive job removal. Only a successful active job exposes a review link. Confirmation, withdrawal and cleanup preserve the saved group. See [deployment and recovery](../development/Deployment.md#worksheet-recovery).
+
+### Exact duplicates in worksheets and exams
+
+The signed collection API accepts an optional `POST worksheet-pages/check` with `{"destination":"exam","hashes":[null,"<lowercase SHA-256>"]}`. Supply at most 30 positions for `worksheet` or 60 for `exam`. Null skips a position. Emenda verifies the full digest of the prepared image and restricts hits to the student’s exams and the authenticated caller’s worksheets. A page receipt alone never reserves an archive slot. The result is advisory and only contains authorized matches.
+
+Save both archive types with the original ordered receipts and a UUID. A replay of the same admission returns the original result even for historical duplicates. An incompatible UUID still returns its original conflict. A new save locks the page rows in ID order, checks committed uses, then inserts the archive uses and file placement plan in the same transaction. A conflict rolls back the whole save and returns HTTP 409 with `errorCode` set to `DUPLICATE_PAGES` and a `matches` array. Preflight returns the same array in `data`.
+
+* `draft` identifies a repeated position in this selection. `position` and `sourcePosition` are one-based.
+* `existing` includes the representative `archiveId` and position in the same destination. Reordering, renaming and a new archive UUID do not bypass the rule.
+* `reuse` includes the other destination’s `archiveId` and `imageId`. After user confirmation, include each pair in an optional `reuse` array alongside `pages`. Emenda rechecks the pair during save. Confirmation does not change admission identity, metadata, subject sharing or analysis. Save request bodies allow 16 KiB.
+
+Exactness is defined on stored bytes. Distinct encodings can produce different receipts. No similarity or question matching is performed. See [schema 42 rollout](../development/Deployment.md#archive-page-index).
 
 ## Worksheet page upload policy
 

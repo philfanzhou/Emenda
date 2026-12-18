@@ -117,13 +117,17 @@ public sealed partial class ExtractionService
         return id;
     }
 
-    internal static async Task<WorksheetPage[]> ResolvePagesAsync(MistakeDbContext db, string student, Guid[] ids, CancellationToken ct)
+    internal static async Task<WorksheetPage[]> ResolvePagesAsync(MistakeDbContext db, string student, Guid[] ids,
+        CancellationToken ct, bool lockForSave = false)
     {
-        var rows = await db.Database.SqlQuery<WorksheetPage>($"""
+        const string select = """
             SELECT id AS "ImageId", sha256 AS "Sha256", content_type AS "ContentType", length AS "Length",
                    width AS "Width", height AS "Height", orientation AS "Orientation"
-            FROM worksheet_page WHERE student_id={student} AND id=ANY({ids})
-            """).ToDictionaryAsync(p => p.ImageId, ct);
+            FROM worksheet_page WHERE student_id={0} AND id=ANY({1})
+            """;
+        const string locked = select + " ORDER BY id FOR UPDATE";
+        var rows = await db.Database.SqlQueryRaw<WorksheetPage>(lockForSave ? locked : select, student, ids)
+            .ToDictionaryAsync(p => p.ImageId, ct);
         return ids.Select(id => rows.TryGetValue(id, out var page) ? page : throw new ExtractionException("invalid_page_reference")).ToArray();
     }
 

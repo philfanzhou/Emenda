@@ -8,7 +8,7 @@ namespace Emenda.Host.Services.Extraction;
 public sealed partial class ExtractionService
 {
     internal static async Task SaveWorksheetAsync(MistakeDbContext db, string student, string owner, Guid id,
-        Guid[] ids, ExtractionJobEntity? historical, CancellationToken ct)
+        Guid[] ids, ExtractionJobEntity? historical, CancellationToken ct, PageReuse[]? reuse = null, bool observeOnly = false)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (historical != null)
@@ -18,7 +18,6 @@ public sealed partial class ExtractionService
                 j.StudentId == student && j.Caller == owner && j.UpdatedAt == historical.UpdatedAt, ct))
                 throw new ExtractionException("history_changed", 409);
         }
-        var pages = await ResolvePagesAsync(db, student, ids, ct);
         var hash = Payload.HashJson(ids);
         var created = historical?.CreatedAt ?? await NowAsync(db, ct);
         var jobId = historical?.Id;
@@ -33,6 +32,7 @@ public sealed partial class ExtractionService
             """).AnyAsync(value => value == hash, ct)) throw new ExtractionException("worksheet_conflict", 409);
         if (inserted == 1)
         {
+            var pages = await ArchivePageChecks.ClaimAsync(db, student, owner, false, id, ids, reuse, historical != null || observeOnly, ct);
             await BindArchiveFilesAsync(db, student, id, pages, ct, worksheet: true);
             if (historical != null) await PreserveWorksheetSummaryAsync(db, historical, ct);
         }
