@@ -73,7 +73,7 @@ public sealed class McpPostgresTests
                 var transport = new HttpClientTransport(await RemoteMcpSetupTests.ReadOptionsAsync(http, setup, token, ct));
                 await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
                 var tools = await client.ListToolsAsync(cancellationToken: ct);
-                Assert.Equal(new[] { "get_mistake", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
+                Assert.Equal(new[] { "get_mistake", "get_mistake_image", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
                 async Task<JsonElement> Call(string tool, Dictionary<string, object?>? args = null)
                 {
                     var response = await client.CallToolAsync(tool, args, cancellationToken: ct);
@@ -86,6 +86,7 @@ public sealed class McpPostgresTests
                 Assert.Equal(item.Id, Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
                 var detail = await Call("get_mistake", new() { ["id"] = item.Id });
                 Assert.Equal(item.Id, detail.GetProperty("id").GetGuid());
+                Assert.Equal(0, detail.GetProperty("imageCount").GetInt32());
 
                 // Legacy rows have no analysis text; preview cases use the extraction writer.
                 var job = Guid.NewGuid();

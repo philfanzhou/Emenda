@@ -1,6 +1,7 @@
 using Emenda.Host.Services.Images;
 using Emenda.Common.Oss;
 using Emenda.Database;
+using Emenda.Database.Entities;
 using Emenda.Host.Security;
 using Emenda.Host.Services.Extraction;
 using Emenda.Service;
@@ -38,13 +39,14 @@ public static class MistakeImageEndpoints
     }
 
     internal static async Task<IResult> ReadImageCoreAsync(Guid id, int index, string? size,
-        MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
+        MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct,
+        IQueryable<MistakeItemEntity>? visibleItems = null)
     {
         if (ImageVariants.Normalize(size) is not { } display) return Error("invalid_size", 400);
         try
         {
-            // The scoped context hides items of other callers.
-            var item = await db.MistakeItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
+            // Apply any additional student/review restrictions in the same query that loads the file references.
+            var item = await (visibleItems ?? db.MistakeItems).AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
             if (item is null || index < 0 || index >= item.SourceRegions.Count) return Error("not_found", 404);
             var path = item.SourceRegions[index].SourceImagePath ?? "";
             if (item.SourceKind == MistakeSource.Extraction)
@@ -60,7 +62,8 @@ public static class MistakeImageEndpoints
             // Retired conversation evidence belongs to other callers; a legacy row cannot be pointed at it.
             if (MistakeHttpEndpoints.IsRetiredConversationPath(path)) return Error("not_found", 404);
             if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
-            Task<byte[]> Parent(CancellationToken token) => ReadAsync(oss, path, token);
+            async Task<byte[]> Parent(CancellationToken token) =>
+                await ReadLegacyStreamAsync(await oss.DownloadAsync(path).WaitAsync(token), token);
             if (display == ImageVariants.Full) return File((await Parent(ct), MediaType(path)));
             return File((await ImageVariants.ReadOrCreateAsync(oss, path, display, Parent, ct), ImageVariants.ContentType));
         }
@@ -73,9 +76,9 @@ public static class MistakeImageEndpoints
         }
     }
 
-    private static async Task<byte[]> ReadAsync(IOssService oss, string path, CancellationToken ct)
+    internal static async Task<byte[]> ReadLegacyStreamAsync(Stream source, CancellationToken ct)
     {
-        await using var stream = await oss.DownloadAsync(path).WaitAsync(ct);
+        await using var stream = source;
         using var memory = new MemoryStream();
         var buffer = new byte[ReadBufferBytes];
         int count;
