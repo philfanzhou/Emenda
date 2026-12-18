@@ -51,10 +51,19 @@ location / { return 404; }
 
 - 发送一次消息后能读取公开说明。用户只需确认权限和在本机输入密钥，无需手动编辑文件。
 - 取消授权时原配置不变。授权后仅新增用户级 `~/.workbuddy/mcp.json` 中的 `mcpServers.emenda`，其他连接仍可使用。重复发送时，只有传输类型和完整地址匹配、用户希望沿用原授权且验证成功，才能复用。若同名连接指向其他环境，应在调用前停止并提示冲突。
-- 客户端实际发现三个工具并成功调用 `mistake_summary`，零条也算成功。若必须新开对话或重启，记录该步骤，不能将保存配置视为验证通过。
+- 客户端实际发现四个工具并成功调用 `mistake_summary`，零条也算成功。用有图的授权错题追问「看看原图」，分别检查工具是否返回图片、客户端是否展示原图。若必须新开对话或重启，记录该步骤，不能将保存配置视为验证通过。
 - 撤销测试密钥，再发起新请求应返回 401。
 
-自动化覆盖范围包括 `RemoteMcpSetupTests` 的公开页面边界和 `McpPostgresTests` 的模板联调。后者从实际 Host 读取模板，使用 MCP SDK 连接临时测试库，不读写 WorkBuddy 配置。在具备 `playwright-core` 和 Chromium 的环境运行 `node --test script/verification/mcp-setup.cjs` 检查复制、地址处理和窄屏布局。
+自动化覆盖范围包括 `RemoteMcpSetupTests` 的公开页面边界、`RemoteMcp` 管理端测试的密钥授权与撤销、原图字节和越权检查，以及 `McpPostgresTests` 的真实 Host 模板联调。模板联调用合成数据检查工具发现、匿名和业务密钥拒绝、浏览器 Origin 拒绝、学生与审核状态隔离，以及没有可见错题时的成功空结果；不读写 WorkBuddy 配置。
+
+在已配置专用测试库的环境中，可运行以下针对性检查。`MISTAKE_MIGRATION_TEST_CONNECTION` 必须指向允许创建、删除临时数据库的专用 PostgreSQL 15 实例，不得使用业务数据库。
+
+```bash
+dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj -c Release \
+  --filter "FullyQualifiedName~RemoteMcp|FullyQualifiedName~McpPostgresTests"
+```
+
+浏览器脚本尚未纳入 CI。在已具备 `playwright-core` 和 Chromium 的环境运行 `node --test script/verification/mcp-setup.cjs`，可检查复制、地址处理和窄屏布局；它直接加载 HTML，不验证实际 Host 的安全响应头，也不等于真实 WorkBuddy 接入验收。
 
 ## 管理员手动配置参考
 
@@ -80,6 +89,7 @@ location / { return 404; }
 |---|---|
 | `mistake_summary` | 无参数，返回总数和学科、年级分组计数。 |
 | `list_mistakes` | 可选 `subject`、`grade` 和 `page`，按创建时间倒序，每页 10 条。用 `nextPage` 翻页。 |
-| `get_mistake` | 使用列表中的 `id`，返回题干、作答、参考答案和解析。无权访问和不存在的记录返回相同错误。 |
+| `get_mistake` | 使用列表中的 `id`，返回题干、作答、参考答案、解析和题图数量 `imageCount`。无权访问和不存在的记录返回相同错误。 |
+| `get_mistake_image` | 使用同一 `id` 和 `index`（默认 0，小于 `imageCount`），每次返回一个 MCP 图片内容块。无权访问、记录不存在和下标越界返回相同错误。 |
 
-首版只提供文本和统计。纯图片题可能没有题干文字。没有图片下载、提取任务或写操作工具。
+原图指该错题保存的题图，可能是试卷上的多个裁剪区域。按索引顺序读取即可。工具不返回存储路径、外链或额外的试卷页面。客户端需支持 MCP 图片内容块，图片可能保存在客户端的对话记录中。没有提取任务或写操作工具。

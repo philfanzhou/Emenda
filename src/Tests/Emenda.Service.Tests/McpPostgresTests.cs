@@ -1,4 +1,7 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
+using Emenda.Database;
 using Emenda.Database.Entities;
 using Emenda.Domain.Models;
 using Emenda.Host.Security;
@@ -16,12 +19,20 @@ public sealed class McpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         const string student = "synthetic-student";
         await using var db = database.CreateContext();
-        var item = new MistakeItemEntity
+        static MistakeItemEntity Item(string studentId, ReviewStatus status) => new()
         {
-            StudentId = student, SourceUploadId = "legacy-fixture", Subject = 2, Grade = 5,
-            ReviewStatus = (int)ReviewStatus.Confirmed
+            StudentId = studentId, SourceUploadId = "legacy-fixture", Subject = 2, Grade = 5,
+            ReviewStatus = (int)status
+        };
+        var item = Item(student, ReviewStatus.Confirmed);
+        var excluded = new[]
+        {
+            Item("another-student", ReviewStatus.Confirmed),
+            Item(student, ReviewStatus.PendingReview),
+            Item(student, ReviewStatus.Rejected)
         };
         db.MistakeItems.Add(item);
+        db.MistakeItems.AddRange(excluded);
         await db.SaveChangesAsync();
 
         var path = Path.GetTempFileName();
@@ -42,10 +53,27 @@ public sealed class McpPostgresTests
                 using var http = new HttpClient();
                 await HostProcess.WaitForRootAsync(http, port, ct);
                 var setup = new Uri($"http://127.0.0.1:{port}/setup");
+                foreach (var credential in new[] { null, HostProcess.HostCallerKey })
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(setup, "/mcp"));
+                    if (credential is not null)
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+                    using var response = await http.SendAsync(request, ct);
+                    Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+                    Assert.Equal("Bearer", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
+                    Assert.True(response.Headers.CacheControl?.NoStore);
+                }
+                using (var request = new HttpRequestMessage(HttpMethod.Post, new Uri(setup, "/mcp")))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    request.Headers.Add("Origin", "https://untrusted.invalid");
+                    using var response = await http.SendAsync(request, ct);
+                    Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                }
                 var transport = new HttpClientTransport(await RemoteMcpSetupTests.ReadOptionsAsync(http, setup, token, ct));
                 await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
                 var tools = await client.ListToolsAsync(cancellationToken: ct);
-                Assert.Equal(new[] { "get_mistake", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
+                Assert.Equal(new[] { "get_mistake", "get_mistake_image", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
                 async Task<JsonElement> Call(string tool, Dictionary<string, object?>? args = null)
                 {
                     var response = await client.CallToolAsync(tool, args, cancellationToken: ct);
@@ -58,6 +86,47 @@ public sealed class McpPostgresTests
                 Assert.Equal(item.Id, Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
                 var detail = await Call("get_mistake", new() { ["id"] = item.Id });
                 Assert.Equal(item.Id, detail.GetProperty("id").GetGuid());
+                Assert.Equal(0, detail.GetProperty("imageCount").GetInt32());
+
+                // Legacy rows have no analysis text; preview cases use the extraction writer.
+                var job = Guid.NewGuid();
+                ExtractionJobFixture.AddSucceededJob(db, job, "caller:" + HostProcess.HostCallerName);
+                item.SourceUploadId = $"extract:{job:N}";
+                foreach (var (prefixLength, suffix, previewLength, truncated) in new[]
+                {
+                    (159, "\U0001D465 tail", 159, true),
+                    (159, "\U00020000 tail", 159, true),
+                    (158, "\U0001D465 tail", 160, true),
+                    (159, "a", 160, false),
+                    (160, "tail", 160, true)
+                })
+                {
+                    var statement = new string('a', prefixLength) + suffix;
+                    MistakeSource.SetAnalysis(item, JsonSerializer.Serialize(new { statement, sourceVersion = 1 }));
+                    await db.SaveChangesAsync(ct);
+                    var preview = Assert.Single((await Call("list_mistakes")).GetProperty("items").EnumerateArray());
+                    Assert.Equal(statement[..previewLength] + (truncated ? "…" : ""), preview.GetProperty("statement").GetString());
+                    var full = await Call("get_mistake", new() { ["id"] = item.Id });
+                    Assert.Equal(statement, full.GetProperty("statement").GetString());
+                }
+
+                async Task<string> Denied(Guid id)
+                {
+                    var response = await client.CallToolAsync("get_mistake", new Dictionary<string, object?> { ["id"] = id }, cancellationToken: ct);
+                    Assert.True(response.IsError);
+                    return Assert.IsType<TextContentBlock>(Assert.Single(response.Content)).Text;
+                }
+                var missing = await Denied(Guid.NewGuid());
+                foreach (var hidden in excluded) Assert.Equal(missing, await Denied(hidden.Id));
+
+                db.MistakeItems.Remove(item);
+                await db.SaveChangesAsync(ct);
+                var emptySummary = await Call("mistake_summary");
+                Assert.Equal(0, emptySummary.GetProperty("total").GetInt32());
+                Assert.Empty(emptySummary.GetProperty("groups").EnumerateArray());
+                var emptyList = await Call("list_mistakes");
+                Assert.Empty(emptyList.GetProperty("items").EnumerateArray());
+                Assert.True(!emptyList.TryGetProperty("nextPage", out var nextPage) || nextPage.ValueKind == JsonValueKind.Null);
             });
             Assert.DoesNotContain(token, run.Output);
             Assert.DoesNotContain(student, run.Output);

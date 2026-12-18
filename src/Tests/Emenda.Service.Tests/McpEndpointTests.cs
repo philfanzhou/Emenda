@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Database.Entities;
 using Emenda.Host.Security;
@@ -20,24 +22,39 @@ public sealed partial class AdminConsoleEndpointTests
         using var factory = new AdminConsoleWebApplicationFactory(true);
         using var admin = factory.CreateClient();
         await AuthenticateWithCsrfAsync(factory, admin);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
         const string keys = "/admin/api/mcp-keys";
-        async Task<Guid> IssueAsync()
+        async Task<(Guid Id, string Token)> IssueAsync()
         {
-            using var issued = await admin.PostAsJsonAsync(keys, new { caller = CallerName, studentId = "student-a", label = "WorkBuddy" });
+            using var issued = await admin.PostAsJsonAsync(keys, new { caller = CallerName, studentId = "student-a", label = "WorkBuddy" }, ct);
             issued.EnsureSuccessStatusCode();
-            return (await issued.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+            var data = (await issued.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("data");
+            return (data.GetProperty("id").GetGuid(), data.GetProperty("token").GetString()!);
         }
 
-        var oldId = await IssueAsync();
-        var newId = await IssueAsync();
-        Assert.NotEqual(oldId, newId);
-        var before = await admin.GetStringAsync("/admin/api/callers");
-        Assert.Contains(oldId.ToString(), before);
-        Assert.Contains(newId.ToString(), before);
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"{keys}/{oldId}")).StatusCode);
-        var after = await admin.GetStringAsync("/admin/api/callers");
-        Assert.DoesNotContain(oldId.ToString(), after);
-        Assert.Contains(newId.ToString(), after);
+        var oldKey = await IssueAsync();
+        var newKey = await IssueAsync();
+        Assert.NotEqual(oldKey.Id, newKey.Id);
+        var before = await admin.GetStringAsync("/admin/api/callers", ct);
+        Assert.Contains(oldKey.Id.ToString(), before);
+        Assert.Contains(newKey.Id.ToString(), before);
+        using var agent = factory.CreateClient();
+        var options = await RemoteMcpSetupTests.ReadOptionsAsync(agent, new Uri(agent.BaseAddress!, "/setup"), newKey.Token, ct);
+        await using var client = await McpClient.CreateAsync(new HttpClientTransport(options, agent), cancellationToken: ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"{keys}/{oldKey.Id}", ct)).StatusCode);
+        var after = await admin.GetStringAsync("/admin/api/callers", ct);
+        Assert.DoesNotContain(oldKey.Id.ToString(), after);
+        Assert.Contains(newKey.Id.ToString(), after);
+        using var revoked = factory.CreateClient();
+        revoked.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldKey.Token);
+        using var rejected = await revoked.PostAsJsonAsync("/mcp", new { }, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        var result = await client.CallToolAsync("mistake_summary", cancellationToken: ct);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.False(result.IsError is true, text);
+        Assert.Equal(0, JsonSerializer.Deserialize<JsonElement>(text).GetProperty("total").GetInt32());
     }
 
     [Fact]
@@ -81,15 +98,30 @@ public sealed partial class AdminConsoleEndpointTests
         {
             StudentId = student, Subject = 2, Grade = 5, ReviewStatus = status, SourceCaller = caller,
             SourceUploadId = $"extract:{Guid.NewGuid():N}",
-            SourceRegions = [new() { SourceImagePath = "mistakes/private-path.png" }],
             Content = """{"statement":"synthetic","referenceAnswer":"42","evidence":"private-evidence"}"""
         };
         var allowed = Item("student-a", CallerName);
+        var pictures = new[] { ExtractionTestImages.Page(1).Content, ExtractionTestImages.Page(2).Content };
         var excluded = new[] { Item("student-b", CallerName), Item("student-a", "foreign"),
             Item("student-a", CallerName, 1), Item("student-a", CallerName, 3) };
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();
+            var storage = scope.ServiceProvider.GetRequiredService<IOssService>();
+            var job = Guid.Parse(allowed.SourceUploadId["extract:".Length..]);
+            foreach (var png in pictures)
+            {
+                var hash = Convert.ToHexStringLower(SHA256.HashData(png));
+                var path = await storage.UploadAsync(png, $"{hash}-{hash}.png", "image/png",
+                    OssBucket.Mistakes, $"extractions/{job:N}/versions/{Guid.NewGuid():N}");
+                allowed.SourceRegions.Add(new() { SourceImagePath = path });
+            }
+            // The hidden items must also have readable bytes so a missing scope check would return an image.
+            foreach (var hidden in excluded)
+            {
+                hidden.SourceUploadId = allowed.SourceUploadId;
+                hidden.SourceRegions = allowed.SourceRegions;
+            }
             db.MistakeItems.Add(allowed);
             db.MistakeItems.AddRange(excluded);
             await db.SaveChangesAsync(ct);
@@ -100,7 +132,7 @@ public sealed partial class AdminConsoleEndpointTests
         }, agent);
         await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
         var tools = await client.ListToolsAsync(cancellationToken: ct);
-        Assert.Equal(new[] { "get_mistake", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
+        Assert.Equal(new[] { "get_mistake", "get_mistake_image", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
         foreach (var tool in tools) Assert.DoesNotContain("studentId", tool.JsonSchema.ToString());
 
         async Task<JsonElement> Call(string name, Dictionary<string, object?>? args = null)
@@ -118,6 +150,27 @@ public sealed partial class AdminConsoleEndpointTests
         Assert.Equal(allowed.Id, Assert.Single(items.EnumerateArray()).GetProperty("id").GetGuid());
         var detail = await Call("get_mistake", new() { ["id"] = allowed.Id });
         Assert.Equal("42", detail.GetProperty("referenceAnswer").GetString());
+        Assert.Equal(pictures.Length, detail.GetProperty("imageCount").GetInt32());
+        async Task<CallToolResult> Image(Guid id, int index) =>
+            await client.CallToolAsync("get_mistake_image", new Dictionary<string, object?> { ["id"] = id, ["index"] = index }, cancellationToken: ct);
+        for (var i = 0; i < pictures.Length; i++)
+        {
+            var response = await Image(allowed.Id, i);
+            Assert.False(response.IsError is true);
+            var image = Assert.IsType<ImageContentBlock>(Assert.Single(response.Content));
+            Assert.Equal("image/png", image.MimeType);
+            Assert.Equal(pictures[i], image.DecodedData.ToArray());
+        }
+        async Task<string> Denied(Guid id, int index)
+        {
+            var response = await Image(id, index);
+            Assert.True(response.IsError);
+            return Assert.IsType<TextContentBlock>(Assert.Single(response.Content)).Text;
+        }
+        var missing = await Denied(Guid.NewGuid(), 0);
+        Assert.Equal(missing, await Denied(allowed.Id, -1));
+        Assert.Equal(missing, await Denied(allowed.Id, pictures.Length));
+        foreach (var hidden in excluded) Assert.Equal(missing, await Denied(hidden.Id, 0));
         foreach (var hidden in excluded)
             Assert.True((await client.CallToolAsync("get_mistake", new Dictionary<string, object?> { ["id"] = hidden.Id }, cancellationToken: ct)).IsError);
         Assert.True((await client.CallToolAsync("list_mistakes", new Dictionary<string, object?> { ["page"] = 0 }, cancellationToken: ct)).IsError);
