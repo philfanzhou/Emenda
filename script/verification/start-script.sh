@@ -41,6 +41,9 @@ reject EMENDA_LAYOUT_BASE_URL=https://layout.invalid
 reject EMENDA_STUDENT_ASSERTION_AUDIENCE=partial
 reject EMENDA_STUDENT_ASSERTION_ISSUER=test EMENDA_STUDENT_ASSERTION_AUDIENCE=test EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE=/missing/file
 reject EMENDA_ADMIN_CLIENT_ID=partial
+reject EMENDA_MCP_PORTAL_URL=https://portal.invalid
+deploy EMENDA_MCP_PORTAL_URL=https://portal.invalid EMENDA_MCP_PUBLIC_ORIGIN=https://mcp.invalid
+grep -q 'Emenda__Mcp__Portal__Caller=platform' "$log"
 reject EMENDA_SHARED_ORIGINALS_STUDENTS=student
 reject "${upstreams[@]}" EMENDA_LAYOUT_ENABLED=false
 reject "${upstreams[@]}" EMENDA_EXTRACTION_ENABLED=false

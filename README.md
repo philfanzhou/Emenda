@@ -50,10 +50,10 @@ state rather than bootstrapping over historical revocations. Console writes are 
 direct file edits require a restart. See [Admin Console](docs/development/AdminConsole.md).
 
 [Remote MCP access](docs/Integration/MCP.md) runs at `/mcp` on the same listener.
-Open `/setup` on the public HTTPS host to copy a WorkBuddy setup message.
-The public guide contains no credentials. Enter the key only in a local password dialog.
-An administrator issues a dedicated read-only Bearer key for one caller and one student.
-Only confirmed mistakes are visible to the agent.
+Share the HTTPS `/setup` URL with a native agent. With portal pairing enabled, the user
+signs in on `/setup/authorize` and selects a student. The agent receives a short-lived
+read-only key. Each request rechecks portal access. Administrator-issued keys still work.
+Both methods limit access to one caller and one student's confirmed mistakes.
 
 Business requests under `/api/*` must carry `X-Emenda-Api-Key`. Health (`/health/live`,
 `/health/ready`), the contract endpoint (`/contracts/*`) and the root endpoint stay

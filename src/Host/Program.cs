@@ -38,6 +38,7 @@ builder.Host.UseSerilog((_, _, logger) => logger
     .WriteTo.Console());
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
+McpPairing.Register(builder.Services, builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
@@ -276,6 +277,7 @@ app.Use(async (http, next) =>
     }
 });
 app.MapGet("/setup", McpSetupPage.Get);
+app.Services.GetService<McpPairing>()?.Map(app);
 app.MapMcp("/mcp").WithMetadata(new McpAccessRequired());
 app.MapMistakeHttpEndpoints();
 // Admin console page, hosted-login protocol endpoints and the caller management API.
