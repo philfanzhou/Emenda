@@ -28,7 +28,7 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
 
         McpKey? key;
         try { key = await AuthenticateAsync(context.Request, registry, context.RequestAborted); }
-        catch (DynamicCallerStoreUnavailableException)
+        catch (Exception error) when (error is DynamicCallerStoreUnavailableException or PortalUnavailableException)
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
@@ -48,10 +48,15 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
     private static async Task<McpKey?> AuthenticateAsync(HttpRequest request, CallerRegistry registry, CancellationToken ct)
     {
         var headers = request.Headers.Authorization;
-        if (registry.DynamicStore is not { } store || headers.Count != 1 ||
+        if (headers.Count != 1 ||
             !AuthenticationHeaderValue.TryParse(headers[0], out var auth) ||
             !auth.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ||
-            auth.Parameter is not { Length: 69 } token || !token.StartsWith("emcp_", StringComparison.Ordinal))
+            auth.Parameter is not { Length: 69 } token)
+            return null;
+        if (token.StartsWith("epair", StringComparison.Ordinal) &&
+            request.HttpContext.RequestServices.GetService<McpPairing>() is { } pairing)
+            return await pairing.AuthenticateAsync(token, registry, ct);
+        if (registry.DynamicStore is not { } store || !token.StartsWith("emcp_", StringComparison.Ordinal))
             return null;
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(token));
         var key = (await store.ListMcpKeysAsync(ct)).SingleOrDefault(k =>

@@ -2,10 +2,18 @@
 
 Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 端点 `/mcp`。每个请求都校验 `Authorization: Bearer <MCP 密钥>`。无需另起服务、增加端口或设置启用开关。
 
-## 给家长的 WorkBuddy 接入步骤
+## 家长或学生自助接入
 
-1. 在电脑上打开管理员提供的 `https://你的服务域名/setup`，点击 **复制这句话**。如果浏览器不允许复制，手动复制选中的文字。
-2. 在 WorkBuddy 桌面版新建对话，粘贴并发送。确认它要连接的地址与管理员提供的域名一致，访问范围仅限已授权学生的已确认错题，再同意保存连接。
+将公开 HTTPS 地址 `/setup` 发给支持本机配置和 Streamable HTTP 的 Agent，要求它按页面说明连接。Agent 展示同源 `/setup/authorize` 地址及 12 位配对码。只输入本人在可信设备上刚刚发起的配对码。用学生端账号密码登录，选择学生，核对配对码和授权范围后确认。密码只在授权页输入。Agent 自动领取密钥、合并本机配置，再通过客户端调用 `mistake_summary`。没有安全保存能力或尚未加载工具时，必须明确告知用户。
+
+部署时同时设置 `EMENDA_MCP_PORTAL_URL`（可信学生端后端根地址）及 `EMENDA_MCP_PUBLIC_ORIGIN`（外部 HTTPS 源，不含末尾斜线）。启动脚本将两者和现有 `EMENDA_CALLER_NAME` 分别映射至 `Emenda__Mcp__Portal__BaseUrl`、`Emenda__Mcp__Portal__PublicOrigin`、`Emenda__Mcp__Portal__Caller`。调用方须与该门户一致。未设置整组配置时不开放配对接口。授权页会将密码交由 Emenda 转给该门户的 `POST /api/auth/password-login`，仅在隔离的同机网络或可信 HTTPS 链路使用，所有代理禁用请求体、凭据头及响应内容记录。不要用真实账号验收测试入口。
+
+配对仅适用于单实例。流程参考 [RFC 8628 的设备配对交互](https://www.rfc-editor.org/rfc/rfc8628)，接口为 Emenda 专用。配对有效期 5 分钟，每次最多尝试 5 次登录。浏览器临时票据、设备凭据、MCP 密钥互不通用。服务只在内存中保留门户访问令牌及配对状态，不保存密码或刷新令牌。授权时和每次 MCP 请求都通过 `GET /api/auth/me` 复核所选学生。授权最长 2 小时，受门户会话到期、访问权变化和服务重启影响，失效后重新配对。Agent 可用自助密钥调用 `POST /setup/revoke` 提前断开，返回 204 后删除对应本地条目。
+
+## 管理员预先签发密钥的接入方式
+
+1. 已有管理员单独签发的密钥时，把管理员提供的 `https://你的服务域名/setup` 发给 Agent，明确要求改用已有密钥。
+2. 确认它要连接的地址与管理员提供的域名一致，访问范围仅限已授权学生的已确认错题，再同意保存连接。
 3. 只在本机密码框输入管理员单独提供的专用密钥。如果 WorkBuddy 要求把密钥发进聊天，或无法提供安全输入框，请停止并联系管理员。密钥会以明文保存在本机私有配置中，请勿分享配置文件。
 4. 收到验证成功的消息后，试着问「帮我看看最近三道错题」。如果只提示已保存、工具还未加载，请新建对话或重启 WorkBuddy 后再验证。
 
@@ -20,7 +28,7 @@ Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprot
 
 ## 公网入口
 
-在现有网关配置单独的 HTTPS 主机，只转发公开说明页 `GET /setup` 和需要密钥的 `/mcp`。保持两者同源，不要跨域跳转。后端和内网管理页可继续使用现有 HTTP 地址。限制后端端口的访问来源，避免公网绕过网关。不要转发 `/admin`、`/api` 或整个站点。不要把令牌放进 URL、代理日志、提示词或代码仓库。参考 [Bearer 令牌传输要求](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)。
+在独立 HTTPS 主机转发公开说明页 `GET /setup` 和需要密钥的 `POST /mcp`。启用自助配对时另精确放行 `GET /setup/authorize` 和 `POST /setup/{device,login,approve,token,revoke}` 五个独立 POST 路径。保留 Origin、Authorization 和 Content-Type，丢弃 Cookie，登录和申请配对分别限流，配对请求体限制 8 KiB。保持同源，不要跨域跳转。限制后端端口的访问来源。不要转发 `/admin`、`/api` 或整个站点。不要把令牌放进 URL、代理日志、提示词或代码仓库。参考 [Bearer 令牌传输要求](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)。
 
 以下示例放在已配置证书的独立 Nginx 虚拟主机内。将 `emenda:5007` 替换为网关可以访问的内部地址。保留客户端的 Authorization、Accept 和 MCP 协议头，并在网关按客户端限流。
 
@@ -41,7 +49,7 @@ location = /mcp {
 location / { return 404; }
 ```
 
-当前支持原生 Agent 直接连接，拒绝携带 `Origin` 的浏览器请求。收到 403 时检查客户端是否从网页发起请求。401 表示未通过密钥校验，503 表示凭据存储不可用。通过 MCP 客户端验证初始化和工具调用，直接在浏览器打开地址无法验证连接。
+原生 Agent 的设备申请、领取、撤销及 MCP 请求拒绝携带 `Origin`。登录和确认要求精确匹配外部源。401 表示未通过凭据校验，503 表示门户或凭据存储不可用。通过 MCP 客户端验证初始化和工具调用，直接在浏览器打开地址无法验证连接。
 
 ## 管理员验证
 

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>授权设备 · Emenda 错题本</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f5;color:#193534;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:490px;margin:clamp(20px,8vh,76px) auto;padding:0 16px}
+header,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{color:#09695e;margin:0 4px 22px}
+strong{font-size:22px}
+section{padding:clamp(20px,6vw,34px);background:white;border:1px solid #d8e3df;border-radius:18px}
+h1{font-size:26px;margin:0}
+p{color:#48605f;margin:10px 0 20px}
+label{display:block;margin-bottom:14px;font-weight:600}
+input,select,button{border:1px solid #9eb7b3;border-radius:9px;font:inherit;padding:11px 14px}
+input,select{display:block;width:100%;margin-top:4px;background:white;color:inherit;font-weight:400}
+#code{font-family:monospace;letter-spacing:.12em;text-transform:uppercase}
+button{width:100%;cursor:pointer;background:#09695e;color:white;font-weight:600;border-color:#09695e}
+#cancel{width:auto;flex:none;background:white;color:#09695e}
+button:disabled{opacity:.6;cursor:wait}
+#status{color:#a03522;margin:12px 0 0}
+#status:empty{margin:0}
+small{display:block;color:#526866;margin:18px 4px}
+</style>
+</head>
+<body>
+<main>
+<header><strong>Emenda</strong><span>错题本 · 只读授权</span></header>
+<section>
+<form id="login" method="post">
+<h1>连接你的 Agent</h1>
+<p>输入你刚刚在自己设备上发起的配对码，再用学生端账号登录。请勿使用他人发来的配对码。</p>
+<label>配对码<input id="code" required pattern="[0-9A-Fa-f]{12}" maxlength="12" placeholder="12 位字母和数字" autocomplete="off" spellcheck="false"></label>
+<label>账号<input id="username" required maxlength="200" autocomplete="username" autocapitalize="none"></label>
+<label>密码<input id="password" required type="password" maxlength="512" autocomplete="current-password"></label>
+<button>登录并选择学生</button>
+</form>
+<form id="approve" method="post" hidden>
+<h1>允许读取谁的错题？</h1>
+<p>请核对本机配对码 <b id="match"></b>。该 Agent 将能读取所选学生已确认的错题，包括作答、解析和题图。</p>
+<label>学生<select id="student" required></select></label>
+<p>授权最晚于 <time id="until"></time> 失效。请确认你信任这个 Agent 及其使用的模型服务。</p>
+<div class="actions"><button id="cancel" type="button">取消</button><button>允许只读访问</button></div>
+</form>
+<div id="done" hidden><h1 id="result"></h1><p>可以关闭这个页面，回到 Agent 查看连接结果。</p></div>
+<p id="status" role="alert"></p>
+</section>
+<small>账号和密码只在此页输入。请勿将密码、密钥或含有学生信息的截图发到对话中。</small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let ticket, code;
+async function send(action, body) {
+  const headers = {'Content-Type':'application/json'};
+  if (ticket) headers.Authorization = 'Bearer ' + ticket;
+  const response = await fetch('/setup/' + action, {
+    method:'POST', headers, body:JSON.stringify(body), credentials:'omit', redirect:'error', cache:'no-store'
+  });
+  if (!response.ok) throw new Error(String(response.status));
+  return response.status === 204 ? null : response.json();
+}
+async function run(task) {
+  $('status').textContent = '';
+  const buttons = document.querySelectorAll('button');
+  buttons.forEach(b => b.disabled = true);
+  try { await task(); }
+  catch (e) {
+    $('status').textContent = ({
+      400:'请检查配对码和账号信息。',401:ticket ? '本次授权已失效，请重新配对。' : '登录失败，请检查账号和密码。',
+      403:'无法确认学生访问权限，请核对学生端账号和绑定关系。',410:'配对码无效、已使用或已超时，请重新配对。',
+      429:'请求过多，请稍后重新配对。'
+    })[e.message] || '暂时无法完成操作，请检查网络或稍后重新配对。';
+  } finally { buttons.forEach(b => b.disabled = false); }
+}
+$('login').onsubmit = event => {
+  event.preventDefault();
+  run(async () => {
+    code = $('code').value.toUpperCase();
+    const body = {code,username:$('username').value.trim(),password:$('password').value};
+    $('password').value = '';
+    const data = await send('login', body);
+    ticket = data.ticket;
+    $('login').reset();
+    $('login').hidden = true;
+    $('match').textContent = code;
+    $('until').textContent = new Date(data.expiresAt).toLocaleString('zh-CN',{hour12:false});
+    $('student').add(new Option('请选择学生',''));
+    for (const s of data.students) $('student').add(new Option(s.name + ' · ' + s.id.slice(-6),s.id));
+    $('approve').hidden = false;
+    $('student').focus();
+  });
+};
+function finish(studentId) {
+  run(async () => {
+    await send('approve', {code,studentId});
+    ticket = null;
+    $('student').replaceChildren();
+    $('approve').hidden = true;
+    $('result').textContent = studentId ? '已授权，等待 Agent 验证' : '已取消配对';
+    $('done').hidden = false;
+  });
+}
+$('approve').onsubmit = event => { event.preventDefault(); finish($('student').value); };
+$('cancel').onclick = () => finish(null);
+if (location.protocol !== 'https:' || location.username || location.password) {
+  $('login').hidden = true;
+  $('status').textContent = '请使用可信的 HTTPS 授权地址。';
+}
+</script>
+</body>
+</html>
