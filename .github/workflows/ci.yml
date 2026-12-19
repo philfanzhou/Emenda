@@ -66,13 +66,13 @@ jobs:
           dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
           --configuration Release --no-build --filter FullyQualifiedName~BackupRestorePostgresTests
 
-      - name: Remote MCP, image relocation and analysis task deletion
+      - name: Remote MCP, image relocation, re-practice and analysis task deletion
         env:
           MISTAKE_MIGRATION_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
         run: >-
           dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
           --configuration Release --no-build
-          --filter "FullyQualifiedName~McpPostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+          --filter "FullyQualifiedName~McpPostgresTests|FullyQualifiedName~RepracticeSourcePostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
 
       # Native decoder policy must take effect before any test fixture initializes ImageMagick.
       - name: Compose a cross-page picture in a fresh process

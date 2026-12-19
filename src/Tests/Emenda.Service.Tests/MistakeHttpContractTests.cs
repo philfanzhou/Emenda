@@ -87,6 +87,15 @@ public sealed class MistakeHttpContractTests
         foreach (var other in endpoints.Where(endpoint => !IsBusiness(endpoint.RoutePattern.RawText!)))
         {
             var path = other.RoutePattern.RawText!;
+            // The Homework projection has its own product-caller contract, independent of v15.
+            if (path == "/api/repractice/sources")
+            {
+                other.Metadata.GetMetadata<IEndpointNameMetadata>()!.EndpointName.Should().Be("HomeworkRepracticeSourcesV1");
+                other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().Equal("POST");
+                using var denied = await client.PostAsync(path, new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+                denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+                continue;
+            }
             // The published v15 REST artifact predates the MCP guide and transport.
             if (path == "/setup")
             {

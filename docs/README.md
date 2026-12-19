@@ -36,3 +36,7 @@ product surface until a document says otherwise.
 | [development/](./development/README.md) | Development and verification entry points |
 
 The domain terminology inherited from the platform is in [CONTEXT.md](../CONTEXT.md).
+
+## Homework re-practice sources
+
+POST /api/repractice/sources requires the existing product caller key and the caller's verified student and subject scope. Supply studentId, subjects, optional examId and after (last UUID). Read items until after is null. The independent HomeworkRepracticeSourcesV1 projection keeps the pinned v15 mistake contract unchanged. Each page returns at most 200 confirmed records with original identity, collection time, revision, source exam ID, a short statement preview and optional catalog linkage. Supplying 1–100 questionIds filters the same scope and includes causes for historical comparison. The caller rebuilds the student slice only after a successful complete read. A missing link never deletes a submitted homework result. This operation cannot create a mistake or start analysis.
