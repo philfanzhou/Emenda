@@ -16,12 +16,15 @@ using ModelContextProtocol.Server;
 namespace Emenda.Host.Mcp;
 
 internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor accessor,
-    IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory logs)
+    IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory logs,
+    McpPairing? pairing = null)
 {
+    private McpKey Key => accessor.HttpContext?.Features.Get<McpKey>() ?? throw new McpException("Authorization required.");
+
     // The key supplies both dimensions. Tool arguments can only narrow the result.
     private IQueryable<MistakeItemEntity> Confirmed()
     {
-        var key = accessor.HttpContext?.Features.Get<McpKey>() ?? throw new McpException("Authorization required.");
+        var key = Key;
         db.CallerScope = key.Caller;
         return db.MistakeItems.AsNoTracking().Where(m =>
             m.StudentId == key.StudentId && m.ReviewStatus == (int)ReviewStatus.Confirmed);
@@ -34,7 +37,9 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
         var groups = await Confirmed().GroupBy(m => new { m.Subject, m.Grade })
             .Select(g => new { g.Key.Subject, g.Key.Grade, count = g.Count() })
             .OrderBy(g => g.Subject).ThenBy(g => g.Grade).ToArrayAsync(ct);
-        return new { total = groups.Sum(g => g.count), groups };
+        var result = new { total = groups.Sum(g => g.count), groups };
+        pairing?.MarkVerified(Key);
+        return result;
     }
 
     [McpServerTool(Name = "list_mistakes", ReadOnly = true, Destructive = false, OpenWorld = false)]
