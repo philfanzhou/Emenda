@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Emenda.Service.Tests;
 
-public class RepracticeSourceTests
+public class RepracticeSourcePostgresTests
 {
     [Fact]
     public async Task PostgresCursorReturnsRemainingSourceAndPreservesZeroOverlap()
@@ -35,7 +35,10 @@ public class RepracticeSourceTests
         Assert.Equal(202,first.Take(200).Concat(rest).Select(x => x.Id).Distinct().Count());
         Assert.All(rest, x => Assert.Equal("test", x.RootCause));
     }
+}
 
+public class RepracticeSourceTests
+{
     [Fact]
     public async Task ScopeVisibilityAndHistoryAreIndependent()
     {
