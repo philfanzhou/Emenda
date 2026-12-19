@@ -50,6 +50,7 @@ small{display:block;color:#526866;margin:18px 4px}
 <p id="pair" hidden>本次配对码 <b id="pairedCode"></b></p>
 <p id="hint"></p>
 <a id="retry" href="/setup/authorize" hidden>输入新的配对码</a>
+<div id="verify" hidden><!-- verify --></div>
 </div>
 <p id="status" role="alert"></p>
 </section>
@@ -69,7 +70,7 @@ async function send(action, body, signal) {
 }
 async function run(task) {
   $('status').textContent = '';
-  const buttons = document.querySelectorAll('button');
+  const buttons = document.querySelectorAll('form button');
   buttons.forEach(b => b.disabled = true);
   try { await task(); }
   catch (e) {
@@ -119,8 +120,9 @@ async function track() {
       if (++failures >= 3) break;
       show('暂时查不到进度', '正在重试，请勿重复授权。');
     }
+    if (data?.state === 'verified' || data?.state === 'issued') $('verify').hidden = false;
     if (data?.state === 'verified') {
-      show('MCP 连接验证通过', 'Agent 已成功调用错题统计工具。可以关闭页面，回到 Agent 查看结果。');
+      show('MCP 连接验证通过', '本次授权已成功调用错题统计工具。还可以在新对话中确认配置已保存并加载。');
       return;
     }
     if (data?.state === 'issued') {
