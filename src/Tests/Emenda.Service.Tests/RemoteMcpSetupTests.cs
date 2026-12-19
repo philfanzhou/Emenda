@@ -22,6 +22,9 @@ public sealed class RemoteMcpSetupTests
         Assert.DoesNotContain("mcpServers", guide);
         Assert.Contains("POST /setup/device", guide);
         Assert.Contains("POST /setup/token", guide);
+        Assert.Contains("复制自检提示词", guide);
+        Assert.Contains("当前客户端已加载的 Emenda MCP 调用一次 mistake_summary", guide);
+        Assert.DoesNotContain("<!-- verify -->", html);
         using var generic = Template(html, "mcp-connection");
         using var example = Template(html, "workbuddy-template");
         var server = example.RootElement.GetProperty("mcpServers").GetProperty("emenda");

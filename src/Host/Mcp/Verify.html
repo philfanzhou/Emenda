@@ -1,0 +1,23 @@
+<h2 style="font-size:20px;margin:0">怎么确认已经装好？</h2>
+<p>配置保存后，在当前智能体里新建对话，单独发送下面这句话。</p>
+<p id="checkPrompt" style="background:#f0f6f3;color:inherit;padding:14px;border-radius:10px;overflow-wrap:anywhere;user-select:all">请只用当前客户端已加载的 Emenda MCP 调用一次 mistake_summary，不要用脚本或直接请求接口。调用成功只回复「连接正常」，即使有 0 条错题也算成功。没有工具请回复「工具未加载」，调用失败请只报告错误码和下一步。不要重新配对、修改配置或展示凭据和学生数据。</p>
+<button id="copyCheck" type="button">复制自检提示词</button>
+<span id="checkStatus" role="status"></span>
+<ul style="padding-left:1.3em;margin-bottom:0">
+  <li><b>连接正常</b>　当前客户端可以使用错题本。</li>
+  <li><b>工具未加载</b>　检查 MCP 设置里是否已启用 emenda，重启客户端再试。</li>
+  <li><b>返回 401</b>　请先核对连接地址，确认授权失效后再重新配对。</li>
+</ul>
+<script>
+document.getElementById('copyCheck').onclick = async () => {
+  const prompt = document.getElementById('checkPrompt');
+  const status = document.getElementById('checkStatus');
+  try {
+    await navigator.clipboard.writeText(prompt.textContent);
+    status.textContent = '已复制，请发到新对话';
+  } catch {
+    window.getSelection().selectAllChildren(prompt);
+    status.textContent = '请手动复制选中的文字';
+  }
+};
+</script>

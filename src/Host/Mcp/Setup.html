@@ -49,6 +49,7 @@ code { font:14px/1.6 ui-monospace,monospace }
   <li>在 5 分钟内打开同一域名的授权页，输入自己发起的配对码，用学生端账号登录，选择学生并确认。<b>不要把密码发到聊天里。</b></li>
   <li>连接成功后，可以试着问「帮我看看最近三道错题」，再追问「看看原图」。</li>
 </ol>
+<section id="verify" style="margin-bottom:24px"><!-- verify --></section>
 <details>
   <summary>连接能用多久？如何断开？</summary>
   <p>自助授权最长 2 小时，服务重启或学生访问权失效后需重新配对。可以让 Agent 撤销本次授权并移除该连接。管理员单独签发的密钥仍由管理员撤销。</p>
@@ -91,7 +92,8 @@ code { font:14px/1.6 ui-monospace,monospace }
   <p>请按客户端实际支持的字段配置。下方的 <code>EMENDA_KEY</code> 表示专用密钥变量。使用变量前确认客户端进程能读取它，不要将实际值写入命令。</p>
   <p><b>Codex CLI</b> 可用 <code>codex mcp add emenda --url &lt;完整服务地址&gt; --bearer-token-env-var EMENDA_KEY</code>。变量只保存原始 token。</p>
   <p><b>Claude Code</b> 的 <code>.mcp.json</code> 可使用 <code>mcpServers.emenda</code>，传输类型为 <code>http</code>，URL 为完整服务地址，<code>headers.Authorization</code> 使用 <code>Bearer ${EMENDA_KEY}</code>。仅在用户明确同意项目配置时使用，项目内只放变量引用。</p>
-  <p><b>WorkBuddy 桌面版</b> 可使用私有文件 <code>~/.workbuddy/mcp.json</code>。以下示例只适用于这种格式，替换相对地址和密钥占位符后合并。</p>
+  <p><b>WorkBuddy 桌面版</b> 配置后，新建对话并发送上方的<a href="#verify">自检提示词</a>。如果提示工具未加载，请检查 MCP 设置中是否已启用 <code>emenda</code>，重启 WorkBuddy 后重试。</p>
+  <p>WorkBuddy 可使用私有文件 <code>~/.workbuddy/mcp.json</code>。以下示例只适用于这种格式，替换相对地址和密钥占位符后合并。</p>
   <pre><code id="workbuddy-template">{
   "mcpServers": {
     "emenda": {
