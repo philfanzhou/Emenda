@@ -133,6 +133,8 @@ jobs:
           push: true
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha,scope=emenda-release
+          cache-to: type=gha,mode=max,scope=emenda-release
           provenance: mode=max
           sbom: true
 
