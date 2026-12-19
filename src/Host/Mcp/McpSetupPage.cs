@@ -3,8 +3,9 @@ namespace Emenda.Host.Mcp;
 internal static class McpSetupPage
 {
     // The public origin belongs to the client. Never interpolate proxy headers or credentials.
-    private static readonly string Html = ReadPage("Setup");
-    private static readonly string Consent = ReadPage("Authorize");
+    private static readonly string Verification = ReadPage("Verify");
+    private static readonly string Html = ReadPage("Setup").Replace("<!-- verify -->", Verification);
+    private static readonly string Consent = ReadPage("Authorize").Replace("<!-- verify -->", Verification);
 
     private static string ReadPage(string name)
     {

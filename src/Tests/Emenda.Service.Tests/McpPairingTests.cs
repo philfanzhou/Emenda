@@ -64,6 +64,9 @@ public sealed class RemoteMcpPairingTests
         using var page = await human.GetAsync("/setup/authorize");
         page.EnsureSuccessStatusCode();
         Assert.Contains("connect-src 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
+        var consent = await page.Content.ReadAsStringAsync();
+        Assert.Contains("复制自检提示词", consent);
+        Assert.Contains("不要重新配对、修改配置或展示凭据和学生数据", consent);
         Assert.Equal(HttpStatusCode.Forbidden, (await human.PostAsync("/setup/device", null)).StatusCode);
         async Task<(string Code, string Device)> Begin()
         {
