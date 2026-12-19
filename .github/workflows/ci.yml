@@ -115,6 +115,7 @@ jobs:
             APP_REVISION=${{ github.sha }}
             APP_CHANNEL=ci
           cache-from: type=gha,scope=emenda-release
+          cache-to: type=gha,mode=max,scope=emenda-release
 
       - name: Verify offline configuration check with the packaged caller registry
         run: |
