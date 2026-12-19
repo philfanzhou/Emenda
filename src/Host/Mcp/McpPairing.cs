@@ -15,24 +15,29 @@ internal sealed class McpPairing(HttpClient portal, string origin, string caller
     private readonly Dictionary<string, Device> pending = [];
     private readonly Dictionary<string, Grant> active = [];
 
-    private sealed class Device(string digest, DateTimeOffset deadline)
+    private sealed class Device(string digest, DateTimeOffset createdAt)
     {
         internal readonly string Digest = digest;
-        internal readonly DateTimeOffset Deadline = deadline;
+        internal readonly DateTimeOffset Deadline = createdAt.AddSeconds(Lifetime);
+        internal DateTimeOffset LastPoll = createdAt;
         internal int Attempts;
         internal string? Ticket;
+        internal string? Receipt;
         internal string? Access;
         internal DateTimeOffset Expires;
         internal Student[] Students = [];
         internal string? Selected;
     }
 
-    private sealed record Grant(McpKey Key, string Access, DateTimeOffset Expires);
+    private sealed record Grant(McpKey Key, string Access, DateTimeOffset Expires, string Receipt)
+    {
+        internal bool Verified;
+    }
     private sealed record Student(string Id, string Name);
     private sealed record Account(bool Success, bool StudentLookupConfirmed, Student[]? Students,
         string? AccessToken, long ExpiresIn, bool IsTeacher, bool StudentPortalEnabled);
     internal sealed record Login(string Code, string Username, string Password);
-    internal sealed record Approval(string Code, string? StudentId);
+    internal sealed record Approval(string Code, string? StudentId, string? Action = null);
 
     internal static void Register(IServiceCollection services, IConfiguration config)
     {
@@ -98,7 +103,7 @@ internal sealed class McpPairing(HttpClient portal, string origin, string caller
             if (pending.Count >= 1024 || active.Count >= 4096) return Results.StatusCode(429);
             var code = RandomHex(6);
             var device = code + RandomHex(32);
-            if (!pending.TryAdd(code, new Device(Hash(device), now.AddSeconds(Lifetime)))) return Results.StatusCode(429);
+            if (!pending.TryAdd(code, new Device(Hash(device), now))) return Results.StatusCode(429);
             return Results.Ok(new { user_code = code, device_code = device, expires_in = Lifetime, interval = 5 });
         }
     }
@@ -132,18 +137,24 @@ internal sealed class McpPairing(HttpClient portal, string origin, string caller
             device.Access = account.AccessToken;
             device.Expires = start.AddSeconds(Math.Min(account.ExpiresIn, 7200));
             device.Students = account.Students!;
-            device.Ticket = Hash(ticket);
+            device.Ticket = Hash(login.Code + ":" + ticket);
             return Results.Ok(new { ticket, students = device.Students, expiresAt = device.Expires });
         }
     }
 
     private async Task<IResult> ApproveAsync(Approval approval, HttpRequest request, CancellationToken ct)
     {
-        var ticket = Hash(Bearer(request));
+        if (approval.Code is not { Length: 12 }) return Results.BadRequest();
+        var bearer = Bearer(request);
+        if (bearer.Length != 64) return Results.Unauthorized();
+        var ticket = Hash(approval.Code + ":" + bearer);
         Device? device;
         lock (gate)
         {
-            if (approval.Code == null || !pending.TryGetValue(approval.Code, out device) ||
+            if (approval.Action == "status" && approval.StudentId == null)
+                return Status(approval.Code, ticket);
+            if (approval.Action != null) return Results.BadRequest();
+            if (!pending.TryGetValue(approval.Code, out device) ||
                 device.Ticket != ticket || device.Access == null || device.Deadline <= clock.GetUtcNow())
                 return Results.Unauthorized();
             if (approval.StudentId == null)
@@ -162,10 +173,37 @@ internal sealed class McpPairing(HttpClient portal, string origin, string caller
         {
             if (device.Ticket != ticket || device.Deadline <= clock.GetUtcNow() || device.Expires <= clock.GetUtcNow()
                 || !pending.ContainsKey(approval.Code)) return Results.StatusCode(410);
+            // The browser can now only read progress, never approve twice or claim the key.
+            device.Receipt = ticket;
             device.Ticket = null;
             device.Selected = approval.StudentId;
             return Results.NoContent();
         }
+    }
+
+    private IResult Status(string code, string receipt)
+    {
+        var now = clock.GetUtcNow();
+        if (pending.TryGetValue(code, out var device) && device.Receipt == receipt)
+        {
+            var until = device.Deadline < device.Expires ? device.Deadline : device.Expires;
+            if (until <= now) return Results.StatusCode(410);
+            return Results.Ok(new
+            {
+                state = "waiting", secondsLeft = (int)Math.Ceiling((until - now).TotalSeconds),
+                stalled = now - device.LastPoll > TimeSpan.FromSeconds(20)
+            });
+        }
+        var grant = active.Values.FirstOrDefault(g => g.Receipt == receipt);
+        if (grant == null || grant.Expires <= now || grant.Key.CreatedAt.AddSeconds(Lifetime) <= now)
+            return Results.StatusCode(410);
+        return Results.Ok(new { state = grant.Verified ? "verified" : "issued" });
+    }
+
+    internal void MarkVerified(McpKey key)
+    {
+        lock (gate)
+            if (active.TryGetValue(key.Digest, out var grant)) grant.Verified = true;
     }
 
     private IResult Redeem(HttpRequest request)
@@ -176,12 +214,16 @@ internal sealed class McpPairing(HttpClient portal, string origin, string caller
             var now = clock.GetUtcNow();
             if (secret.Length != 76 || !pending.TryGetValue(secret[..12], out var device)
                 || device.Digest != Hash(secret) || device.Deadline <= now) return Results.Unauthorized();
-            if (device.Selected == null) return Results.StatusCode(202);
+            if (device.Selected == null)
+            {
+                device.LastPoll = now;
+                return Results.StatusCode(202);
+            }
             pending.Remove(secret[..12]);
             if (device.Expires <= now) return Results.Unauthorized();
             var token = "epair" + RandomHex(32);
             var key = new McpKey(Guid.NewGuid(), caller, device.Selected, "Portal", Hash(token), now);
-            active.Add(key.Digest, new Grant(key, device.Access!, device.Expires));
+            active.Add(key.Digest, new Grant(key, device.Access!, device.Expires, device.Receipt!));
             return Results.Ok(new { token, expiresAt = device.Expires });
         }
     }

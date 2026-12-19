@@ -40,12 +40,17 @@ small{display:block;color:#526866;margin:18px 4px}
 </form>
 <form id="approve" method="post" hidden>
 <h1>允许读取谁的错题？</h1>
-<p>请核对本机配对码 <b id="match"></b>。该 Agent 将能读取所选学生已确认的错题，包括作答、解析和题图。</p>
+<p>请核对配对码 <b id="match"></b>。如果与 Agent 当前显示的码不同，请取消。该 Agent 将能读取所选学生已确认的错题，包括作答、解析和题图。</p>
 <label>学生<select id="student" required></select></label>
 <p>授权最晚于 <time id="until"></time> 失效。请确认你信任这个 Agent 及其使用的模型服务。</p>
 <div class="actions"><button id="cancel" type="button">取消</button><button>允许只读访问</button></div>
 </form>
-<div id="done" hidden><h1 id="result"></h1><p>可以关闭这个页面，回到 Agent 查看连接结果。</p></div>
+<div id="done" hidden>
+<h1 id="result" aria-live="polite"></h1>
+<p id="pair" hidden>本次配对码 <b id="pairedCode"></b></p>
+<p id="hint"></p>
+<a id="retry" href="/setup/authorize" hidden>输入新的配对码</a>
+</div>
 <p id="status" role="alert"></p>
 </section>
 <small>账号和密码只在此页输入。请勿将密码、密钥或含有学生信息的截图发到对话中。</small>
@@ -53,11 +58,11 @@ small{display:block;color:#526866;margin:18px 4px}
 <script>
 const $ = id => document.getElementById(id);
 let ticket, code;
-async function send(action, body) {
+async function send(action, body, signal) {
   const headers = {'Content-Type':'application/json'};
   if (ticket) headers.Authorization = 'Bearer ' + ticket;
   const response = await fetch('/setup/' + action, {
-    method:'POST', headers, body:JSON.stringify(body), credentials:'omit', redirect:'error', cache:'no-store'
+    method:'POST', headers, body:JSON.stringify(body), credentials:'omit', redirect:'error', cache:'no-store', signal
   });
   if (!response.ok) throw new Error(String(response.status));
   return response.status === 204 ? null : response.json();
@@ -93,14 +98,63 @@ $('login').onsubmit = event => {
     $('student').focus();
   });
 };
+function show(title, hint) {
+  if ($('result').textContent !== title) $('result').textContent = title;
+  $('hint').textContent = hint;
+}
+async function track() {
+  let issuedAt, failures = 0;
+  const deadline = Date.now() + (5 + 2) * 60000;
+  while (Date.now() < deadline) {
+    let data;
+    try {
+      data = await send('approve', {code, action:'status'}, AbortSignal.timeout(10000));
+      failures = 0;
+    } catch (e) {
+      if (e.message === '410') {
+        show('本次配对已结束', '请先向 Agent 核实是否已连接。若配对超时或授权失效，请停止旧任务，只申请一个新码再登录。');
+        $('retry').hidden = false;
+        return;
+      }
+      if (++failures >= 3) break;
+      show('暂时查不到进度', '正在重试，请勿重复授权。');
+    }
+    if (data?.state === 'verified') {
+      show('MCP 连接验证通过', 'Agent 已成功调用错题统计工具。可以关闭页面，回到 Agent 查看结果。');
+      return;
+    }
+    if (data?.state === 'issued') {
+      issuedAt ??= Date.now();
+      if (Date.now() - issuedAt >= 2 * 60000) {
+        show('密钥已发放，尚未验证', '请让 Agent 加载现有连接并调用 mistake_summary，检查失败步骤。无需再次授权。');
+        return;
+      }
+      show('密钥已发放，等待验证', '正在等待 Agent 调用错题统计工具。请勿重新配对。');
+    } else if (data?.state === 'waiting') {
+      show(data.stalled ? '未检测到 Agent 领取请求' : '已授权，等待 Agent 领取密钥',
+        (data.stalled ? '请核对配对码。若一致，让 Agent 继续原任务。若不同，请停止旧任务，等本次配对到期再重试。' : '请保持 Agent 运行。') +
+        '领取期限还剩 ' + data.secondsLeft + ' 秒。');
+    } else if (!failures) break;
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  show('暂时无法确认进度', '请回到 Agent 检查领取和验证结果。确认原任务失败后再重新配对。');
+}
 function finish(studentId) {
   run(async () => {
     await send('approve', {code,studentId});
-    ticket = null;
     $('student').replaceChildren();
     $('approve').hidden = true;
-    $('result').textContent = studentId ? '已授权，等待 Agent 验证' : '已取消配对';
     $('done').hidden = false;
+    if (studentId) {
+      $('pairedCode').textContent = code;
+      $('pair').hidden = false;
+      show('已授权', '正在查询 Agent 连接进度。');
+      await track();
+    } else {
+      show('已取消配对', '可以关闭页面，或使用 Agent 当前的配对码重新登录。');
+      $('retry').hidden = false;
+    }
+    ticket = null;
   });
 }
 $('approve').onsubmit = event => { event.preventDefault(); finish($('student').value); };
