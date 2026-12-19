@@ -106,6 +106,13 @@ if [[ -n ${EMENDA_STUDIA_BASE_URL:-}${EMENDA_STUDIA_ADMIN_DIRECTORY_KEY:-} ]]; t
     require_env EMENDA_STUDIA_BASE_URL
     require_env EMENDA_STUDIA_ADMIN_DIRECTORY_KEY
 fi
+if [[ -n ${EMENDA_MCP_PORTAL_URL:-}${EMENDA_MCP_PUBLIC_ORIGIN:-} ]]; then
+    require_env EMENDA_MCP_PORTAL_URL
+    require_env EMENDA_MCP_PUBLIC_ORIGIN
+    optional+=(-e "Emenda__Mcp__Portal__BaseUrl=$EMENDA_MCP_PORTAL_URL"
+               -e "Emenda__Mcp__Portal__PublicOrigin=$EMENDA_MCP_PUBLIC_ORIGIN"
+               -e "Emenda__Mcp__Portal__Caller=${EMENDA_CALLER_NAME:-platform}")
+fi
 if [[ -n ${EMENDA_STUDENT_ASSERTION_ISSUER:-}${EMENDA_STUDENT_ASSERTION_AUDIENCE:-}${EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE:-}${EMENDA_STUDENT_ASSERTION_CALLER:-} ]]; then
     require_env EMENDA_STUDENT_ASSERTION_ISSUER
     require_env EMENDA_STUDENT_ASSERTION_AUDIENCE

@@ -17,7 +17,17 @@ public sealed class RemoteMcpSetupTests
         Assert.Equal("utf-8", response.Content.Headers.ContentType?.CharSet);
         Assert.Contains("form-action 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
         var html = await response.Content.ReadAsStringAsync();
-        Assert.Contains("~/.workbuddy/mcp.json", html);
+        var guide = html.Split("<summary>部分客户端的配置示例</summary>")[0];
+        Assert.DoesNotContain("workbuddy", guide, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mcpServers", guide);
+        Assert.Contains("POST /setup/device", guide);
+        Assert.Contains("POST /setup/token", guide);
+        using var generic = Template(html, "mcp-connection");
+        using var example = Template(html, "workbuddy-template");
+        var server = example.RootElement.GetProperty("mcpServers").GetProperty("emenda");
+        Assert.Equal("streamableHttp", server.GetProperty("type").GetString());
+        foreach (var field in new[] { "url", "headers" })
+            Assert.True(JsonElement.DeepEquals(generic.RootElement.GetProperty(field), server.GetProperty(field)));
         Assert.DoesNotContain(StandaloneWebApplicationFactory.CallerKey, html);
         Assert.DoesNotContain("emcp_", html);
         Assert.DoesNotContain("<input", html);
@@ -32,16 +42,17 @@ public sealed class RemoteMcpSetupTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/mcp", null)).StatusCode);
     }
 
-    // Exercise the exact public template against the SDK, without touching a user's WorkBuddy files.
+    private static JsonDocument Template(string html, string id) =>
+        JsonDocument.Parse(html.Split($"<code id=\"{id}\">")[1].Split("</code>")[0]);
+
+    // Exercise the client-independent connection parameters against the SDK.
     internal static async Task<HttpClientTransportOptions> ReadOptionsAsync(HttpClient http, Uri setup, string key, CancellationToken ct)
     {
         var html = await http.GetStringAsync(setup, ct);
-        var json = html.Split("<code id=\"workbuddy-template\">")[1].Split("</code>")[0];
-        using var template = JsonDocument.Parse(json);
-        var entry = Assert.Single(template.RootElement.GetProperty("mcpServers").EnumerateObject());
-        Assert.Equal("emenda", entry.Name);
-        var server = entry.Value;
-        Assert.Equal("streamableHttp", server.GetProperty("type").GetString());
+        using var template = Template(html, "mcp-connection");
+        var server = template.RootElement;
+        Assert.Equal("emenda", server.GetProperty("name").GetString());
+        Assert.Equal("streamable-http", server.GetProperty("transport").GetString());
         var path = server.GetProperty("url").GetString();
         Assert.Equal("/mcp", path);
         var header = Assert.Single(server.GetProperty("headers").EnumerateObject());
