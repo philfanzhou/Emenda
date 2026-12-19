@@ -282,6 +282,7 @@ app.MapMistakeHttpEndpoints();
 app.MapAdminConsole();
 app.MapExtractionEndpoints();
 app.MapMistakeImageEndpoints();
+app.MapPost("/api/repractice/sources", RepracticeSources.ReadAsync).WithName("HomeworkRepracticeSourcesV1");
 app.MapMistakeContractEndpoints();
 // Health endpoints (IKJFIX): anonymous, outside the /api group.
 app.MapMistakeHealthEndpoints();
