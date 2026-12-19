@@ -38,7 +38,7 @@ code { font:14px/1.6 ui-monospace,monospace }
 <h1>让你的智能体连接错题本</h1>
 <p>把下面这句话发给你正在用的智能体。它会检查能否连接远程 MCP，并按自己的配置方式接入。你只需登录、选择学生并确认授权。</p>
 <section aria-label="发送给 Agent 的消息">
-  <p id="prompt">请阅读 <span id="address">【本页地址】</span> 并按你当前客户端的方式接入 Emenda MCP。保留已有连接，给我配对码和登录链接，等我授权后领取密钥并验证。不要在聊天里显示凭据或学生数据。如果无法自动配置，请说明缺少的能力和我需要做的步骤。</p>
+  <p id="prompt">请阅读 <span id="address">【本页地址】</span> 并按你当前客户端的方式接入 Emenda MCP。保留已有连接，只启动一个配对任务，给我配对码和登录链接。用同一任务持续轮询，不要自动换码。授权后领取密钥并验证，告诉我结果。不要在聊天里显示凭据或学生数据。如果无法自动配置，请说明缺少的能力和我需要做的步骤。</p>
   <div class="row">
     <button id="copy" type="button" hidden>复制这句话</button>
     <span id="status" role="status">请用管理员提供的 HTTPS 地址替换【本页地址】。</span>
@@ -72,10 +72,11 @@ code { font:14px/1.6 ui-monospace,monospace }
     <li>已有同名连接时，先核对传输类型和完整地址。若不匹配，停止并请用户确认，不调用旧连接，不复制或覆盖密钥。仅在两者匹配且用户希望沿用原授权时验证旧连接，验证成功即可复用。更换密钥前另行确认。</li>
   </ol>
   <h2>配对并保存连接</h2>
+  <p><b>一次只运行一个配对任务。</b>已有任务时继续原任务，重复询问进度或收到 202 都不要重新申请。新码不会使旧码作废，也不能领取旧码的授权。原进程中断或丢失设备凭据时，说明失败并等待用户明确要求重试。</p>
   <ol>
     <li>由受信任的客户端进程执行请求，不从浏览器页面发起 MCP 调用。禁止重定向、转发凭据、打印响应体或下载执行远程脚本。仅向用户显示同源登录链接和配对码。不要代填密码或读取用户的登录页面、Cookie 和学生信息。</li>
     <li>空正文 <code>POST /setup/device</code>，在本机进程内保管 <code>device_code</code>，将 <code>user_code</code> 与完整的 <code>/setup/authorize</code> 链接交给用户，提示本人在 5 分钟内登录确认。不要把任何码拼进 URL。若返回 404，当前部署未启用自助登录，已有管理员密钥时仅通过本机安全密码框接收。</li>
-    <li>在同一进程每隔 <code>interval</code> 秒空正文 <code>POST /setup/token</code>，请求头为 <code>Authorization: Bearer &lt;device_code&gt;</code>。202 继续等待，最多等 <code>expires_in</code> 秒。200 只领取一次，使用响应的 <code>token</code>。其余状态立即停止。不要把配对码或设备凭据当成 MCP 密钥。</li>
+    <li>在同一进程用原设备凭据每隔 <code>interval</code> 秒空正文 <code>POST /setup/token</code>，请求头为 <code>Authorization: Bearer &lt;device_code&gt;</code>。202 继续等待，不需要用户回话。200 只领取一次，使用响应的 <code>token</code>。从申请起超过 <code>expires_in</code> 秒、收到 401 或其他意外状态时，停止任务并向用户报告超时或错误码，不要自动换码。不要把配对码或设备凭据当成 MCP 密钥。</li>
     <li>若客户端提供 Bearer Token 字段，仅填原始 token。若使用自定义请求头，将 <code>EMENDA_KEY</code> 替换为 token，保留一个 Bearer 前缀和空格。优先使用密钥存储或客户端进程可读取的专用环境变量，禁止把密钥写进对话、命令行参数、日志、共享项目文件或脚本。</li>
     <li>只合并名为 <code>emenda</code> 的连接，保留其余设置。必须使用文件时，先在进程内解析私有配置，损坏则停止。仅允许当前用户读取，原子写入，取消或写入失败时保留原配置。</li>
   </ol>

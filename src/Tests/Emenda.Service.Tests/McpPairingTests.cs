@@ -96,16 +96,43 @@ public sealed class RemoteMcpPairingTests
         }
         async Task<HttpStatusCode> Approve(string code, string? studentId) =>
             (await human.PostAsJsonAsync("/setup/approve", new { code, studentId, caller = "forged" })).StatusCode;
+        async Task Progress(string code, string? state, bool stalled = false)
+        {
+            using var response = await human.PostAsJsonAsync("/setup/approve", new { code, action = "status" });
+            Assert.True(response.Headers.CacheControl!.NoStore);
+            if (state == null)
+            {
+                Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
+                return;
+            }
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(state, json.GetProperty("state").GetString());
+            Assert.Equal(state == "waiting" ? 3 : 1, json.EnumerateObject().Count());
+            if (state == "waiting")
+            {
+                Assert.Equal(stalled, json.GetProperty("stalled").GetBoolean());
+                Assert.InRange(json.GetProperty("secondsLeft").GetInt32(), 1, 300);
+            }
+        }
 
         var (stale, expired) = await Begin();
+        await Login(stale);
+        await Progress(stale, null);
+        Assert.Equal(HttpStatusCode.BadRequest, (await human.PostAsJsonAsync("/setup/approve",
+            new { code = stale, action = "unknown" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, await Approve(stale, "student-a"));
         clock.Now = clock.Now.AddMinutes(5);
+        await Progress(stale, null);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Poll(expired)).StatusCode);
         var (other, cancelled) = await Begin();
         var (code, device) = await Begin();
         Assert.Equal(HttpStatusCode.Unauthorized, (await Poll(code + new string('0', 64))).StatusCode);
         await Login(other);
+        var wrongTicket = human.DefaultRequestHeaders.Authorization;
         Assert.Equal(HttpStatusCode.Unauthorized, await Approve(code, "student-a"));
         Assert.Equal(HttpStatusCode.NoContent, await Approve(other, null));
+        await Progress(other, null);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Poll(cancelled)).StatusCode);
         await Login(code);
         Assert.Equal(HttpStatusCode.Forbidden, await Approve(code, "student-b"));
@@ -115,21 +142,45 @@ public sealed class RemoteMcpPairingTests
         portal.Student = "student-a";
         Assert.Equal(HttpStatusCode.NoContent, await Approve(code, "student-a"));
         Assert.Equal(HttpStatusCode.Unauthorized, await Approve(code, "student-a"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Approve(code, null));
+        var receipt = human.DefaultRequestHeaders.Authorization;
+        var status = new { code, action = "status" };
+        human.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await human.PostAsJsonAsync("/setup/approve", status)).StatusCode);
+        agent.DefaultRequestHeaders.Authorization = receipt;
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.PostAsJsonAsync("/setup/approve", status)).StatusCode);
+        human.DefaultRequestHeaders.Authorization = wrongTicket;
+        await Progress(code, null);
+        human.DefaultRequestHeaders.Authorization = receipt;
+        await Progress(code, "waiting");
+        var (second, differentDevice) = await Begin();
+        clock.Now = clock.Now.AddSeconds(21);
+        Assert.Equal(HttpStatusCode.Accepted, (await Poll(differentDevice)).StatusCode);
+        await Progress(second, null);
+        await Progress(code, "waiting", stalled: true);
         var replies = await Task.WhenAll(Poll(device), Poll(device));
         Assert.Single(replies, x => x.StatusCode == HttpStatusCode.Unauthorized);
         var success = Assert.Single(replies, x => x.IsSuccessStatusCode);
         var key = (await success.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        await Progress(code, "issued");
+        await Progress(second, null);
         agent.DefaultRequestHeaders.Authorization = null;
         var options = await RemoteMcpSetupTests.ReadOptionsAsync(agent, new Uri(agent.BaseAddress!, "/setup"), key, default);
         await using var client = await McpClient.CreateAsync(new HttpClientTransport(options, agent));
         Assert.Equal(4, (await client.ListToolsAsync()).Count);
+        await Progress(code, "issued");
         Assert.False((await client.CallToolAsync("mistake_summary")).IsError is true);
+        await Progress(code, "verified");
+        clock.Now = clock.Now.AddMinutes(5);
+        await Progress(code, null);
+        Assert.Equal(4, (await client.ListToolsAsync()).Count);
         agent.DefaultRequestHeaders.Authorization = new("Bearer", key);
         portal.Offline = true;
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await agent.PostAsync("/mcp", null)).StatusCode);
         portal.Offline = false;
         portal.Student = "student-b";
         Assert.Equal(HttpStatusCode.Unauthorized, (await agent.PostAsync("/mcp", null)).StatusCode);
+        await Progress(code, null);
         portal.Student = "student-a";
         Assert.Equal(HttpStatusCode.Unauthorized, (await agent.PostAsync("/mcp", null)).StatusCode);
 
@@ -143,6 +194,7 @@ public sealed class RemoteMcpPairingTests
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (revoke) Assert.Equal(HttpStatusCode.NoContent, (await agent.PostAsync("/setup/revoke", null)).StatusCode);
             else clock.Now = clock.Now.AddMinutes(10);
+            await Progress(code, null);
             Assert.Equal(HttpStatusCode.Unauthorized, (await agent.PostAsync("/mcp", null)).StatusCode);
         }
     }
