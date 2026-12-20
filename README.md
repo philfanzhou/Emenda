@@ -80,7 +80,7 @@ the [paired AI Tutor implementation](integrations/ai-tutor/README.md) and the
 ### HTTP contracts
 
 The lifecycle contract is [mistake-http-v15](docs/Integration/mistake-http-v15.json) and the
-extraction contract is [emenda-extraction-v25](docs/Integration/emenda-extraction-v25.json);
+extraction contract is [emenda-extraction-v26](docs/Integration/emenda-extraction-v26.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
 documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v22`) stay available as historical versions.
 
@@ -96,6 +96,10 @@ mistake and its process logs unchanged into `legacy_archive`, then removes them 
 `start.sh` are no longer read. Nothing references the objects under `mistakes/conversation/` any
 more and no route reads or signs them; remove that prefix from the bucket once the archive is no
 longer needed. v31 is forward-only: back up the database before upgrading.
+
+### Exam annotations (schema v43)
+
+A signed collection caller can read `exams/{id}/annotations/summary` and `exams/{id}/pages/{position}/annotation`. The teacher portal authorizes the actor and supplies the subject and teacher account on PUT to the latter route. The server derives the immutable page ID and stores one JSONB document per student, exam and position in `student_exam_annotation`, with the last teacher, update time and edit token. A document contains up to 2,000 marks and 1,000,000 JSON characters. Clearing marks writes an empty document. Stale or missing tokens on subsequent saves return 409. No rendered images or revision history are stored.
 
 ### Worksheet collection and archival (schema v35)
 

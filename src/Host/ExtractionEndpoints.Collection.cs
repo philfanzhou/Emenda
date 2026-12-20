@@ -104,6 +104,7 @@ public static partial class ExtractionEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(ExamRequestBudgetBytes));
         MapWorksheets(group);
         var exams = group.MapGroup("/exams");
+        MapExamAnnotations(exams);
         exams.MapGet("", async (string student, int? page, int? subject, MistakeDbContext db, CancellationToken ct) =>
         {
             if (page is < MinExamPage or > MaxExamPage || subject is < MinExamSubject or > MaxExamSubject) throw new ExtractionException("invalid_filter");

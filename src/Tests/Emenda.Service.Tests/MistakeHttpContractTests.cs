@@ -124,29 +124,30 @@ public sealed class MistakeHttpContractTests
     [InlineData("mistake-http-v1", "mistake-http-v15")][InlineData("mistake-http-v2", "mistake-http-v15")]
     [InlineData("mistake-http-v3", "mistake-http-v15")][InlineData("mistake-http-v4", "mistake-http-v15")]
     [InlineData("mistake-http-v5", "mistake-http-v15")][InlineData("mistake-http-v6", "mistake-http-v15")]
-    [InlineData("emenda-extraction-v24", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v22", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v23", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v16", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v20", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v21", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v19", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v18", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v17", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v15", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v14", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v13", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v12", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v11", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v10", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v9", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v8", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v7", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v6", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v5", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v4", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v3", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v2", "emenda-extraction-v25")]
+    [InlineData("emenda-extraction-v25", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v24", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v22", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v23", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v16", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v20", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v21", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v19", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v18", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v17", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v15", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v14", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v13", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v12", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v11", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v10", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v9", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v8", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v7", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v6", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v5", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v4", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v3", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v2", "emenda-extraction-v26")]
     [InlineData("mistake-http-v8", "mistake-http-v15")]
     [InlineData("mistake-http-v9", "mistake-http-v15")]
     [InlineData("mistake-http-v10", "mistake-http-v15")]
@@ -155,8 +156,8 @@ public sealed class MistakeHttpContractTests
     [InlineData("mistake-http-v12", "mistake-http-v15")]
     [InlineData("mistake-http-v11", "mistake-http-v15")]
     [InlineData("mistake-http-v7", "mistake-http-v15")]
-    [InlineData("emenda-intake-v1", "emenda-extraction-v25")]
-    [InlineData("emenda-extraction-v1", "emenda-extraction-v25")]
+    [InlineData("emenda-intake-v1", "emenda-extraction-v26")]
+    [InlineData("emenda-extraction-v1", "emenda-extraction-v26")]
     public async Task PreviousPublishedBytesStayAvailableWithTheirOwnHashAndHistoricalMarkerAsync(string version, string successor)
     {
         using var factory = new StandaloneWebApplicationFactory(null);
@@ -205,7 +206,7 @@ public sealed class MistakeHttpContractTests
         await app.StartAsync();
         using var client = app.GetTestClient();
         (await client.GetAsync("/contracts/mistake-http-v15.json")).StatusCode.Should().Be(HttpStatusCode.OK);
-        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v25.json");
+        using var extraction = await client.GetAsync("/contracts/emenda-extraction-v26.json");
         extraction.EnsureSuccessStatusCode();
         extraction.Headers.Contains("X-Emenda-Contract-Status").Should().BeFalse();
         using var contract = System.Text.Json.JsonDocument.Parse(await extraction.Content.ReadAsStringAsync());
@@ -213,6 +214,9 @@ public sealed class MistakeHttpContractTests
         requestBodies.TryGetProperty("QuestionRevision", out _).Should().BeFalse();
         requestBodies.TryGetProperty("ExtractionRevision", out _).Should().BeFalse();
         var paths = contract.RootElement.GetProperty("paths");
+        var annotation = paths.GetProperty("/api/intake/extractions/collection/{student}/exams/{id}/pages/{position}/annotation");
+        Assert.True(annotation.TryGetProperty("get", out _));
+        Assert.True(annotation.GetProperty("put").GetProperty("responses").TryGetProperty("409", out _));
         var pageManifest = paths.GetProperty("/api/intake/extractions/images").GetProperty("post")
             .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
         Assert.Equal(60, pageManifest.GetProperty("properties").GetProperty("pages").GetProperty("maxItems").GetInt32());
