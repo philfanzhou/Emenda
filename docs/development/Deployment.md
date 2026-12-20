@@ -201,7 +201,7 @@ Mistakes enter through the AI Tutor-backed path only:
 - `POST /api/intake/extractions` — asynchronous automatic extraction (StructaDoc layout plus
   AI Tutor recognition and judgement). It requires both configured upstreams. See
   [Automatic extraction](../modules/AutomaticExtraction.md) for configuration, limits and
-  the `emenda-extraction-v26` contract. Upgrade Emenda to schema 40 before enabling Portal exam links (mistake-http-v15). Upgrade Emenda to schema 37 and the student portal before accepting photo-only exams. Schema 37 preserves existing records and allows missing titles, subjects and dates. The previous schema requires all three fields for every record before downgrade. The portal uses its existing caller key and student assertion signer for worksheet page receipts. Back up the Emenda database and private mistakes bucket together. Deploy schema 41 and complete [worksheet recovery](#worksheet-recovery) before switching archive clients. v17 stores one picture per new question: `questions[].images` is `[]` for new results and the picture is `questions[].primaryImage`. Release a Portal that reads `primaryImage` (falling back to `images` for older records) before or together with this Emenda; an older Portal that reads only `images` shows no task picture for new results, although the grouped summary and the mistake item still show the one picture. v16 added the optional `start=manual` query on `POST /api/intake/extractions/images`, the `AwaitingStart` status and `POST /api/intake/extractions/{id}/start`; callers that omit the query keep immediate queueing. Before enabling v15 withdrawals, upgrade all extraction writers and cleanup workers together so every running worker recognizes withdrawal crop references. On `jobArchived: true` close the review dialog and preserve the saved group.
+  the `emenda-extraction-v27` contract. Upgrade Emenda to schema 40 before enabling Portal exam links (mistake-http-v15). Upgrade Emenda to schema 37 and the student portal before accepting photo-only exams. Schema 37 preserves existing records and allows missing titles, subjects and dates. The previous schema requires all three fields for every record before downgrade. The portal uses its existing caller key and student assertion signer for worksheet page receipts. Back up the Emenda database and private mistakes bucket together. Deploy schema 41 and complete [worksheet recovery](#worksheet-recovery) before switching archive clients. v17 stores one picture per new question: `questions[].images` is `[]` for new results and the picture is `questions[].primaryImage`. Release a Portal that reads `primaryImage` (falling back to `images` for older records) before or together with this Emenda; an older Portal that reads only `images` shows no task picture for new results, although the grouped summary and the mistake item still show the one picture. v16 added the optional `start=manual` query on `POST /api/intake/extractions/images`, the `AwaitingStart` status and `POST /api/intake/extractions/{id}/start`; callers that omit the query keep immediate queueing. Before enabling v15 withdrawals, upgrade all extraction writers and cleanup workers together so every running worker recognizes withdrawal crop references. On `jobArchived: true` close the review dialog and preserve the saved group.
 
 The removed entry points `POST /api/intake/uploads`, `POST /api/mistakes/upload`,
 `POST /api/mistakes` and `/api/mistakes/conversation-collections` are no longer mapped.
@@ -222,7 +222,7 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 | `GET /health/live` | Anonymous | Process liveness |
 | `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when both analysis upstreams are configured |
 | `GET /contracts/mistake-http-v14.json` | Anonymous | Lifecycle contract |
-| `GET /contracts/emenda-extraction-v26.json` | Anonymous | Extraction intake contract |
+| `GET /contracts/emenda-extraction-v27.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |
 
 Earlier contracts (`mistake-http-v1`…`v5`, `emenda-intake-v1`) remain available with an
@@ -236,6 +236,8 @@ used again.
 Schema v29 retires the practice table and practice routes. Roll out Portal clients that only consume mistake analysis and review before upgrading Emenda. Restore the pre-upgrade database and matching service image together for rollback.
 
 ## Archive page index
+
+Schema 44 and extraction v27 add section scoring. Upgrade the provider before enabling the new score forms. Read back the four section fields and scoreToken before enabling writes. Verify an overall-only paper, a partial score and a stale save. Older applications cannot validate schema 44. Preserve section scores and tokens when restoring.
 
 Schema 43 and extraction v26 add the shared exam annotation document. Upgrade Emenda before enabling the teacher writer or learner viewer. Existing exams start with an empty layer. The signed Portal BFF is responsible for verifying the teacher, linked student and subject on every write. No additional credentials or object storage paths are needed. To disable editing, revert the Portal components first. Keep schema 43 to preserve annotations. Restoring a pre-upgrade database discards subsequent edits.
 

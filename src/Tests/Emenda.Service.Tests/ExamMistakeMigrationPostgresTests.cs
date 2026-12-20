@@ -27,7 +27,7 @@ public sealed class ExamMistakeMigrationPostgresTests
                     created_at,source_kind,content,source_detail)
                 VALUES({Guid.NewGuid()},{student},2,1,{$"extract:{job:N}"},'[]',2,now(),'extraction',jsonb_build_object(),jsonb_build_object('jobId',{job}))
                 """);
-        Assert.Equal(43, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+        Assert.Equal(44, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
         var rows = await db.MistakeItems.ToListAsync();
         Assert.Equal(3, rows.Count);
         var linked = Assert.Single(rows.Where(i => i.SourceExamId.HasValue));
