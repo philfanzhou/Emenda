@@ -39,28 +39,51 @@ public static partial class ExtractionEndpoints
     /// <summary>The chunk size a worksheet page upload is read in.</summary>
     private const int ReadBufferBytes = 81920;
 
-    private sealed record ExamScore(decimal? Score, decimal? MaxScore)
+    // A missing component is unknown. Never turn a partially marked paper into a zero.
+    private record ExamScore(decimal? Score, decimal? MaxScore, decimal? ScoreA = null, decimal? MaxScoreA = null,
+        decimal? ScoreB = null, decimal? MaxScoreB = null, Guid? ScoreToken = null)
     {
-        public bool Valid => Score is not < 0 && MaxScore is not <= 0 && !(Score > MaxScore);
+        private bool Split => ScoreA.HasValue || ScoreB.HasValue || MaxScoreA.HasValue || MaxScoreB.HasValue;
+        public decimal? Earned => Split ? ScoreA + ScoreB : Score;
+        public decimal? Possible => Split ? MaxScoreA + MaxScoreB : MaxScore;
+
+        private static bool ValidPair(decimal? earned, decimal? possible) =>
+            earned is not < 0 && possible is not <= 0 && !(earned > possible);
+
+        public bool ValidScore
+        {
+            get
+            {
+                if (!Split) return ValidPair(Score, MaxScore);
+                if (!ValidPair(ScoreA, MaxScoreA) || !ValidPair(ScoreB, MaxScoreB)) return false;
+                try { return ValidPair(Earned, Possible); }
+                catch (OverflowException) { return false; }
+            }
+        }
     }
 
     private sealed record Paper(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         PageReuse[]? Reuse = null);
     private sealed record CheckPages(string Destination, string?[] Hashes);
-    private sealed record ExamDetails(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore)
+    private sealed record ExamDetails(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
+        decimal? ScoreA = null, decimal? MaxScoreA = null, decimal? ScoreB = null, decimal? MaxScoreB = null, Guid? ScoreToken = null)
+        : ExamScore(Score, MaxScore, ScoreA, MaxScoreA, ScoreB, MaxScoreB, ScoreToken)
     {
         public string? NormalizedTitle => string.IsNullOrWhiteSpace(Title) ? null : Title.Trim();
         public bool Valid => NormalizedTitle is not { Length: > MaxExamTitleLength } && Subject is not (< MinExamSubject or > MaxExamSubject)
-            && ExamDate != DateOnly.MinValue && new ExamScore(Score, MaxScore).Valid;
+            && ExamDate != DateOnly.MinValue && ValidScore;
     }
 
     private sealed record Exam(Guid Id, string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
+        decimal? ScoreA, decimal? MaxScoreA, decimal? ScoreB, decimal? MaxScoreB, Guid ScoreToken,
         int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain);
 
     private static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
         SELECT id AS "Id", title AS "Title", subject AS "Subject", exam_date AS "ExamDate",
-          score AS "Score", max_score AS "MaxScore", cardinality(pages) AS "PageCount", analysis_job AS "AnalysisJob",
+          score AS "Score", max_score AS "MaxScore", score_a AS "ScoreA", max_score_a AS "MaxScoreA",
+          score_b AS "ScoreB", max_score_b AS "MaxScoreB", score_token AS "ScoreToken",
+          cardinality(pages) AS "PageCount", analysis_job AS "AnalysisJob",
           result_total AS "ResultTotal", result_incorrect AS "ResultIncorrect", result_uncertain AS "ResultUncertain"
         FROM student_exam WHERE student_id={student}
         """);
@@ -118,23 +141,10 @@ public static partial class ExtractionEndpoints
         exams.MapGet("/{id:guid}", async (string student, Guid id, MistakeDbContext db, CancellationToken ct) =>
             Ok(await ExamAsync(db, student, id, ct)));
         exams.MapPut("/{id:guid}", SaveExamAsync).WithMetadata(new RequestSizeLimitAttribute(ExamRequestBudgetBytes));
-        exams.MapPut("/{id:guid}/details", async (string student, Guid id, ExamDetails details, MistakeDbContext db, CancellationToken ct) =>
-        {
-            if (!details.Valid) throw new ExtractionException("invalid_exam");
-            var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE student_exam SET title={details.NormalizedTitle}, subject={details.Subject}, exam_date={details.ExamDate},
-                    score={details.Score}, max_score={details.MaxScore} WHERE student_id={student} AND id={id}
-                """, ct);
-            return count == 1 ? Ok(new { id }) : Error("exam_not_found", 404);
-        }).WithMetadata(new RequestSizeLimitAttribute(ExamDetailsRequestBudgetBytes));
-        exams.MapPut("/{id:guid}/score", async (string student, Guid id, ExamScore score, MistakeDbContext db, CancellationToken ct) =>
-        {
-            if (!score.Valid) throw new ExtractionException("invalid_score");
-            var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE student_exam SET score={score.Score}, max_score={score.MaxScore} WHERE student_id={student} AND id={id}
-                """, ct);
-            return count == 1 ? Ok(new { id }) : Error("exam_not_found", 404);
-        }).WithMetadata(new RequestSizeLimitAttribute(ExamScoreRequestBudgetBytes));
+        exams.MapPut("/{id:guid}/details", (string student, Guid id, ExamDetails details, MistakeDbContext db, CancellationToken ct) =>
+            UpdateExamAsync(db, student, id, details, null, ct)).WithMetadata(new RequestSizeLimitAttribute(ExamDetailsRequestBudgetBytes));
+        exams.MapPut("/{id:guid}/score", (string student, Guid id, int? subject, ExamScore score, MistakeDbContext db, CancellationToken ct) =>
+            UpdateExamAsync(db, student, id, score, subject, ct)).WithMetadata(new RequestSizeLimitAttribute(ExamScoreRequestBudgetBytes));
         exams.MapGet("/{id:guid}/pages/{position:int}", async (HttpContext http, string student, Guid id, int position, string? size,
             MistakeDbContext db, ExtractionService service, CancellationToken ct) =>
         {
@@ -145,6 +155,30 @@ public static partial class ExtractionEndpoints
         });
         exams.MapPost("/{id:guid}/analysis", AnalyzeExamAsync);
         exams.MapGet("/{id:guid}/analysis", ExamResultAsync);
+    }
+
+    private static async Task<IResult> UpdateExamAsync(MistakeDbContext db, string student, Guid id, ExamScore score,
+        int? subject, CancellationToken ct)
+    {
+        var details = score as ExamDetails;
+        if (details is { Valid: false }) throw new ExtractionException("invalid_exam");
+        if (!score.ValidScore) throw new ExtractionException("invalid_score");
+        var token = Guid.NewGuid();
+        // Older clients may still update a single score, but cannot erase a split they never read.
+        var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE student_exam SET
+                title=CASE WHEN {details != null} THEN {details?.NormalizedTitle} ELSE title END,
+                subject=CASE WHEN {details != null} THEN {details?.Subject} ELSE subject END,
+                exam_date=CASE WHEN {details != null} THEN {details?.ExamDate} ELSE exam_date END,
+                score={score.Earned}, max_score={score.Possible}, score_a={score.ScoreA}, max_score_a={score.MaxScoreA},
+                score_b={score.ScoreB}, max_score_b={score.MaxScoreB}, score_token={token}
+            WHERE student_id={student} AND id={id} AND ({subject}::int IS NULL OR subject={subject})
+              AND (score_token={score.ScoreToken} OR ({score.ScoreToken}::uuid IS NULL
+                AND score_a IS NULL AND max_score_a IS NULL AND score_b IS NULL AND max_score_b IS NULL))
+            """, ct);
+        if (count == 1) return Ok(new { id, scoreToken = token, score = score.Earned, maxScore = score.Possible });
+        var paper = await ExamAsync(db, student, id, ct);
+        return subject.HasValue && subject != paper.Subject ? Error("exam_not_found", 404) : Error("score_conflict", 409);
     }
 
     private static async Task<Exam> ExamAsync(MistakeDbContext db, string student, Guid id, CancellationToken ct) =>

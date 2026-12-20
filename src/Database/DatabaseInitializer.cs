@@ -64,6 +64,7 @@ public static partial class DatabaseInitializer
         StudentWorksheets.MigrationId,
         ArchivePageUses.MigrationId,
         ExamAnnotations.MigrationId,
+        ExamSectionScores.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -472,6 +473,9 @@ public static partial class DatabaseInitializer
         if (version >= 35) expectedColumns.UnionWith(["extraction_job|archived_at|timestamp with time zone|Y",
             "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
+        if (version >= 44) expectedColumns.UnionWith([
+            "student_exam|score_a|numeric|Y", "student_exam|max_score_a|numeric|Y",
+            "student_exam|score_b|numeric|Y", "student_exam|max_score_b|numeric|Y", "student_exam|score_token|uuid|N"]);
         if (version >= 43) expectedColumns.UnionWith([
             "student_exam_annotation|student_id|text|N", "student_exam_annotation|exam_id|uuid|N",
             "student_exam_annotation|position|integer|N", "student_exam_annotation|page_id|uuid|N",
@@ -550,6 +554,7 @@ public static partial class DatabaseInitializer
             : Set("reanalyze_job|status|1");
         if (schema.Extractions) expectedDefaults.UnionWith(ExtractionSchema.Defaults);
         if (ConversationRemovalSchema.Present(version)) expectedDefaults.Add("mistake_item|conversation_active|false");
+        if (version >= 44) expectedDefaults.Add("student_exam|score_token|gen_random_uuid()");
         mismatch = Compare("column default", expectedDefaults, defaults);
         if (mismatch is not null) return Invalid(mismatch);
 
