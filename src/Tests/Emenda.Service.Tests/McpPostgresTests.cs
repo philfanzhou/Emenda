@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Emenda.Database;
 using Emenda.Database.Entities;
@@ -13,6 +14,57 @@ namespace Emenda.Service.Tests;
 
 public sealed class McpPostgresTests
 {
+    [Fact]
+    public async Task GatewayReadsOnlyTheSignedStudentThroughTheProductRoute()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        foreach (var student in new[] { "fixture-a", "fixture-b" })
+            db.MistakeItems.Add(new MistakeItemEntity
+            {
+                StudentId = student, SourceUploadId = "legacy-fixture", Subject = 2, Grade = 5,
+                ReviewStatus = (int)ReviewStatus.Confirmed
+            });
+        await db.SaveChangesAsync();
+        using var signer = RSA.Create(2048);
+        var port = HostProcess.GetAvailablePort();
+        const string trust = "Emenda__Security__PortalStudentAssertions__0__";
+        var claims = PortalStudentAssertionTests.Claims();
+        claims["caller"] = HostProcess.HostCallerName;
+        claims["route"] = "/api/mcp";
+        claims["purpose"] = "mcp-read";
+        claims["sub"] = "fixture-a";
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings__Emenda"] = database.Connection,
+            ["Mistake__Http__Port"] = port.ToString(),
+            ["Emenda__Mcp__GatewayOnly"] = "true",
+            [trust + "CallerName"] = HostProcess.HostCallerName,
+            [trust + "Issuer"] = (string)claims["iss"],
+            [trust + "Audience"] = (string)claims["aud"],
+            [trust + "PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem()
+        };
+        await HostProcess.RunHostAsync([], settings, waitForStartup: true, duringStartup: async ct =>
+        {
+            using var http = new HttpClient();
+            await HostProcess.WaitForRootAsync(http, port, ct);
+            var options = new HttpClientTransportOptions
+            {
+                Endpoint = new Uri($"http://127.0.0.1:{port}/api/mcp"),
+                TransportMode = HttpTransportMode.StreamableHttp,
+                AdditionalHeaders = new Dictionary<string, string>
+                {
+                    ["X-Emenda-Api-Key"] = HostProcess.HostCallerKey,
+                    ["X-Emenda-Student-Assertion"] = PortalStudentAssertionTests.Sign(signer, claims)
+                }
+            };
+            await using var client = await McpClient.CreateAsync(new HttpClientTransport(options), cancellationToken: ct);
+            var result = await client.CallToolAsync("mistake_summary", cancellationToken: ct);
+            var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+            Assert.Equal(1, JsonSerializer.Deserialize<JsonElement>(text).GetProperty("total").GetInt32());
+        });
+    }
+
     [Fact]
     public async Task StreamableHttpReadsConfirmedRecordsWithPersistedKeyOnPostgres()
     {
