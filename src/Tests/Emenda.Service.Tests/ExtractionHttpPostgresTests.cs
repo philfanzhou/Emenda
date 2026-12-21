@@ -242,11 +242,63 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(new { subject = 10 }))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(new { score = 12, maxScore = 10 }))).StatusCode);
         (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(details))).EnsureSuccessStatusCode();
+        var annotation = examPath + "/pages/1/annotation";
+        var summary = examPath + "/annotations/summary";
+        var initial = await Data<JsonElement>(await Send(HttpMethod.Get, annotation));
+        Assert.Equal(JsonValueKind.Null, initial.GetProperty("editToken").ValueKind);
+        var teacher = Guid.NewGuid();
+        var tick = new { id = "a", batchId = "b", type = "check", x = .2, y = .3, size = .07, width = .01, color = "#ff0000" };
+        JsonContent Edit(Guid? token = null, int subject = 2, bool clear = false) => JsonContent.Create(new
+        {
+            teacherId = teacher, subject, baseEditToken = token,
+            document = new { version = 1, marks = clear ? Array.Empty<object>() : new object[] { tick } }
+        });
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Put, annotation, Edit(subject: 3))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Put, examPath + "/pages/3/annotation", Edit())).StatusCode);
+        var invalid = new { teacherId = teacher, subject = 2, document = new { version = 1, marks = new[] { tick, tick } } };
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, annotation, JsonContent.Create(invalid))).StatusCode);
+        var written = await Data<JsonElement>(await Send(HttpMethod.Put, annotation, Edit()));
+        var token = written.GetProperty("editToken").GetGuid();
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, annotation, Edit())).StatusCode);
+        var reopened = await Data<JsonElement>(await Send(HttpMethod.Get, annotation + "?subject=2"));
+        Assert.Equal(token, reopened.GetProperty("editToken").GetGuid());
+        Assert.Equal("a", reopened.GetProperty("document").GetProperty("marks")[0].GetProperty("id").GetString());
+        Assert.Equal("[1]", (await Data<JsonElement>(await Send(HttpMethod.Get, summary))).GetProperty("positions").GetRawText());
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, annotation + "?subject=3")).StatusCode);
+        (await Send(HttpMethod.Put, annotation, Edit(token, clear: true))).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, annotation, Edit(token))).StatusCode);
+        Assert.Empty((await Data<JsonElement>(await Send(HttpMethod.Get, summary))).GetProperty("positions").EnumerateArray());
+
+        var empty = await Data<JsonElement>(await Send(HttpMethod.Get, annotation));
+        var clearedToken = empty.GetProperty("editToken").GetGuid();
+        var edits = await Task.WhenAll(Send(HttpMethod.Put, annotation, Edit(clearedToken)),
+            Send(HttpMethod.Put, annotation, Edit(clearedToken)));
+        Assert.Single(edits, response => response.IsSuccessStatusCode);
+        Assert.Single(edits, response => response.StatusCode == HttpStatusCode.Conflict);
+        var otherPage = await Data<JsonElement>(await Send(HttpMethod.Get, examPath + "/pages/2/annotation"));
+        Assert.Empty(otherPage.GetProperty("document").GetProperty("marks").EnumerateArray());
+
         var filtered = await Data<JsonElement>(await Send(HttpMethod.Get, rootPath + "/exams?subject=2"));
         var edited = Assert.Single(filtered.GetProperty("items").EnumerateArray());
         Assert.Equal(0, edited.GetProperty("score").GetDecimal());
         Assert.Equal(JsonValueKind.Null, edited.GetProperty("maxScore").ValueKind);
-        (await Send(HttpMethod.Put, examPath + "/score", JsonContent.Create(new { score = 82.5, maxScore = 100 }))).EnsureSuccessStatusCode();
+        var scorePath = examPath + "/score";
+        var tokenBefore = edited.GetProperty("scoreToken").GetGuid();
+        var split = new { scoreToken = tokenBefore, scoreA = 50.5, maxScoreA = 70, scoreB = 0, maxScoreB = 30 };
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Put, scorePath + "?subject=3", JsonContent.Create(split))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Put, scorePath, JsonContent.Create(new { scoreB = 31, maxScoreB = 30 }))).StatusCode);
+        (await Send(HttpMethod.Put, scorePath + "?subject=2", JsonContent.Create(split))).EnsureSuccessStatusCode();
+        var combined = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
+        Assert.Equal(50.5m, combined.GetProperty("score").GetDecimal());
+        Assert.Equal(100, combined.GetProperty("maxScore").GetDecimal());
+        Assert.Equal(0, combined.GetProperty("scoreB").GetDecimal());
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, scorePath, JsonContent.Create(split))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, detailsPath, JsonContent.Create(details))).StatusCode);
+        var pendingScore = new { details.title, details.subject, details.examDate, scoreA = 12, scoreToken = combined.GetProperty("scoreToken").GetGuid() };
+        var partialScore = await Data<JsonElement>(await Send(HttpMethod.Put, detailsPath, JsonContent.Create(pendingScore)));
+        Assert.Equal(JsonValueKind.Null, partialScore.GetProperty("score").ValueKind);
+        var overall = new { score = 82.5, maxScore = 100, scoreToken = partialScore.GetProperty("scoreToken").GetGuid() };
+        (await Send(HttpMethod.Put, scorePath, JsonContent.Create(overall))).EnsureSuccessStatusCode();
         (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         var saved = await Data<JsonElement>(await Send(HttpMethod.Get, examPath));
         Assert.Equal("Math", saved.GetProperty("title").GetString());

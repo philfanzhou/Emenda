@@ -63,6 +63,8 @@ public static partial class DatabaseInitializer
         ExamMistakes.MigrationId,
         StudentWorksheets.MigrationId,
         ArchivePageUses.MigrationId,
+        ExamAnnotations.MigrationId,
+        ExamSectionScores.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -430,6 +432,7 @@ public static partial class DatabaseInitializer
         if (schema.Corrections) expectedTables.UnionWith(ExtractionCorrectionsSchema.Tables);
         if (schema.Deletion) expectedTables.Add("extraction_deletion");
         if (version >= 38) expectedTables.Add("image_location");
+        if (version >= 43) expectedTables.Add("student_exam_annotation");
         if (version >= 42) expectedTables.UnionWith(["archive_page_use", "archive_page_cursor"]);
         if (version >= 41) expectedTables.Add("student_worksheet");
         if (version >= 36) expectedTables.UnionWith(["worksheet_page", "student_exam"]);
@@ -470,6 +473,14 @@ public static partial class DatabaseInitializer
         if (version >= 35) expectedColumns.UnionWith(["extraction_job|archived_at|timestamp with time zone|Y",
             "extraction_job|archive_request_key|uuid|Y", "extraction_revision|withdrawal_json|jsonb|Y"]);
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
+        if (version >= 44) expectedColumns.UnionWith([
+            "student_exam|score_a|numeric|Y", "student_exam|max_score_a|numeric|Y",
+            "student_exam|score_b|numeric|Y", "student_exam|max_score_b|numeric|Y", "student_exam|score_token|uuid|N"]);
+        if (version >= 43) expectedColumns.UnionWith([
+            "student_exam_annotation|student_id|text|N", "student_exam_annotation|exam_id|uuid|N",
+            "student_exam_annotation|position|integer|N", "student_exam_annotation|page_id|uuid|N",
+            "student_exam_annotation|document_json|jsonb|N", "student_exam_annotation|edit_token|uuid|N",
+            "student_exam_annotation|updated_by|uuid|N", "student_exam_annotation|updated_at|timestamp with time zone|N"]);
         if (version >= 42) expectedColumns.UnionWith([
             "archive_page_use|student_id|text|N", "archive_page_use|page_id|uuid|N", "archive_page_use|scope|text|N",
             "archive_page_use|archive_id|uuid|N", "archive_page_use|position|smallint|N",
@@ -543,6 +554,7 @@ public static partial class DatabaseInitializer
             : Set("reanalyze_job|status|1");
         if (schema.Extractions) expectedDefaults.UnionWith(ExtractionSchema.Defaults);
         if (ConversationRemovalSchema.Present(version)) expectedDefaults.Add("mistake_item|conversation_active|false");
+        if (version >= 44) expectedDefaults.Add("student_exam|score_token|gen_random_uuid()");
         mismatch = Compare("column default", expectedDefaults, defaults);
         if (mismatch is not null) return Invalid(mismatch);
 
@@ -583,6 +595,7 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedIndexes.UnionWith(ConversationMistakeSchema.Indexes);
         if (schema.Corrections) expectedIndexes.UnionWith(ExtractionCorrectionsSchema.Indexes);
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
+        if (version >= 43) expectedIndexes.Add("student_exam_annotation_pkey|student_exam_annotation|student_id,exam_id,position|U");
         if (version >= 42) expectedIndexes.UnionWith([
             "archive_page_use_pkey|archive_page_use|student_id,page_id,scope|U",
             "archive_page_cursor_pkey|archive_page_cursor|kind|U"]);
@@ -651,6 +664,9 @@ public static partial class DatabaseInitializer
         if (ConversationRemovalSchema.Present(version)) expectedConstraints.UnionWith(ConversationMistakeSchema.Constraints);
         if (schema.Corrections) expectedConstraints.UnionWith(ExtractionCorrectionsSchema.Constraints);
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
+        if (version >= 43) expectedConstraints.UnionWith([
+            "student_exam_annotation_pkey|p|student_id,exam_id,position|-|-|-|V",
+            "annotation_exam_fk|f|student_id,exam_id|student_exam|student_id,id|c|V"]);
         if (version >= 42) expectedConstraints.UnionWith([
             "archive_page_use_pkey|p|student_id,page_id,scope|-|-|-|V",
             "archive_page_cursor_pkey|p|kind|-|-|-|V"]);

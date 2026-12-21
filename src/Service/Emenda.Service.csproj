@@ -42,6 +42,8 @@
     <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v23.json" LogicalName="emenda-extraction-v23.json" />
     <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v24.json" LogicalName="emenda-extraction-v24.json" />
     <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v25.json" LogicalName="emenda-extraction-v25.json" />
+    <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v26.json" LogicalName="emenda-extraction-v26.json" />
+    <EmbeddedResource Include="../../docs/Integration/emenda-extraction-v27.json" LogicalName="emenda-extraction-v27.json" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\Domain\Emenda.Domain.csproj" />
     <ProjectReference Include="..\..\vendor\Emenda.Common\Emenda.Common.csproj" />

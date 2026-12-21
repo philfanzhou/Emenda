@@ -33,6 +33,12 @@ _Avoid_: Error Type、Process Log
 
 An ordered set of stored photos for one student and authenticated caller. The upload has a stable identity and timestamp independent of any extraction job. A job may provide a reviewable result or retained counts. Job cleanup leaves the archive readable. A worksheet has no exam metadata or teacher sharing rule.
 
+**Exam Score**:
+An optional overall earned score and maximum, or separately recorded A and B sections. In section mode each overall value is known only when both corresponding section values are known. Zero is a recorded result. Scoring does not grade individual questions or change review state.
+
+**Exam Annotation**:
+A shared, editable set of teacher marks on one archived exam page. The current document is independent of the original image, score and analysis. Clearing the last mark retains the page's concurrency token.
+
 **Exam Archive**:
 A learner's dated paper, optional score and ordered immutable worksheet pages. Emenda owns the page registry, private originals and display variants. Saving an exam does not start extraction. An explicit analysis binds the paper to an extraction job; the bound job waits in AwaitingStart until the caller starts it. Job cleanup preserves the archive and its originals.
 

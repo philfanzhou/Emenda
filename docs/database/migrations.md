@@ -1,5 +1,9 @@
 # 迁移历史
 
+## 20261220110000_ExamSectionScores
+
+Schema 44 adds four nullable numeric columns to student_exam and a non-null UUID score_token with a per-row random default. Existing overall scores remain unchanged. No grades are inferred from page marks. Down migration discards section details and tokens.
+
 ## 20261211080000_FlatExamImages
 
 v39 将试卷原图和三档缩略图直接存入每套试卷目录。从 v37 及更早版本升级时，后台直接从旧源复制到新路径。已经运行 v38 的环境会自动续迁，已发布的图片从 `pages/` 读取，待发布的图片继续从原来的有效源读取。后台校验归档文件后清理旧对象及其版本。历史分析任务中的读图地址继续有效。

@@ -301,7 +301,7 @@ public sealed class ImageLayoutPostgresTests
         await LayoutObjectStore.PutAsync(raw, parent, bytes, "image/png");
         await LayoutObjectStore.PutAsync(raw, legacy, bytes, "image/png");
         await LayoutObjectStore.PutAsync(raw, crop, bytes, "image/png");
-        Assert.Equal(42, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+        Assert.Equal(44, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
         var store = new LayoutObjectStore(new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(database.Connection).Options, raw);
         var targets = exams.Select(exam => ImageLayout.ExamPage(student, exam, page, "image/png")).ToArray();
         var log = NullLogger.Instance;

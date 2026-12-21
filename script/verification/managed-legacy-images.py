@@ -134,7 +134,8 @@ def verify(image, previous_image=None):
         ready = lambda: request(api + "/health/live")[0] == 200
         try:
             wait_for(ready, "Emenda startup")
-            assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "42"
+            assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "44"
+            assert sql("SELECT count(*) FROM student_exam_annotation") == "0"
             assert sql("SELECT count(*) FROM archive_page_cursor") == "0"
             if previous_image:
                 assert call("GET", "/api/mistakes/" + sentinel + "/images/0?size=full") == original
