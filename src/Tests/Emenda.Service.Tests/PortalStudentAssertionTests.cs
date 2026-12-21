@@ -17,6 +17,24 @@ public sealed class PortalStudentAssertionTests
     private const string UploadPath = "/api/intake/extractions/images";
 
     [Fact]
+    public void Mcp_requires_a_dedicated_purpose_route_and_authenticated_caller()
+    {
+        using var signer = RSA.Create(2048);
+        var trust = Trust(signer);
+        var claims = Claims();
+        claims["route"] = "/api/mcp";
+        var request = Request(Sign(signer, claims));
+        request.Request.Path = "/api/mcp";
+        Assert.False(PortalStudentAssertion.TryResolveMcpStudent(request, trust, out _));
+        claims["purpose"] = "mcp-read";
+        request.Request.Headers[PortalStudentAssertion.HeaderName] = Sign(signer, claims);
+        Assert.True(PortalStudentAssertion.TryResolveMcpStudent(request, trust, out var student));
+        Assert.Equal(Student, student);
+        request.Items.Clear();
+        Assert.False(PortalStudentAssertion.TryResolveMcpStudent(request, trust, out _));
+    }
+
+    [Fact]
     public void Verified_assertion_returns_the_canonical_student_unchanged()
     {
         using var signer = RSA.Create(2048);

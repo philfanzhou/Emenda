@@ -27,6 +27,10 @@ public static class PortalStudentAssertion
     private const int MaxSubjectLength = 36;
     private static readonly JsonDocumentOptions StrictJson = new() { AllowDuplicateProperties = false };
 
+    public static bool TryResolveMcpStudent(HttpContext http, IConfiguration configuration,
+        [NotNullWhen(true)] out string? studentId) =>
+        Verify(http, configuration, HttpMethods.Post, "/api/mcp", "mcp-read", out studentId);
+
     public static bool TryResolveStudentId(HttpContext http, IConfiguration configuration,
         [NotNullWhen(true)] out string? studentId)
     {

@@ -42,6 +42,15 @@ reject EMENDA_STUDENT_ASSERTION_AUDIENCE=partial
 reject EMENDA_STUDENT_ASSERTION_ISSUER=test EMENDA_STUDENT_ASSERTION_AUDIENCE=test EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE=/missing/file
 reject EMENDA_ADMIN_CLIENT_ID=partial
 reject EMENDA_MCP_PORTAL_URL=https://portal.invalid
+gateway=(EMENDA_MCP_GATEWAY_ONLY=true EMENDA_STUDENT_ASSERTION_ISSUER=test
+    EMENDA_STUDENT_ASSERTION_AUDIENCE=test EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE=README.md)
+reject EMENDA_MCP_GATEWAY_ONLY=true
+reject "${gateway[@]}" EMENDA_MCP_PRIVATE_BIND=0.0.0.0
+reject "${gateway[@]}" EMENDA_EXTRA_HTTP_PORTS=5010
+reject "${gateway[@]}" EMENDA_MCP_PORTAL_URL=https://portal.invalid EMENDA_MCP_PUBLIC_ORIGIN=https://mcp.invalid
+deploy "${gateway[@]}"
+grep -q '127.0.0.1:5007:5007' "$log"
+grep -q 'Emenda__Mcp__GatewayOnly=true' "$log"
 deploy EMENDA_MCP_PORTAL_URL=https://portal.invalid EMENDA_MCP_PUBLIC_ORIGIN=https://mcp.invalid
 grep -q 'Emenda__Mcp__Portal__Caller=platform' "$log"
 reject EMENDA_SHARED_ORIGINALS_STUDENTS=student
@@ -80,7 +89,7 @@ deploy "${upstreams[@]}" EMENDA_EXTRA_HTTP_PORTS="5010 5011" EMENDA_ADMIN_POST_L
 grep -q '^run .*--check-config$' "$log"
 if grep -Eq '__Enabled=|PostLogoutRedirectUri|AutoOrientPages|CleanupLegacyObjects' "$log"; then exit 1; fi
 grep -q '^create .*5010:5007 .*5011:5007 .*Emenda__Extraction__TutorApiKey=tutor-key .*Mistake__Layout__ApiKey=layout-key' "$log"
-[[ $(cut -d' ' -f1 "$log" | paste -sd' ') == "run ps create inspect stop rename rename start rm" ]]
+[[ $(cut -d' ' -f1 "$log" | paste -sd' ' -) == "run ps create inspect stop rename rename start rm" ]]
 if deploy fail=start; then exit 1; fi
 grep -q '^rename previous emenda$' "$log"
 grep -q '^start previous$' "$log"

@@ -38,7 +38,8 @@ builder.Host.UseSerilog((_, _, logger) => logger
     .WriteTo.Console());
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
-McpPairing.Register(builder.Services, builder.Configuration);
+var gatewayOnly = builder.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
+if (!gatewayOnly) McpPairing.Register(builder.Services, builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
@@ -276,9 +277,16 @@ app.Use(async (http, next) =>
             message = "题图已退役，请重新读取当前错题。" }, http.RequestAborted);
     }
 });
-app.MapGet("/setup", McpSetupPage.Get);
-app.Services.GetService<McpPairing>()?.Map(app);
-app.MapMcp("/mcp").WithMetadata(new McpAccessRequired());
+if (gatewayOnly)
+{
+    app.MapMcp("/api/mcp").WithMetadata(new McpAccessRequired(true));
+}
+else
+{
+    app.MapGet("/setup", McpSetupPage.Get);
+    app.Services.GetService<McpPairing>()?.Map(app);
+    app.MapMcp("/mcp").WithMetadata(new McpAccessRequired(false));
+}
 app.MapMistakeHttpEndpoints();
 // Admin console page, hosted-login protocol endpoints and the caller management API.
 app.MapAdminConsole();

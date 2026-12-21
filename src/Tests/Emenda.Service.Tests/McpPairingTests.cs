@@ -50,6 +50,25 @@ public sealed class RemoteMcpPairingTests
     }
 
     [Fact]
+    public async Task GatewayOnlyRemovesStandaloneRoutesAndRejectsUnsignedCalls()
+    {
+        const string setting = "Emenda__Mcp__GatewayOnly";
+        var previous = Environment.GetEnvironmentVariable(setting);
+        try
+        {
+            Environment.SetEnvironmentVariable(setting, "true");
+            using var host = new StandaloneWebApplicationFactory(null);
+            using var http = host.CreateClient();
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/setup")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/mcp", new { })).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsJsonAsync("/api/mcp", new { })).StatusCode);
+            http.DefaultRequestHeaders.Add("X-Emenda-Api-Key", StandaloneWebApplicationFactory.CallerKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsJsonAsync("/api/mcp", new { })).StatusCode);
+        }
+        finally { Environment.SetEnvironmentVariable(setting, previous); }
+    }
+
+    [Fact]
     public async Task DeviceRequiresSeparateConsentAndRechecksOwnershipOnEveryRequest()
     {
         var clock = new Clock();

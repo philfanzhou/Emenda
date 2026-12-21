@@ -39,7 +39,7 @@ require_env OSS_ACCESS_KEY
 require_env OSS_SECRET_KEY
 require_env OSS_PUBLIC_BASE_URL
 
-if [[ ! ${OSS_INTERNAL_ENDPOINT,,} =~ ^https?://[^/]+/?$ ]]; then
+if [[ ! $OSS_INTERNAL_ENDPOINT =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^/]+/?$ ]]; then
     echo "Error: OSS_INTERNAL_ENDPOINT must be an http:// or https:// origin with an optional port." >&2
     exit 1
 fi
@@ -106,6 +106,28 @@ if [[ -n ${EMENDA_STUDIA_BASE_URL:-}${EMENDA_STUDIA_ADMIN_DIRECTORY_KEY:-} ]]; t
     require_env EMENDA_STUDIA_BASE_URL
     require_env EMENDA_STUDIA_ADMIN_DIRECTORY_KEY
 fi
+case "${EMENDA_MCP_GATEWAY_ONLY:-false}" in
+    true)
+        require_env EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE
+        if [[ ! $PORT =~ ^[0-9]+$ || -n ${EMENDA_EXTRA_HTTP_PORTS:-} ]]; then
+            echo "Gateway mode requires one numeric port." >&2
+            exit 1
+        fi
+        bind=${EMENDA_MCP_PRIVATE_BIND:-127.0.0.1}
+        if [[ ! $bind =~ ^(127|10|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.] ]] ||
+           [[ ! $bind =~ ^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            echo "Gateway mode requires a loopback or private IPv4 address." >&2
+            exit 1
+        fi
+        PORT="$bind:$PORT"
+        if [[ -n ${EMENDA_MCP_PORTAL_URL:-}${EMENDA_MCP_PUBLIC_ORIGIN:-} ]]; then
+            echo "Gateway mode excludes standalone pairing." >&2
+            exit 1
+        fi
+        optional+=(-e Emenda__Mcp__GatewayOnly=true) ;;
+    false) ;;
+    *) echo "Invalid EMENDA_MCP_GATEWAY_ONLY" >&2; exit 1 ;;
+esac
 if [[ -n ${EMENDA_MCP_PORTAL_URL:-}${EMENDA_MCP_PUBLIC_ORIGIN:-} ]]; then
     require_env EMENDA_MCP_PORTAL_URL
     require_env EMENDA_MCP_PUBLIC_ORIGIN
