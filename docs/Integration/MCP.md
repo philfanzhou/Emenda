@@ -1,5 +1,11 @@
 # 远程 Agent 读取 Emenda 错题
 
+## Ruoyu gateway mode
+
+Set `EMENDA_MCP_GATEWAY_ONLY=true` with the existing portal student assertion trust. Remove standalone pairing settings. The startup script publishes the service on loopback by default. Set `EMENDA_MCP_PRIVATE_BIND` to the private host IPv4 address reachable from the portal containers when needed. This binding covers all Emenda HTTP traffic, including administration. Verify existing private consumers and remove public reverse proxy routes to Emenda before cutover.
+
+The gateway uses stateless POST `/api/mcp` with the product caller API key and a signed student assertion for purpose `mcp-read` and route `/api/mcp`. The portal controls device grants. Gateway mode disables standalone setup, direct MCP and standalone key issuance. Stored standalone keys remain on disk and become usable again if standalone mode is restored. The following instructions apply to standalone mode.
+
 Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 端点 `/mcp`。每个请求都校验 `Authorization: Bearer <MCP 密钥>`。无需另起服务、增加端口或设置启用开关。
 
 ## 家长或学生自助接入

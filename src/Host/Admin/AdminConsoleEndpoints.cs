@@ -64,8 +64,9 @@ public static class AdminConsoleEndpoints
             });
         api.MapGet("/students/search", (string? q, int? page, AdminStudentDirectory directory, CancellationToken ct) =>
             directory.SearchAsync(q, page, ct));
-        api.MapGet("/callers", ListCallers);
-        api.MapPost("/mcp-keys", IssueMcpKey);
+        var gatewayOnly = app.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
+        api.MapGet("/callers", (CallerRegistry registry, CancellationToken ct) => ListCallers(registry, gatewayOnly, ct));
+        if (!gatewayOnly) api.MapPost("/mcp-keys", IssueMcpKey);
         api.MapDelete("/mcp-keys/{id:guid}", async (Guid id, CallerRegistry registry, HttpContext http, CancellationToken ct) =>
         {
             if (registry.DynamicStore is not { } store) return StoreUnavailable();
@@ -104,17 +105,17 @@ public static class AdminConsoleEndpoints
         catch (ArgumentException error) { return Results.BadRequest(new { message = error.Message }); }
     }
 
-    private static async Task<IResult> ListCallers(CallerRegistry registry, CancellationToken ct)
+    private static async Task<IResult> ListCallers(CallerRegistry registry, bool gatewayOnly, CancellationToken ct)
     {
         var entries = await registry.ListAsync(ct).ConfigureAwait(false);
-        var keys = registry.DynamicStore is { } store ? await store.ListMcpKeysAsync(ct) : [];
+        var keys = !gatewayOnly && registry.DynamicStore is { } store ? await store.ListMcpKeysAsync(ct) : [];
         return Results.Json(new
         {
             success = true,
             data = entries.Select(entry => new
             {
                 name = entry.Name,
-                mcpKeys = registry.DynamicStore is null ? null : keys.Where(k => k.Caller == entry.Name).Select(k => new { k.Id, k.Label, k.StudentId, k.CreatedAt }),
+                mcpKeys = gatewayOnly || registry.DynamicStore is null ? null : keys.Where(k => k.Caller == entry.Name).Select(k => new { k.Id, k.Label, k.StudentId, k.CreatedAt }),
                 maskedKey = Mask(entry.ApiKey),
                 source = entry.Source == CallerEntrySource.Configuration ? "configuration" : "dynamic",
                 enabled = entry.Enabled,

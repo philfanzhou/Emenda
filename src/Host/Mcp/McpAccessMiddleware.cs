@@ -6,13 +6,13 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Emenda.Host.Mcp;
 
-internal sealed class McpAccessRequired;
+internal sealed record McpAccessRequired(bool GatewayOnly);
 
 internal sealed class McpAccessMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext context, CallerRegistry registry)
     {
-        if (context.GetEndpoint()?.Metadata.GetMetadata<McpAccessRequired>() is null)
+        if (context.GetEndpoint()?.Metadata.GetMetadata<McpAccessRequired>() is not { } access)
         {
             await next(context);
             return;
@@ -27,7 +27,11 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
         }
 
         McpKey? key;
-        try { key = await AuthenticateAsync(context.Request, registry, context.RequestAborted); }
+        try
+        {
+            key = access.GatewayOnly ? GatewayKey(context) :
+                await AuthenticateAsync(context.Request, registry, context.RequestAborted);
+        }
         catch (Exception error) when (error is DynamicCallerStoreUnavailableException or PortalUnavailableException)
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -43,6 +47,15 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
             limit.MaxRequestBodySize = Math.Min(limit.MaxRequestBodySize ?? long.MaxValue, 64 * 1024);
         context.Features.Set(key);
         await next(context);
+    }
+
+    private static McpKey? GatewayKey(HttpContext context)
+    {
+        var config = context.RequestServices.GetRequiredService<IConfiguration>();
+        if (!PortalStudentAssertion.TryResolveMcpStudent(context, config, out var student)
+            || context.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] is not string caller)
+            return null;
+        return new McpKey(Guid.Empty, caller, student, "Ruoyu", "", DateTimeOffset.UtcNow);
     }
 
     private static async Task<McpKey?> AuthenticateAsync(HttpRequest request, CallerRegistry registry, CancellationToken ct)
