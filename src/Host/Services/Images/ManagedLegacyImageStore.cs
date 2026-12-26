@@ -56,7 +56,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         if (row.Store != Identity || storage is null) return Results.StatusCode(503);
         var mime = size == ImageVariants.Full ? row.MediaType : ImageVariants.ContentType;
         if (row.Original is { } staged)
-            return Results.File(size == ImageVariants.Full ? staged : ImageVariants.Render(staged)[size], mime);
+            return Results.File(size == ImageVariants.Full ? staged : (await ImageVariants.RenderAsync(staged, ct))[size], mime);
         try
         {
             if (size == ImageVariants.Full) return Results.File(await storage.DownloadAsync(row.ObjectKey), mime);
@@ -77,13 +77,12 @@ internal sealed class ManagedLegacyImageStore : IDisposable
     {
         if (await ImageVariants.TryReadAsync(storage, row.ObjectKey, size, ct) is { } cached) return cached;
         await using var original = await storage.DownloadAsync(row.ObjectKey);
-        using var buffer = new MemoryStream();
-        await original.CopyToAsync(buffer, ct);
-        var bytes = buffer.ToArray();
+        var bytes = await ImageBytes.ReadAsync(original, Array.MaxLength, ct)
+            ?? throw new IOException("Invalid private image length.");
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != row.Sha256)
             throw new InvalidDataException("Managed legacy image digest mismatch.");
         // A reader can outlive the last reference. Only the locked worker writes object versions.
-        return ImageVariants.Render(bytes)[size];
+        return (await ImageVariants.RenderAsync(bytes, ct))[size];
     }
 
     internal async Task<bool> RunOnceAsync(MistakeDbContext db, CancellationToken ct)
@@ -119,14 +118,13 @@ internal sealed class ManagedLegacyImageStore : IDisposable
                 if (original == null)
                 {
                     using var old = await storage.DownloadAsync(row.ObjectKey);
-                    using var buffer = new MemoryStream();
-                    await old.CopyToAsync(buffer, ct);
-                    original = buffer.ToArray();
+                    original = await ImageBytes.ReadAsync(old, Array.MaxLength, ct)
+                        ?? throw new IOException("Invalid private image length.");
                 }
                 if (Convert.ToHexStringLower(SHA256.HashData(original)) != row.Sha256)
                     throw new InvalidDataException("Private original checksum mismatch.");
                 await ImageRelocationWorker.CopyVerifiedAsync(storage, row.TargetKey, original, row.MediaType, ct);
-                foreach (var (size, bytes) in ImageVariants.Render(original))
+                foreach (var (size, bytes) in await ImageVariants.RenderAsync(original, ct))
                     await ImageRelocationWorker.CopyVerifiedAsync(storage, ImageVariants.PathFor(row.TargetKey,size), bytes, ImageVariants.ContentType, ct);
                 var migrated = row.LayoutState == null;
                 await db.Database.ExecuteSqlInterpolatedAsync($"""

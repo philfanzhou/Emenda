@@ -100,7 +100,7 @@ public class MistakeItemRepository : IMistakeItemRepository
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
         string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null)
     {
-        var query = _dbContext.MistakeItems.Where(m => m.StudentId == studentId);
+        var query = _dbContext.MistakeItems.AsNoTracking().Where(m => m.StudentId == studentId);
 
         if (examId.HasValue) query = query.Where(m => m.SourceExamId == examId);
         if (subject > 0) query = query.Where(m => m.Subject == subject);
@@ -110,10 +110,10 @@ public class MistakeItemRepository : IMistakeItemRepository
 
         var totalCount = await query.CountAsync();
         var offset = MistakeListPaging.Offset(page, size);
-        if (offset > int.MaxValue) return ([], totalCount);
+        if (offset >= totalCount) return ([], totalCount);
 
         var items = await query
-            .OrderByDescending(m => m.CreatedAt)
+            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
             .Skip((int)offset)
             .Take(size)
             .ToListAsync();

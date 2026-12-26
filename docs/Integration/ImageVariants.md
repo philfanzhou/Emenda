@@ -39,6 +39,10 @@
 
 Portal 负责浏览器访问入口和学生、教师的权限检查。旧图沿用临时签名时，Portal 可以将该图片的 `path` 与后端选定的 `displaySize` 交给预签名接口。缩略图签名或生成失败时返回错误，只有请求原图时才签发原图链接。切题图通过受保护的图片接口读取。列表和详情响应不需要提前向对象存储申请签名。
 
+## Concurrent reads
+
+On a cache miss, requests for the same stored parent share a process-local render slot across sizes. Each waiter checks storage again before loading the verified original. Cache hits bypass the slots. Up to four display image decodes can run per process, limited by processor count. Private images still use their original publication and ownership rules.
+
 ## 何时生成
 
 1. **写入时登记**：原图入库、补图接受、裁图发布时，在同一事务里把原图路径写入 `image_variant_task`。
