@@ -6,9 +6,6 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    /// <summary>The chunk size a stored object is read in.</summary>
-    private const int ReadBufferBytes = 81920;
-
     private async Task<byte[]> ReadObjectAsync(string path, int limit, CancellationToken ct)
     {
         var pending = oss.DownloadAsync(path);
@@ -21,16 +18,8 @@ public sealed partial class ExtractionService
         }
         await using (stream)
         {
-            if (stream.CanSeek && stream.Length > limit) throw new ExtractionException("image_too_large", 503);
-            using var memory = new MemoryStream();
-            var buffer = new byte[ReadBufferBytes];
-            while (true)
-            {
-                var count = await stream.ReadAsync(buffer, ct);
-                if (count == 0) return memory.ToArray();
-                if (memory.Length + count > limit) throw new ExtractionException("image_too_large", 503);
-                await memory.WriteAsync(buffer.AsMemory(0, count), ct);
-            }
+            return await ImageBytes.ReadAsync(stream, limit, ct)
+                ?? throw new ExtractionException("image_too_large", 503);
         }
     }
 
@@ -143,7 +132,7 @@ public sealed partial class ExtractionService
         try
         {
             if (StudentOriginalReference.From(parentPath) is not null)
-                return ImageVariants.Render(await parent(ct))[size];
+                return (await ImageVariants.RenderAsync(await parent(ct), ct))[size];
             return await ImageVariants.ReadOrCreateAsync(oss, parentPath, size, parent, ct);
         }
         catch (Exception error) when (error is ImageMagick.MagickException or InvalidDataException)

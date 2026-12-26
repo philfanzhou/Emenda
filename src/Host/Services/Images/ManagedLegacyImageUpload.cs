@@ -9,9 +9,6 @@ internal static class ManagedLegacyImageUpload
 {
     private const int Limit = 15 * 1024 * 1024;
 
-    /// <summary>The chunk size a replacement image body is read in.</summary>
-    private const int ReadBufferBytes = 81920;
-
     internal static async Task<IResult> ReplaceAsync(Guid id, int index, HttpRequest request,
         MistakeDbContext db, ManagedLegacyImageStore store, CancellationToken ct)
     {
@@ -22,19 +19,14 @@ internal static class ManagedLegacyImageUpload
         if (index < 0) return Results.NotFound();
         if (!await store.BucketAvailableAsync(ct)) return Results.StatusCode(503);
 
-        using var buffer = new MemoryStream();
-        var chunk = new byte[ReadBufferBytes];
-        int n;
-        while ((n = await request.Body.ReadAsync(chunk, ct)) > 0)
-        {
-            if (buffer.Length + n > Limit) return Results.StatusCode(413);
-            buffer.Write(chunk, 0, n);
-        }
-        var bytes = buffer.ToArray();
+        byte[]? bytes;
+        try { bytes = await ImageBytes.ReadAsync(request.Body, Limit, ct, request.ContentLength); }
+        catch (EndOfStreamException) { return Results.BadRequest(); }
+        if (bytes == null) return Results.StatusCode(413);
         try
         {
             QuestionImage.Inspect(bytes, mime);
-            ImageVariants.Render(bytes);
+            await ImageVariants.RenderAsync(bytes, ct);
         }
         catch (Exception ex) when (ex is ArgumentException or ImageMagick.MagickException or InvalidDataException)
         {

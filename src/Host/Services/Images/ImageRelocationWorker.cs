@@ -51,7 +51,7 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
                 var mime = ContentTypeFor(row.Target);
                 await CopyVerifiedAsync(objects, row.Target, original, mime, ct);
                 if (!AnalysisPreview.IsObjectPath(source))
-                    foreach (var (size, bytes) in ImageVariants.Render(original))
+                    foreach (var (size, bytes) in await ImageVariants.RenderAsync(original, ct))
                         await CopyVerifiedAsync(objects, ImageVariants.PathFor(row.Target, size), bytes, ImageVariants.ContentType, ct);
                 // Publish only after every member was read back. Retirement runs after this transaction commits.
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -101,9 +101,8 @@ internal sealed class ImageRelocationWorker(IServiceScopeFactory scopes, ILogger
     private static async Task<byte[]> ReadBytesAsync(IOssService objects, string key, CancellationToken ct)
     {
         await using var stream = await objects.DownloadAsync(key);
-        using var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer, ct);
-        return buffer.ToArray();
+        return await ImageBytes.ReadAsync(stream, Array.MaxLength, ct)
+            ?? throw new IOException("Invalid relocation image length.");
     }
 
     internal static async Task CopyVerifiedAsync(IOssService objects, string key, byte[] bytes, string mime, CancellationToken ct)
