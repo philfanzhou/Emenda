@@ -84,9 +84,23 @@ public sealed class MistakeHttpContractTests
             security.Should().ContainSingle();
             security[0].EnumerateObject().Select(value => value.Name).Should().Contain("EmendaApiKey").And.NotContain("Bearer");
         }
+        const string reports = "/api/exam-reports/{student:guid}/{exam:guid}/{subject:int}/";
+        var reportRoutes = new HashSet<string> { "GET draft", "PUT draft", "GET preview", "POST publish", "GET published", "GET history" };
         foreach (var other in endpoints.Where(endpoint => !IsBusiness(endpoint.RoutePattern.RawText!)))
         {
             var path = other.RoutePattern.RawText!;
+            // Private report API v1 has its own signed scope and does not change the pinned mistake contract.
+            if (path.StartsWith(reports, StringComparison.Ordinal))
+            {
+                var method = Assert.Single(other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
+                var suffix = path[reports.Length..];
+                Assert.True(reportRoutes.Remove(method + " " + suffix));
+                using var request = new HttpRequestMessage(new HttpMethod(method),
+                    $"/api/exam-reports/{Guid.NewGuid():D}/{Guid.NewGuid():D}/2/{suffix}");
+                using var denied = await client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+                continue;
+            }
             // The Homework projection has its own product-caller contract, independent of v15.
             if (path == "/api/repractice/sources")
             {
@@ -112,6 +126,7 @@ public sealed class MistakeHttpContractTests
             namespaces.Should().Contain(owner => BelongsToNamespace(path, owner),
                 "every other public route must have an explicit namespace owner: {0}", path);
         }
+        Assert.Empty(reportRoutes);
         using var conditional = new HttpRequestMessage(HttpMethod.Get, "/contracts/mistake-http-v15.json");
         conditional.Headers.TryAddWithoutValidation("If-None-Match", "\"different\", W/" + response.Headers.ETag.Tag);
         using var unchanged = await client.SendAsync(conditional);

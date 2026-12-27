@@ -3,6 +3,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Emenda.Host.Security;
+using Emenda.Database;
+using Emenda.Host;
+using Emenda.Service.Intake;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 
@@ -15,6 +19,47 @@ public sealed class PortalStudentAssertionTests
     private const string Audience = "emenda-images";
     private const string Student = "Student-42_ABC";
     private const string UploadPath = "/api/intake/extractions/images";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReportsBindTheRoleActorPaperAndMethod(bool teacher)
+    {
+        using var signer = RSA.Create(2048);
+        var config = Trust(signer);
+        var actor = teacher ? Guid.NewGuid().ToString("D") : "family";
+        var exam = Guid.NewGuid().ToString("D");
+        var route = $"/api/exam-reports/{Student}/{exam}/2/published";
+        var claims = Claims();
+        claims["purpose"] = "exam-report:GET:" + actor;
+        claims["route"] = route;
+        var http = Request(Sign(signer, claims));
+        http.Request.Method = "GET";
+        http.Request.Path = route;
+        http.Request.RouteValues["student"] = Student;
+        http.Request.RouteValues["exam"] = exam;
+        http.Request.RouteValues["subject"] = "2";
+        http.Request.Headers["X-Emenda-Report-Actor"] = actor;
+        using var db = new MistakeDbContext(new DbContextOptionsBuilder<MistakeDbContext>().Options) { CallerScope = Caller };
+        void Reject() => Assert.Throws<ExtractionException>(() => ExtractionEndpoints.AuthorizeReport(http, config, db));
+        Reject();
+        config["Emenda:ExamReports:EvidenceCaller"] = "owner";
+        config["Emenda:ExamReports:" + (teacher ? "ReaderCaller" : "EditorCaller")] = Caller;
+        Reject();
+        config["Emenda:ExamReports:" + (teacher ? "EditorCaller" : "ReaderCaller")] = Caller;
+        http.Request.Method = "POST";
+        Reject();
+        http.Request.Method = "GET";
+        http.Request.Path = route + "/another";
+        Reject();
+        http.Request.Path = route;
+        http.Request.Headers["X-Emenda-Report-Actor"] = Guid.NewGuid().ToString("D");
+        Reject();
+        http.Request.Headers["X-Emenda-Report-Actor"] = actor;
+        var access = ExtractionEndpoints.AuthorizeReport(http, config, db);
+        Assert.Equal(teacher, access.CanEdit);
+        Assert.Equal("owner", db.CallerScope);
+    }
 
     [Fact]
     public void Mcp_requires_a_dedicated_purpose_route_and_authenticated_caller()

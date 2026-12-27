@@ -54,3 +54,20 @@ The main skill guides the agent through context, paper inspection, grading, anno
 ## Provider verification
 
 Replay de-identified papers under native skills, tool-only and local package clients. Compare evidence coverage, total and section reconciliation, question identity, crop readability, grading uncertainties, usable corrections and final receipts rather than literal prose. Include a caller that skips the skill and submits invalid input. Domain validation must still reject it. Test spoofed actor fields, expired uploads, conflicting retries, subject changes, lost responses, withdrawn items and cross-learner resource access. Verify that a student cannot retrieve a teacher preview or a stale artifact after revocation.
+
+## Private portal report API v1
+
+These routes use product caller authentication and a fresh portal student assertion per request. Configure `Emenda:ExamReports:ReaderCaller` for the learner BFF, `EditorCaller` for the staff BFF and `EvidenceCaller` for the single archive owner whose confirmed items are shared with these two trusted adapters. Use distinct reader and editor credentials. Both adapters must check current portal permissions before signing. Missing role or archive configuration denies that operation. Keep this mapping stable for the lifetime of the archive.
+
+Use `/api/exam-reports/{student:guid}/{exam:guid}/{subject:int}` and the suffix below. Sign the exact path without query parameters and purpose `exam-report:<UPPERCASE_METHOD>:<actor>`. Send the identical actor in `X-Emenda-Report-Actor`. The teacher identity is a canonical lowercase GUID derived from the authenticated session. The learner value is `family`. The adapter returns `X-Emenda-Report-Version: 1` after authorization, disables caching and wraps successful results in `{success:true,data}`.
+
+| Method and suffix | Role | Contract |
+| --- | --- | --- |
+| GET `/draft?revision=N` | Editor | Full source and reason. Omit the revision for the latest draft. |
+| PUT `/draft` | Editor | Send expectedRevision, requestKey (UUID), formatVersion (1), body and reason. |
+| GET `/preview` | Editor | Resolve the latest saved revision. Return revision, nullable published, fingerprint, document, sources and profile. |
+| POST `/publish` | Editor | Send expectedRevision, expectedPublished, fingerprint from preview and a fresh requestKey. Reuse the key and identical input on transport retry. Returns revision, publishedAt and fingerprint. |
+| GET `/published?revision=N` | Both | Frozen learner content, profile, digest and publication metadata with a stale flag. Omit the revision for the current publication. |
+| GET `/history` | Both | Authorized retained revisions in descending order with publication time and freshness. |
+
+Handle 403 for denied access, 404 for a missing paper or revision, 409 for stale versions, removed evidence or pending review, 413 for oversize input, 422 for diagnostics with line and column and 503 for unavailable storage. A revision conflict supplies currentRevision. Preserve unsaved text and fetch a new preview before requesting a new publication. Treat an absent version header on a success as incompatible.

@@ -6,6 +6,7 @@ using Emenda.Host.Admin;
 using Emenda.Host.Authentication;
 using Emenda.Host.Security;
 using Emenda.Host.Services.Extraction;
+using Emenda.Host.Services.Reports;
 using Emenda.Service.Intake;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
@@ -48,6 +49,9 @@ public static partial class ExtractionEndpoints
         services.AddHttpClient<IStudentOriginals, StudentOriginalClient>().RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddScoped<ExtractionService>();
+        services.AddScoped<ExamReportStore>();
+        services.AddScoped<ReportSources>();
+        services.AddScoped<ExamPublicationService>();
         services.AddScoped<IExtractionService>(sp => sp.GetRequiredService<ExtractionService>());
         services.AddScoped<IExtractionDeletionService>(sp => sp.GetRequiredService<ExtractionService>());
         services.AddHostedService<ExtractionHostedService>();
@@ -60,6 +64,7 @@ public static partial class ExtractionEndpoints
         const string admin = "/admin/api/extractions";
         MapGroup(app.MapGroup(intake), new(intake), administrator: false);
         MapCollection(app);
+        MapExamReports(app);
         var operations = app.MapGroup("/api/ops/extractions");
         MapErrors(operations);
         MapOperations(operations, administrator: false);
