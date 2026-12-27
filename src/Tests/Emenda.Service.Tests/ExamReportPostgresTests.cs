@@ -57,6 +57,13 @@ public sealed class ExamReportPostgresTests
         var learner = scope with { CanEdit = false };
         Assert.Equal(403, (await Assert.ThrowsAsync<ExtractionException>(() => store.ReadDraftAsync(learner, 1, ct))).Status);
         Assert.Equal(403, (await Assert.ThrowsAsync<ExtractionException>(() => store.SaveDraftAsync(learner, edit, ct))).Status);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE student_exam SET subject=3 WHERE id={exam}");
+        var changed = scope with { Subject = 3 };
+        Assert.Null(await store.ReadDraftAsync(scope, null, ct));
+        Assert.Null(await store.ReadDraftAsync(changed, 1, ct));
+        var reuse = await Assert.ThrowsAsync<ExamReportStore.Conflict>(() =>
+            store.SaveDraftAsync(changed, edit with { ExpectedRevision = 2 }, ct));
+        Assert.Equal("report_request_key_reused", reuse.Message);
     }
 
     [Fact]

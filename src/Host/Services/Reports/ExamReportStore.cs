@@ -33,8 +33,9 @@ internal sealed class ExamReportStore(MistakeDbContext db)
     {
         if (edit.RequestKey == Guid.Empty || edit.ExpectedRevision < 0 || edit.FormatVersion != 1 ||
             string.IsNullOrWhiteSpace(edit.Reason) || edit.Reason.Length > 512 || edit.Reason.Contains('\0') ||
-            string.IsNullOrWhiteSpace(edit.Body) || edit.Body.Length > 1_048_576 || edit.Body.Contains('\0'))
+            string.IsNullOrWhiteSpace(edit.Body) || edit.Body.Contains('\0'))
             throw new ExtractionException("invalid_report");
+        if (edit.Body.Length > 1_048_576) throw new ExtractionException("report_too_large", 413);
         try
         {
             var bytes = Utf8.GetBytes(edit.Body);
@@ -83,7 +84,15 @@ internal sealed class ExamReportStore(MistakeDbContext db)
         int current = head?.Latest ?? 0;
         if (head != null)
         {
-            var prior = await FindAsync(access, null, edit.RequestKey, ct);
+            // A reclassified paper may still own a receipt from another subject.
+            // Detect a collision without loading its private text.
+            var priorSubject = await db.Database.SqlQuery<int?>($"""
+                SELECT subject AS "Value" FROM exam_report_revision
+                WHERE report_id={head.Id} AND request_key={edit.RequestKey}
+                """).SingleOrDefaultAsync(ct);
+            if (priorSubject != null && priorSubject != access.Subject)
+                throw new Conflict("report_request_key_reused", current);
+            var prior = priorSubject == null ? null : await FindAsync(access, null, edit.RequestKey, ct);
             if (prior != null)
             {
                 if (prior.Number - 1 != edit.ExpectedRevision || prior.Author != access.Actor ||
