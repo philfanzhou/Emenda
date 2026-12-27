@@ -85,7 +85,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         }
         Assert.False(response.IsError == true, operation);
         return (JsonSerializer.Deserialize<JsonElement>(Assert.IsType<TextContentBlock>(response.Content[0]).Text),
-            response.Content.OfType<ImageContentBlock>().SingleOrDefault()?.Data.ToArray());
+            response.Content.OfType<ImageContentBlock>().SingleOrDefault()?.DecodedData.ToArray());
     }
 
     internal async Task<JsonElement> Data(string op, object payload, Guid? request = null)
