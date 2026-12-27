@@ -31,6 +31,10 @@ public static class PortalStudentAssertion
         [NotNullWhen(true)] out string? studentId) =>
         Verify(http, configuration, HttpMethods.Post, "/api/mcp", "mcp-read", out studentId);
 
+    internal static bool TryResolveMcpRead(HttpContext http, IConfiguration configuration, string operation,
+        [NotNullWhen(true)] out string? studentId) =>
+        Verify(http, configuration, HttpMethods.Post, "/api/mcp", "mcp-read:" + operation, out studentId);
+
     public static bool TryResolveStudentId(HttpContext http, IConfiguration configuration,
         [NotNullWhen(true)] out string? studentId)
     {

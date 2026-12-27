@@ -1,0 +1,73 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Emenda.Host.Security;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+
+namespace Emenda.Host.Mcp;
+
+internal static class PrivateCatalog
+{
+    internal const string OperationHeader = "X-Emenda-Mcp-Operation";
+    internal const string MetadataKey = "ruoyu.study/provider";
+    internal sealed record ReadScope(string Caller, string Student, string? Operation);
+
+    // Legacy mcp-read remains a closed set even when other operations are registered.
+    private static readonly HashSet<string> Legacy = new(StringComparer.Ordinal)
+        { "mistake_summary", "list_mistakes", "get_mistake", "get_mistake_image" };
+
+    private static readonly JsonElement Descriptor = Load();
+    private static readonly Dictionary<string, JsonElement> Schemas = Descriptor.GetProperty("operations")
+        .EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!, t => t.GetProperty("inputSchema"));
+
+    private static JsonElement Load()
+    {
+        using var stream = typeof(PrivateCatalog).Assembly.GetManifestResourceStream("Emenda.Mcp.Provider.v1")
+            ?? throw new InvalidOperationException("Missing provider descriptor.");
+        return JsonSerializer.Deserialize<JsonElement>(stream);
+    }
+
+    internal static bool IsOperation(string name) => name == "tools/list" || Legacy.Contains(name);
+
+    private static bool Allowed(IServiceProvider? services, string name)
+    {
+        var http = services?.GetRequiredService<IHttpContextAccessor>().HttpContext;
+        return http?.Features.Get<ReadScope>() is { } scope &&
+            http.Features.Get<McpKey>() is { } key &&
+            scope.Caller == key.Caller && scope.Student == key.StudentId &&
+            IsOperation(name) && (scope.Operation == null || scope.Operation == name);
+    }
+
+    internal static void WithPrivateCatalog(this IMcpServerBuilder builder) =>
+        builder.WithRequestFilters(filters =>
+        {
+            filters.AddListToolsFilter(next => async (context, ct) =>
+            {
+                if (!Allowed(context.Services, "tools/list")) throw new McpException("Discovery denied.");
+                var result = await next(context, ct);
+                var tools = result.Tools.Where(t => Legacy.Contains(t.Name)).Select(t => new Tool
+                {
+                    Name = t.Name, Description = t.Description, Annotations = t.Annotations,
+                    InputSchema = Schemas[t.Name]
+                }).ToList();
+                return new ListToolsResult
+                {
+                    Tools = tools,
+                    NextCursor = result.NextCursor,
+                    Meta = new JsonObject { [MetadataKey] = JsonObject.Create(Descriptor) }
+                };
+            });
+            filters.AddCallToolFilter(next => async (context, ct) =>
+            {
+                if (context.Params is not { } request || !Legacy.Contains(request.Name) ||
+                    !Allowed(context.Services, request.Name) ||
+                    request.Arguments?.Keys.Any(k => !Schemas[request.Name].GetProperty("properties").TryGetProperty(k, out _)) == true)
+                    return new CallToolResult
+                    {
+                        IsError = true,
+                        Content = [new TextContentBlock { Text = "Operation denied." }]
+                    };
+                return await next(context, ct);
+            });
+        });
+}

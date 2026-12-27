@@ -11,6 +11,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
     <EmbeddedResource Include="Admin/Assets/*" />
     <EmbeddedResource Include="Mcp/*.html" />
+    <EmbeddedResource Include="Mcp/emenda.v1.json" LogicalName="Emenda.Mcp.Provider.v1" />
+    <Content Remove="Mcp/emenda.v1.json" />
     <InternalsVisibleTo Include="Emenda.Service.Tests" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

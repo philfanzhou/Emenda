@@ -41,9 +41,10 @@ builder.Services.AddProductCallerAuthentication(builder.Configuration);
 var gatewayOnly = builder.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
 if (!gatewayOnly) McpPairing.Register(builder.Services, builder.Configuration);
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddMcpServer()
+var mcp = builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<MistakeTools>();
+if (gatewayOnly) mcp.WithPrivateCatalog();
 // Admin console (OpenID Connect + caller management). Registers
 // the OIDC slice only when Emenda:Admin:Oidc is fully configured; a missing
 // configuration leaves the public API running and the console answers 503.

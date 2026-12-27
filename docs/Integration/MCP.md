@@ -4,6 +4,12 @@
 
 The [exam analysis provider proposal](ExamAnalysisProvider.md) describes planned additions. Existing gateway read assertions authorize no mutations.
 
+In gateway mode, authenticated `tools/list` returns the [v1 provider descriptor](../../src/Host/Mcp/emenda.v1.json) in `result._meta["ruoyu.study/provider"]`. The descriptor matches the [Ruoyu.Study consumer fixture at 42f64579e](https://gitee.com/philfanzhou/Ruoyu.Study/blob/42f64579e/src/user_portal/backend/WebApi/Mcp/Contracts/emenda.v1.json). Each listed tool uses the reviewed input schema. The descriptor contains no learner, endpoint or credential data. The standalone transport omits this extension.
+
+For a scoped read send a single `X-Emenda-Mcp-Operation` header containing the local operation name and sign the exact purpose `mcp-read:<operation>`. Use `tools/list` as the operation for discovery only. Bind the assertion to the authenticated product caller, configured issuer and audience, signed student, POST and `/api/mcp`. Keep the operation header and assertion on every transport request. A missing or mismatched signature returns HTTP 401. The provider rejects a different tool or extra learner argument at dispatch.
+
+Without an operation header the legacy purpose `mcp-read` allows discovery and the original four readers only. Test both modes with `dotnet test src/Tests/Emenda.Service.Tests -c Release --filter "FullyQualifiedName~PrivateCatalogTests|FullyQualifiedName~RemoteMcp"`.
+
 Set `EMENDA_MCP_GATEWAY_ONLY=true` with the existing portal student assertion trust. Remove standalone pairing settings. The startup script publishes the service on loopback by default. Set `EMENDA_MCP_PRIVATE_BIND` to the private host IPv4 address reachable from the portal containers when needed. This binding covers all Emenda HTTP traffic, including administration. Verify existing private consumers and remove public reverse proxy routes to Emenda before cutover.
 
 The gateway uses stateless POST `/api/mcp` with the product caller API key and a signed student assertion for purpose `mcp-read` and route `/api/mcp`. The portal controls device grants. Gateway mode disables standalone setup, direct MCP and standalone key issuance. Standalone key digests and permissions remain in PostgreSQL and become usable again if standalone mode is restored. The following instructions apply to standalone mode.

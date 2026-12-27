@@ -1,0 +1,119 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Emenda.Host.Mcp;
+using Emenda.Host.Security;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace Emenda.Service.Tests;
+
+public sealed class PrivateCatalogTests : IDisposable
+{
+    private const string Setting = "Emenda__Mcp__GatewayOnly";
+    private readonly string? previous = Environment.GetEnvironmentVariable(Setting);
+    private readonly RSA signer = RSA.Create(2048);
+    private readonly StandaloneWebApplicationFactory factory;
+
+    public PrivateCatalogTests()
+    {
+        Environment.SetEnvironmentVariable(Setting, "true");
+        factory = new StandaloneWebApplicationFactory(null);
+        var trust = factory.Services.GetRequiredService<IConfiguration>()
+            .GetSection(PortalStudentAssertion.ConfigurationSection + ":0");
+        var claims = PortalStudentAssertionTests.Claims();
+        trust["CallerName"] = StandaloneWebApplicationFactory.CallerName;
+        trust["Issuer"] = (string)claims["iss"];
+        trust["Audience"] = (string)claims["aud"];
+        trust["PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem();
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(Setting, previous);
+        factory.Dispose();
+        signer.Dispose();
+    }
+
+    private HttpClient Agent(string? operation, Action<Dictionary<string, object>>? change = null)
+    {
+        var claims = PortalStudentAssertionTests.Claims();
+        claims["purpose"] = operation == null ? "mcp-read" : "mcp-read:" + operation;
+        claims["route"] = "/api/mcp";
+        claims["caller"] = StandaloneWebApplicationFactory.CallerName;
+        change?.Invoke(claims);
+        var http = factory.Client();
+        if (operation != null) http.DefaultRequestHeaders.Add(PrivateCatalog.OperationHeader, operation);
+        http.DefaultRequestHeaders.Add(PortalStudentAssertion.HeaderName, PortalStudentAssertionTests.Sign(signer, claims));
+        return http;
+    }
+
+    private static Task<McpClient> ConnectAsync(HttpClient http, CancellationToken ct) =>
+        McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(http.BaseAddress!, "/api/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp
+        }, http), cancellationToken: ct);
+
+    [Fact]
+    public async Task CatalogMatchesApprovedV1AndCannotInvokeAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var http = Agent("tools/list");
+        await using var client = await ConnectAsync(http, ct);
+        var result = await client.ListToolsAsync(new ListToolsRequestParams(), ct);
+        var json = result.Meta![PrivateCatalog.MetadataKey]!.ToJsonString();
+        Assert.DoesNotContain(StandaloneWebApplicationFactory.CallerKey, json);
+        Assert.DoesNotContain("Student-42_ABC", json);
+        var descriptor = JsonSerializer.Deserialize<JsonElement>(json);
+        Assert.Equal("emenda", descriptor.GetProperty("provider").GetString());
+        Assert.Equal(1, descriptor.GetProperty("version").GetInt32());
+        Assert.Equal(4, result.Tools.Count);
+        var ops = descriptor.GetProperty("operations").EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
+        Assert.Equal(4, ops.Count);
+        foreach (var tool in result.Tools)
+        {
+            var op = ops[tool.Name];
+            Assert.Equal("read", op.GetProperty("effect").GetString());
+            Assert.Equal(tool.Name, op.GetProperty("permission").GetString());
+            Assert.True(JsonElement.DeepEquals(tool.InputSchema, op.GetProperty("inputSchema")));
+        }
+        Assert.True((await client.CallToolAsync("mistake_summary", cancellationToken: ct)).IsError);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("mistake_summary")]
+    public async Task LegacyAndScopedReadsRejectWritesAndLearnerOverridesAsync(string? operation)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var http = Agent(operation);
+        await using var client = await ConnectAsync(http, ct);
+        Assert.False((await client.CallToolAsync("mistake_summary", cancellationToken: ct)).IsError is true);
+        var injected = new Dictionary<string, object?> { ["studentId"] = "other" };
+        Assert.True((await client.CallToolAsync("mistake_summary", injected, cancellationToken: ct)).IsError);
+        Assert.True((await client.CallToolAsync("save_exam_score", cancellationToken: ct)).IsError);
+        if (operation != null)
+            Assert.True((await client.CallToolAsync("list_mistakes", cancellationToken: ct)).IsError);
+    }
+
+    [Fact]
+    public async Task InvalidDelegationsAreRejectedBeforeDispatchAsync()
+    {
+        foreach (var (field, value) in new (string, object)[]
+        {
+            ("caller", "other"), ("sub", ""), ("aud", "another"), ("exp", 1L),
+            ("purpose", "mcp-read"), ("purpose", "mcp-read:list_mistakes"), ("route", "/mcp")
+        })
+        {
+            using var http = Agent("mistake_summary", claims => claims[field] = value);
+            using var response = await http.PostAsJsonAsync("/api/mcp", new { });
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+    }
+}
