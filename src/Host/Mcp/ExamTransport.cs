@@ -112,7 +112,7 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
         {
             if (stage == "commit")
             {
-                input = await AssembleAsync(call, row!, ct);
+                input = await AssembleAsync(db, call, row!, ct);
                 if (await handler.BaseVersionAsync(call, ct) != row!.Version)
                     throw new ExtractionException("base_version_changed", 409);
             }
@@ -161,7 +161,23 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
         catch (FormatException) { throw new ExtractionException("invalid_part"); }
     }
 
-    private async Task<JsonElement> AssembleAsync(ExamDelegation call, Session row, CancellationToken ct)
+    // Preview may inspect a complete upload without committing, extending or consuming it.
+    internal static async Task<JsonElement> PendingAsync(MistakeDbContext db, ExamDelegation upload,
+        string version, string digest, CancellationToken ct)
+    {
+        var session = await db.Database.SqlQuery<Session>($"""
+            SELECT scope_hash AS "Scope", base_version AS "Version", length AS "Length", digest AS "Digest",
+                expires_at <= clock_timestamp() AS "Expired", receipt AS "Receipt"
+            FROM exam_operation WHERE caller={upload.Caller} AND request_id={upload.Request} AND receipt IS NULL
+                AND scope_hash={upload.ScopeHash()} AND digest={digest} AND student_id={upload.Student}
+                AND exam_id={upload.Exam}
+            """).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("operation_missing", 404);
+        if (session.Expired) throw new ExtractionException("upload_expired", 410);
+        if (session.Version != version) throw new ExtractionException("base_version_changed", 409);
+        return await AssembleAsync(db, upload, session, ct);
+    }
+
+    private static async Task<JsonElement> AssembleAsync(MistakeDbContext db, ExamDelegation call, Session row, CancellationToken ct)
     {
         var parts = await db.Database.SqlQuery<Part>($"""
             SELECT part_no AS "Number", content AS "Content" FROM exam_operation_part

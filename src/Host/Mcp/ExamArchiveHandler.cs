@@ -18,6 +18,7 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
     private sealed record ListRequest(int Page = 1);
     private sealed record Empty;
     private sealed record PageRequest(int Position, Guid PageId);
+    private sealed record Pending(Guid UploadRequestId, string Sha256);
     private sealed record Edit(int Position, Guid PageId, Guid? BaseEditToken, JsonElement? Document);
     internal sealed record Grade(Guid ScoreToken, string Provenance, decimal? Score = null, decimal? MaxScore = null,
         decimal? ScoreA = null, decimal? MaxScoreA = null, decimal? ScoreB = null, decimal? MaxScoreB = null);
@@ -28,6 +29,14 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
 
     public async Task<string?> BaseVersionAsync(ExamDelegation call, CancellationToken ct) =>
         call.Operation == "save_exam_annotations" ? (await ReadAsync(call, ct)).Fingerprint() : null;
+
+    private async Task<string> ProvenanceAsync(ExamDelegation call, ReportSources.Snapshot snapshot, CancellationToken ct) =>
+        await db.Database.SqlQuery<string>($"""
+            SELECT receipt::jsonb->'data'->>'provenance' AS "Value" FROM exam_operation
+            WHERE caller={call.Caller} AND student_id={call.Student} AND exam_id={call.Exam}
+              AND receipt::jsonb->'data'->>'scoreToken'={snapshot.ScoreToken.ToString()}
+            """).SingleOrDefaultAsync(ct) ?? (snapshot.Score.Earned == null && snapshot.Score.A == null &&
+                snapshot.Score.B == null ? "unknown" : "recorded");
 
     public async Task<object> ExecuteAsync(ExamDelegation call, JsonElement payload, CancellationToken ct)
     {
@@ -47,6 +56,8 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
             var input = payload.Read<Grade>();
             if (snapshot.ScoreToken != input.ScoreToken) throw new ExtractionException("score_conflict", 409);
             var score = Reconcile(input, snapshot.Score);
+            if (input.Provenance == "provisional" && await ProvenanceAsync(call, snapshot, ct) is "school" or "recorded")
+                throw new ExtractionException("preserve_recorded_score", 409);
             var token = await ExtractionEndpoints.TryUpdateExamAsync(db, call.Student, call.Exam, score, call.Subject, ct)
                 ?? throw new ExtractionException("score_conflict", 409);
             return new { scoreToken = token, input.Provenance, score = score.Earned, maxScore = score.Possible,
@@ -57,11 +68,7 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
             payload.Read<Empty>();
             var inventory = snapshot.Originals.Select(p => new { p.Id, p.Position, p.Sha256, p.Width, p.Height,
                 p.Mime, p.Orientation, p.AnnotationVersion, markCount = p.Annotations?.GetProperty("marks").GetArrayLength() ?? 0 });
-            var provenance = await db.Database.SqlQuery<string>($"""
-                SELECT receipt::jsonb->'data'->>'provenance' AS "Value" FROM exam_operation
-                WHERE caller={call.Caller} AND student_id={call.Student} AND exam_id={call.Exam}
-                  AND receipt::jsonb->'data'->>'scoreToken'={snapshot.ScoreToken.ToString()}
-                """).SingleOrDefaultAsync(ct) ?? (snapshot.Score.Earned == null ? "unknown" : "recorded");
+            var provenance = await ProvenanceAsync(call, snapshot, ct);
             var details = new { id = call.Exam, snapshot.Title, snapshot.Date, snapshot.Subject, snapshot.Score,
                 snapshot.ScoreToken, provenance, pages = inventory, fingerprint = snapshot.Fingerprint() };
             if (call.Operation == "get_exam") return details;
@@ -70,6 +77,8 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
                 SELECT COALESCE(r.latest_revision,0) AS "Revision", r.published_revision AS "Published",
                     COALESCE(j.version,e.result_version) AS "AnalysisVersion", j.status AS "Status"
                 FROM student_exam e LEFT JOIN exam_report r ON r.student_id=e.student_id AND r.exam_id=e.id
+                    AND EXISTS (SELECT FROM exam_report_revision v WHERE v.report_id=r.id
+                        AND v.revision=r.latest_revision AND v.subject=e.subject)
                 LEFT JOIN extraction_job j ON j.id=e.analysis_job AND j.student_id=e.student_id AND j.caller={"caller:" + call.Caller}
                 WHERE e.id={call.Exam} AND e.student_id={call.Student} AND e.subject={call.Subject}
                 """).SingleAsync(ct);
@@ -86,6 +95,12 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
         }
 
         var editing = call.Operation is "preview_exam_annotations" or "save_exam_annotations";
+        if (call.Operation == "preview_exam_annotations" && payload.TryGetProperty("uploadRequestId", out _))
+        {
+            var pending = payload.Read<Pending>();
+            var upload = call with { Operation = "save_exam_annotations", Request = pending.UploadRequestId };
+            payload = await ExamTransport.PendingAsync(db, upload, snapshot.Fingerprint(), pending.Sha256, ct);
+        }
         var edit = editing ? payload.Read<Edit>() : null;
         var target = edit == null ? payload.Read<PageRequest>() : new PageRequest(edit.Position, edit.PageId);
         var pageInfo = snapshot.Originals.SingleOrDefault(p => p.Position == target.Position && p.Id == target.PageId)

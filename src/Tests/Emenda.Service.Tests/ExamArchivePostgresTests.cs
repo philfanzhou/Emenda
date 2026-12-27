@@ -113,12 +113,26 @@ public sealed class ExamArchivePostgresTests
         var scored = await f.Data("get_exam", new { });
         Assert.Equal("school", scored.GetProperty("provenance").GetString());
         Assert.Equal(0, scored.GetProperty("score").GetProperty("earned").GetInt32());
+        var relabel = await f.InvokeAsync("save_exam_score", new { scoreToken = scored.GetProperty("scoreToken"),
+            provenance = "provisional", score = 0, maxScore = 50 });
+        Assert.Equal("preserve_recorded_score", relabel.Body.GetProperty("errorCode").GetString());
         var pageId = f.Pages[0];
         var page = new { pageId, position = 1 };
         var original = (await f.InvokeAsync("get_exam_page", page)).Image!;
         var edit = new { pageId, position = 1, baseEditToken = (Guid?)null, document = ExamArchiveTests.Mark() };
         var preview = await f.InvokeAsync("preview_exam_annotations", edit);
         Assert.NotNull(preview.Image);
+        var content = JsonSerializer.SerializeToUtf8Bytes(edit);
+        var sha256 = ExamDelegation.Hash(content);
+        var uploadRequestId = Guid.NewGuid();
+        await f.Data("save_exam_annotations", new { stage = "begin", length = content.Length, sha256,
+            baseVersion = scored.GetProperty("fingerprint") }, uploadRequestId);
+        await f.Data("save_exam_annotations", new { stage = "part", part = 0,
+            data = Convert.ToBase64String(content), sha256 }, uploadRequestId);
+        var pending = new { uploadRequestId, sha256 };
+        Assert.Equal(preview.Image, (await f.InvokeAsync("preview_exam_annotations", pending)).Image);
+        Assert.Equal(404, (await f.InvokeAsync("preview_exam_annotations", pending, f.Call with { Grant = Guid.NewGuid() }))
+            .Body.GetProperty("status").GetInt32());
         await Race("save_exam_annotations", edit, "annotation_conflict");
         var stored = await f.Data("get_exam_annotations", page);
         Assert.True(JsonElement.DeepEquals(stored.GetProperty("document"),
