@@ -54,6 +54,14 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
         var config = context.RequestServices.GetRequiredService<IConfiguration>();
         if (context.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] is not string caller)
             return null;
+        if (context.Request.Headers.ContainsKey(ExamDelegation.Header))
+        {
+            var names = context.Request.Headers[PrivateCatalog.OperationHeader];
+            if (names.Count != 1 || names[0] is not { } op ||
+                ExamDelegation.Verify(context, config, caller, op) is not { } delegation) return null;
+            context.Features.Set(delegation);
+            return new McpKey(Guid.Empty, caller, delegation.Student, "Ruoyu", "", DateTimeOffset.UtcNow);
+        }
         string? student;
         string? operation = null;
         if (context.Request.Headers.TryGetValue(PrivateCatalog.OperationHeader, out var values))

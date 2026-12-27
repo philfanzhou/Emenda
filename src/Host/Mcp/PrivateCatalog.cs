@@ -73,15 +73,23 @@ internal static class PrivateCatalog
                     Name = t.Name, Description = t.Description, Annotations = t.Annotations,
                     InputSchema = Schemas[t.Name]
                 }).ToList();
+                var descriptor = JsonObject.Create(Descriptor)!;
+                var http = context.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!;
+                if (http.Features.Get<ReadScope>() is { Operation: "tools/list" } scope &&
+                    ExamDispatcher.Enabled(http.RequestServices.GetRequiredService<IConfiguration>(), scope.Caller))
+                    http.RequestServices.GetRequiredService<ExamDispatcher>().Describe(scope.Caller, tools, descriptor);
                 return new ListToolsResult
                 {
                     Tools = tools,
                     NextCursor = result.NextCursor,
-                    Meta = new JsonObject { [MetadataKey] = JsonObject.Create(Descriptor) }
+                    Meta = new JsonObject { [MetadataKey] = descriptor }
                 };
             });
             filters.AddCallToolFilter(next => async (context, ct) =>
             {
+                var http = context.Services?.GetRequiredService<IHttpContextAccessor>().HttpContext;
+                if (http?.Features.Get<ExamDelegation>() is { } delegation && context.Params is { } input)
+                    return await http.RequestServices.GetRequiredService<ExamDispatcher>().InvokeAsync(delegation, input, ct);
                 if (context.Params is not { } request || !Legacy.Contains(request.Name) ||
                     !Allowed(context.Services, request.Name) ||
                     request.Arguments?.Keys.Any(k => !Schemas[request.Name].GetProperty("properties").TryGetProperty(k, out _)) == true)

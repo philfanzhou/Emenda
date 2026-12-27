@@ -443,3 +443,7 @@ The additive migration creates an empty `image_reconciliation` table. It perform
 Back up the database and bucket before upgrade. Verify schema 47 and review [operating modes and recovery](../operations/extraction-image-reconciliation.md).
 Verify migration history and inventory on an isolated copy. A downgrade refuses to drop recovery bytes.
 Use a matching database and binary for rollback, preserving recovery receipts and subsequent writes.
+
+## Schema 48 — exam operation staging and receipts
+
+The additive migration creates empty `exam_operation` and `exam_operation_part` tables. Pending bytes are private student data. Back up the database and private storage together. Check migration history, the inventory gate and `ExamOperationPostgresTests` on a disposable copy. Enable the gateway adapter only after upgrade. Disable writes during recovery, preserve receipts and reconcile committed IDs before resuming. The down migration refuses to drop existing rows. Exam deletion cascades to both tables. See [transport and retry](../Integration/ExamAnalysisProvider.md#private-submission-transport) for retention.

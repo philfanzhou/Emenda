@@ -44,8 +44,10 @@ builder.Services.AddHttpContextAccessor();
 var mcp = builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<MistakeTools>();
+builder.Services.AddHostedService<ExamUploadCleanup>();
 if (gatewayOnly)
 {
+    builder.Services.AddScoped<ExamDispatcher>();
     builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
     mcp.WithPrivateCatalog();
 }
