@@ -132,3 +132,7 @@ For legacy papers, inventory existing records and match originals, comments and 
 | 6 | Render private complete PDFs and verify phone and desktop downloads in both portals. Preserve standard export with the new renderer disabled. |
 | 7 | Rehearse opt-in legacy import, grant revocation, failure recovery and rollback on isolated test data. No production backfill is implicit. |
 | 8 | Maintain the published provider contract while other domains integrate independently. |
+
+## Publication implementation v1
+
+The [private report routes](../Integration/ExamAnalysisProvider.md#private-portal-report-api-v1) use a repeatable read for preview and historical reads. Publication locks the archived exam and linked corrections, checks the current draft, predecessor and source digest, resolves the saved Markdown again and commits a single immutable snapshot with the pointer. A new publication requires a new draft revision. The current profile is `exam-analysis-v1`. It freezes page identity, media metadata, approved mark fields, scores and confirmed corrections. Original image attachment IDs resolve within that paper. Scope, confirmed status, original hashes and retained question image references are checked again on reads. A withdrawn source hides affected history. A changed score, answer or annotation leaves a stale indicator on the retained revision. The service requires completed review evidence even when there are zero confirmed mistakes.

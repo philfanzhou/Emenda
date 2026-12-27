@@ -41,6 +41,10 @@ public static class PortalStudentAssertion
         return Verify(http, configuration, HttpMethods.Post, UploadPath, Purpose, out studentId);
     }
 
+    internal static bool VerifyReport(HttpContext http, IConfiguration configuration, string student, string actor) =>
+        Verify(http, configuration, http.Request.Method, http.Request.Path.Value!,
+            "exam-report:" + http.Request.Method + ":" + actor, out var asserted) && asserted == student;
+
     internal static bool VerifyCollection(HttpContext http, IConfiguration configuration, string student) =>
         Verify(http, configuration, http.Request.Method, http.Request.Path.Value!, "worksheet-collection:" + http.Request.Method,
             out var asserted) && asserted == student;

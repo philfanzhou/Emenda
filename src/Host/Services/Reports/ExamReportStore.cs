@@ -21,7 +21,7 @@ internal sealed class ExamReportStore(MistakeDbContext db)
     private sealed record Head(Guid Id, int Latest);
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    private static void RequireEditor(Access access)
+    internal static void RequireEditor(Access access)
     {
         if (!access.CanEdit || access.Exam == Guid.Empty || access.Subject is < 1 or > 9 ||
             string.IsNullOrWhiteSpace(access.Student) || string.IsNullOrWhiteSpace(access.Actor) ||
