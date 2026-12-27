@@ -2,6 +2,16 @@
 
 ## Ruoyu gateway mode
 
+### Private teaching resources
+
+The [sample summary skill](../../src/Host/Mcp/Skills/emenda-mistake-summary/SKILL.md) is a read-only example. It has no access to live data by itself. The Release build also places the installable `emenda-mistake-summary` directory under `Mcp/Skills` in the Host output. Copy that directory as a unit into a local skill directory. The client still needs the single Ruoyu connection and the `mistake_summary` grant.
+
+Use a separate operation-bound assertion for each of `resources/list` and `resources/read`. Only the private gateway exposes these handlers. Fetch the exact listed `skill://emenda/emenda-mistake-summary/manifest.json?sha256=<digest>` resource and verify its SHA-256 against the UTF-8 bytes. Pin the package name, version and manifest digest during use. Fetch only listed file URIs whose paths and digests match that manifest. The original four-reader assertion cannot read resources.
+
+For a release, review the text and examples, preserve LF endings, update the file digests in the [manifest](../../src/Host/Mcp/Skills/emenda-mistake-summary/manifest.json) and bump the three-part version. The provider reads its embedded copy. It never opens a client-supplied path. Invalid files or metadata suppress the whole package while leaving mistake reads available. Verify exact output bytes with the `TeachingBundleTests` and `PrivateCatalogTests` service tests.
+
+### Private operations
+
 The [exam analysis provider proposal](ExamAnalysisProvider.md) describes planned additions. Existing gateway read assertions authorize no mutations.
 
 In gateway mode, authenticated `tools/list` returns the [v1 provider descriptor](../../src/Host/Mcp/emenda.v1.json) in `result._meta["ruoyu.study/provider"]`. The descriptor matches the [Ruoyu.Study consumer fixture at 42f64579e](https://gitee.com/philfanzhou/Ruoyu.Study/blob/42f64579e/src/user_portal/backend/WebApi/Mcp/Contracts/emenda.v1.json). Each listed tool uses the reviewed input schema. The descriptor contains no learner, endpoint or credential data. The standalone transport omits this extension.

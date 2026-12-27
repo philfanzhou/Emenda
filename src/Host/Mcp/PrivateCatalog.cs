@@ -36,7 +36,8 @@ internal static class PrivateCatalog
         return descriptor;
     }
 
-    internal static bool IsOperation(string name) => name == "tools/list" || Legacy.Contains(name);
+    internal static bool IsOperation(string name) =>
+        name is "tools/list" or "resources/list" or "resources/read" || Legacy.Contains(name);
 
     private static bool Allowed(IServiceProvider? services, string name)
     {
@@ -44,11 +45,24 @@ internal static class PrivateCatalog
         return http?.Features.Get<ReadScope>() is { } scope &&
             http.Features.Get<McpKey>() is { } key &&
             scope.Caller == key.Caller && scope.Student == key.StudentId &&
-            IsOperation(name) && (scope.Operation == null || scope.Operation == name);
+            IsOperation(name) && (scope.Operation == name ||
+                (scope.Operation == null && (name == "tools/list" || Legacy.Contains(name))));
     }
 
     internal static void WithPrivateCatalog(this IMcpServerBuilder builder) =>
-        builder.WithRequestFilters(filters =>
+        builder.WithListResourcesHandler((context, ct) =>
+        {
+            if (!Allowed(context.Services, "resources/list") || context.Params?.Cursor != null)
+                throw new McpException("Resource discovery denied.");
+            var bundle = context.Services!.GetRequiredService<TeachingBundle>();
+            return ValueTask.FromResult(bundle.List());
+        }).WithReadResourceHandler((context, ct) =>
+        {
+            if (!Allowed(context.Services, "resources/read") || context.Params?.Uri is not { } uri)
+                throw new McpException("Resource access denied.");
+            var bundle = context.Services!.GetRequiredService<TeachingBundle>();
+            return ValueTask.FromResult(bundle.Read(uri));
+        }).WithRequestFilters(filters =>
         {
             filters.AddListToolsFilter(next => async (context, ct) =>
             {

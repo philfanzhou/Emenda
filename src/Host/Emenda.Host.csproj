@@ -13,6 +13,12 @@
     <EmbeddedResource Include="Mcp/*.html" />
     <EmbeddedResource Include="Mcp/emenda.v1.json" LogicalName="Emenda.Mcp.Provider.v1" />
     <Content Remove="Mcp/emenda.v1.json" />
+    <Content Remove="Mcp/Skills/**/*" />
+    <SummarySkill Include="Mcp/Skills/emenda-mistake-summary/SKILL.md" />
+    <SummarySkill Include="Mcp/Skills/emenda-mistake-summary/references/comparison.md" />
+    <SummarySkill Include="Mcp/Skills/emenda-mistake-summary/manifest.json" />
+    <Content Include="@(SummarySkill)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="@(SummarySkill)" />
     <InternalsVisibleTo Include="Emenda.Service.Tests" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
