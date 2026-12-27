@@ -8,6 +8,9 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Current MCP access](./Integration/MCP.md)
 - [Target paper workflow, Markdown revisions and complete PDF](./design/ExamAnalysis.md)
 - [Proposed provider operations, permissions and teaching skills](./Integration/ExamAnalysisProvider.md)
+- [Private exam record schema, evidence rules and compatibility](./design/ExamRecords.md)
+- [Private exam record JSON Schema, formatVersion 1](./design/ExamRecords.v1.schema.json)
+- [Private exam record synthetic examples](./design/ExamRecordsExamples.md)
 
 ## Authoritative product documentation
 
