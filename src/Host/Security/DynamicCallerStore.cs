@@ -96,7 +96,16 @@ public sealed partial class DynamicCallerStore
 
     /// <summary>Creates or rotates a caller; recreating a tombstone requires a new key.</summary>
     public async Task<DynamicCallerEntry> UpsertAsync(
-        string name, string apiKey, string createdBy, string note, CancellationToken ct = default)
+        string name, string apiKey, string createdBy, string note, CancellationToken ct = default) =>
+        await WriteCallerAsync(name, apiKey, createdBy, note, null, ct)
+            ?? throw new InvalidOperationException("Caller creation failed.");
+
+    internal Task<DynamicCallerEntry?> RotateAsync(
+        EffectiveCallerEntry expected, string apiKey, string actor, CancellationToken ct) =>
+        WriteCallerAsync(expected.Name, apiKey, actor, expected.Note, expected, ct);
+
+    private async Task<DynamicCallerEntry?> WriteCallerAsync(
+        string name, string apiKey, string createdBy, string note, EffectiveCallerEntry? expected, CancellationToken ct)
     {
         Validate(name, apiKey);
         await _lock.WaitAsync(ct).ConfigureAwait(false);
@@ -106,6 +115,21 @@ public sealed partial class DynamicCallerStore
             var next = _cache.Select(Clone).ToList();
             var entry = next.FirstOrDefault(c =>
                 string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            // Only explicit creation may replace a tombstone. Recheck after loading the
+            // latest committed revision because the console looked up the caller earlier.
+            if (expected != null)
+            {
+                if (expected.Source == CallerEntrySource.Configuration)
+                {
+                    if (entry != null) return null;
+                }
+                else
+                {
+                    if (entry == null || entry.Deleted || entry.ApiKeyDigest != expected.ApiKeyDigest
+                        || entry.ApiKey != expected.ApiKey) return null;
+                    note = entry.Note;
+                }
+            }
             var now = DateTimeOffset.UtcNow.ToString(TimestampFormat);
             if (entry is null || entry.Deleted)
             {

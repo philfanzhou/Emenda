@@ -58,13 +58,17 @@ public sealed class CallerRegistryPostgresTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => InitializeAsync(null));
         var restored = CreateStore();
         await InitializeAsync(restored);
-        var registry = Registry(restored, ("platform", "replacement-static"), ("retired", "new-retired"),
-            ("disabled", "new-disabled"), ("static-only", "new-static"));
+        var registry = Registry(restored, ("platform", "replacement-static"), ("retired", "new-retired"), ("RETIRED", "second-retired"),
+            ("disabled", "new-disabled"), ("Disabled", "second-disabled"), ("static-only", "new-static"));
         Assert.Null(await registry.MatchAsync("replacement-static"));
         Assert.Null(await registry.MatchAsync("new-retired"));
         Assert.Null(await registry.MatchAsync("new-disabled"));
         Assert.Equal(new CallerAuthenticationMatch("static-only", false), await registry.MatchAsync("new-static"));
-        await restored.UpsertAsync("platform", "replacement", "admin", "retain");
+        Assert.Null(await registry.MatchAsync("second-retired"));
+        Assert.Null(await registry.MatchAsync("second-disabled"));
+        var before = (await registry.ListAsync(ct)).Single(c => c.Name == "platform");
+        Assert.NotNull(await restored.RotateAsync(before, "replacement", "admin", ct));
+        Assert.Null(await first.RotateAsync(before, "outdated", "admin", ct));
         await restored.UpsertAsync("disabled", "replacement-disabled", "admin", "");
         Assert.Null(await old.MatchAsync("old-dynamic"));
         Assert.Null(await registry.MatchAsync("replacement-disabled"));
@@ -74,7 +78,10 @@ public sealed class CallerRegistryPostgresTests : IDisposable
         var current = Assert.Single(await first.ListMcpKeysAsync(ct));
         Assert.Equal(key with { Digest = Convert.ToHexStringLower(DynamicCallerStore.Digest(rotated)) }, current);
         Assert.NotEqual(key.Digest, current.Digest);
+        var stale = (await old.ListAsync(ct)).Single(c => c.Name == "platform");
         await restored.RemoveAsync("platform");
+        Assert.Null(await first.RotateAsync(stale, "late-rotation", "admin", ct));
+        Assert.Null(await registry.MatchAsync("late-rotation"));
         await BootstrapAsync("not json");
         var restart = CreateStore();
         await InitializeAsync(restart);

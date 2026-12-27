@@ -77,10 +77,14 @@ public sealed class CallerRegistry
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
         var result = new List<EffectiveCallerEntry>();
+        var overridden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var caller in _options.CurrentValue.ValidCallers)
         {
+            if (overridden.Contains(caller.Name)) continue;
             if (dynamicByName.Remove(caller.Name, out var replacement))
             {
+                // One override or tombstone covers every configured key under this name.
+                overridden.Add(caller.Name);
                 if (!replacement.Deleted)
                 {
                     result.Add(FromDynamic(caller.Name, replacement));

@@ -181,8 +181,8 @@ public static class AdminConsoleEndpoints
         var existing = await FindCallerAsync(registry, name, ct).ConfigureAwait(false);
         if (existing is null)
             return CallerNotFound();
-        var rotated = await store.UpsertAsync(existing.Name, GenerateKey(), Actor(http), existing.Note, ct)
-            .ConfigureAwait(false);
+        var rotated = await store.RotateAsync(existing, GenerateKey(), Actor(http), ct).ConfigureAwait(false);
+        if (rotated is null) return CallerNotFound();
         return Results.Json(new { success = true, data = new { name = rotated.Name, apiKey = rotated.ApiKey } });
     }
 

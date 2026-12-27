@@ -86,7 +86,8 @@ through the browser. Keep query strings out of access logs for this route.
 
 Caller names are case-insensitive. When a dynamic store is configured, its
 records override same-name static configuration, including disabled records
-and deletion tombstones. Without a configured dynamic path, authentication
+and deletion tombstones. This covers every configured key under the same name.
+A stale rotation cannot recreate a deleted caller or replace a newer credential. Without a configured dynamic path, authentication
 continues to use static configuration only.
 
 - **Static configuration** — `Emenda:Security:Callers` (appsettings/env).
