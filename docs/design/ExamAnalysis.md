@@ -4,6 +4,8 @@
 
 ## Scope and existing records
 
+**Draft storage in schema 45.** The internal editor service accepts a trusted actor, learner, paper and authorized subject. The transport adapter must derive these from authenticated access. No public draft route or publication is enabled by storage alone. Expected revision zero creates a draft. Each save accepts format 1, up to 1 MiB of UTF-8 text and a nonempty edit reason of up to 512 characters. Reusing the same request key for the same editor and edit returns the original revision, even after later saves. A changed edit or stale base yields a conflict with the current revision. See [migration and recovery](../database/migrations.md).
+
 One exam can have a single authored report with multiple revisions. A student can read an assessment of this paper, follow a correction to its evidence, and print the report with every original and answer card. A teacher or explicitly authorized agent can revise the document without repeating extraction. Studia owns longer-term learning assessments across sources.
 
 Keep the existing [exam archive, scores and shared annotations](../../README.md#exam-annotations-schema-v43), [extraction and review lifecycle](../modules/AutomaticExtraction.md) and [confirmed item contract](../Integration/mistake-http-v15.json). Today an extraction summary carries counts, a score belongs to the exam and a page has one current editable annotation document. None of these is a versioned report. Do not repurpose extraction status, OCR text, page coordinates or a particular page's notes as the report body.

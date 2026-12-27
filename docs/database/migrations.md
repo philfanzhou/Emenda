@@ -1,5 +1,11 @@
 # 迁移历史
 
+## 20261227000000_ExamReports
+
+Schema 45 adds `exam_report` and `exam_report_revision`. There is one stable report per student and exam. Each accepted save appends a complete UTF-8 Markdown document with its format version, SHA-256, author, reason, subject, time and request key. The latest draft pointer advances in the same transaction. The published pointer starts empty. No existing exam, mark, score or mistake is backfilled. Deleting an exam cascades to its report and revisions.
+
+Run the normal schema upgrade with a verified database backup. Check the schema history, compare existing paper counts and verify a test draft with `ExamReportPostgresTests` on an isolated database. Back up both tables together with the archive. Earlier binaries verify an exact schema and cannot start on schema 45. Keep a compatible reader for recovery. Disable draft writes and reconcile committed request keys before restoring. The down migration refuses populated reports. Never drop saved revisions to recover an older application.
+
 ## 20261220110000_ExamSectionScores
 
 Schema 44 adds four nullable numeric columns to student_exam and a non-null UUID score_token with a per-row random default. Existing overall scores remain unchanged. No grades are inferred from page marks. Down migration discards section details and tokens.

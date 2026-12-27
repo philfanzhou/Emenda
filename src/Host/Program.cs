@@ -41,6 +41,7 @@ builder.Services.AddProductCallerAuthentication(builder.Configuration);
 var gatewayOnly = builder.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
 if (!gatewayOnly) McpPairing.Register(builder.Services, builder.Configuration);
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Emenda.Host.Services.Reports.ExamReportStore>();
 var mcp = builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<MistakeTools>();
