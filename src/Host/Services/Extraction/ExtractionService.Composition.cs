@@ -18,7 +18,8 @@ public sealed partial class ExtractionService
     /// reported as reduced, so a recrop or re-upload can be offered.
     /// </summary>
     private async Task<(ExtractionPrimaryImage Picture, bool Reduced)> ComposeQuestionImageAsync(Guid jobId, Guid requestKey,
-        ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, CancellationToken ct)
+        ExtractionQuestionDraft draft, IReadOnlyDictionary<Guid, ExtractionSource> sources, CancellationToken ct,
+        string? stagingStudent = null)
     {
         // Plan from the recorded upright page sizes before any original is decoded.
         var pages = draft.Regions.Select(r => r.SourceId).Distinct().ToDictionary(id => id, id => (sources[id].Width, sources[id].Height));
@@ -53,7 +54,7 @@ public sealed partial class ExtractionService
             {
                 var hash = Payload.HashBytes(image.Bytes);
                 var path = $"mistakes/extractions/{jobId:N}/versions/{requestKey:N}/{PictureKey(draft, sources)}-{hash}.png";
-                await TrackObjectAsync(jobId, path, ct);
+                await TrackObjectAsync(jobId, path, ct, stagingStudent);
                 await StoreAsync(path, image.Bytes, "image/png", ct);
                 return (new(path, image.Width, image.Height, image.Bytes.LongLength, hash), layout.Scale < Rules.MinPictureScale);
             }

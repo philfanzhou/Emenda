@@ -50,12 +50,14 @@ public sealed partial class ExtractionService
         }
     }
 
-    private async Task TrackObjectAsync(Guid jobId, string path, CancellationToken ct)
+    private async Task TrackObjectAsync(Guid jobId, string path, CancellationToken ct, string? stagingStudent = null)
     {
         // Commit the cleanup intent before a PUT; an interrupted publisher cannot leave an untracked object.
         await using var db = Open();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (path.Contains("/versions/", StringComparison.Ordinal))
+        if (stagingStudent != null)
+            await Images.ImageLayout.RegisterCropForStudentAsync(db, stagingStudent, path, ct);
+        else if (path.Contains("/versions/", StringComparison.Ordinal))
             await Images.ImageLayout.RegisterCropAsync(db, jobId, path, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO extraction_object(path,job_id,pending,legacy,attempts,next_attempt) VALUES ({path},{jobId},true,false,0,clock_timestamp()) ON CONFLICT(path) DO NOTHING", ct);
         await tx.CommitAsync(ct);
@@ -96,7 +98,9 @@ public sealed partial class ExtractionService
         await using var db = Open();
         var job = await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Id == id, ct);
         var deleted = job is null && await db.ExtractionDeletions.AnyAsync(d => d.JobId == id, ct);
-        if (job is null && !deleted) return;
+        // A transaction may have staged pictures and rolled back its first exam job. Only
+        // the dedicated pending namespace is reclaimable without a job or deletion receipt.
+        var abandoned = job is null && !deleted;
         if (deleted) await InventoryObjectsAsync(db, id, ct);
         var snapshot = job is null || job.Version == 0 ? new ExtractionSnapshot([]) : Payload.Read<ExtractionSnapshot>(
             (await db.ExtractionRevisions.AsNoTracking().SingleAsync(r => r.JobId == id && r.Version == job.Version, ct)).SnapshotJson);
@@ -119,6 +123,11 @@ public sealed partial class ExtractionService
         var prefix = JobStoragePrefix(id);
         var now = await NowAsync(db, ct);
         var eligible = db.ExtractionObjects.Where(o => o.JobId == id && !o.Legacy);
+        if (abandoned)
+        {
+            var staging = $"{prefix}versions/{StagingKey(id):N}/";
+            eligible = eligible.Where(o => o.Pending && o.Path.StartsWith(staging));
+        }
         var objects = requestedPaths is null
             ? await eligible.Where(o => o.NextAttempt <= now).OrderBy(o => o.NextAttempt).ThenBy(o => o.Path).Take(CleanupObjectBatchSize).ToListAsync(ct)
             : await eligible.Where(o => requestedPaths.Contains(o.Path)).ToListAsync(ct);

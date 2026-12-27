@@ -17,7 +17,7 @@ public sealed class ExamArchiveTests
 
     internal static byte[] Original(int orientation)
     {
-        using var image = new MagickImage(MagickColors.White, 140, 240);
+        using var image = Emenda.TestFixtures.RasterFixture.Create(140, 240);
         var exif = new ExifProfile();
         exif.SetValue(ExifTag.Orientation, (ushort)orientation);
         image.SetProfile(exif);
@@ -40,7 +40,8 @@ public sealed class ExamArchiveTests
         Assert.Equal(orientation >= 5 ? 240 : 140, image.Width);
         Assert.Equal(orientation >= 5 ? 140 : 240, image.Height);
         Assert.Equal(SkiaSharp.SKColors.Red, image.GetPixel(image.Width / 2, image.Height / 2));
-        Assert.Equal(SkiaSharp.SKColors.White, image.GetPixel(1, 1));
+        using var plain = SkiaSharp.SKBitmap.Decode(ExamOverlay.Paint(bytes, "image/png", Empty));
+        Assert.Equal(plain.GetPixel(1, 1), image.GetPixel(1, 1));
         Assert.Equal(hash, ExamDelegation.Hash(bytes));
     }
 
