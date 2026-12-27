@@ -73,7 +73,7 @@ The unit at which one learner response is captured, bound to evidence and includ
 _Avoid_: Answer Slot、Blank
 
 **Shared Mark** (target):
-One mark awarded across two or more response positions of the same question and counted once for scoring. The positions remain separate.
+One mark awarded across two or more response positions of the same question and counted once for scoring. The positions remain separate. A `sharedMark` with only one response position is a degenerate form allowed by the formatVersion 1 schema and is not a shared mark.
 _Avoid_: Group Mark、Combined Mark
 
 **Scoring Group** (target):

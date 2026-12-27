@@ -53,6 +53,8 @@ A learner activity owns one or more record revisions. One body declares pages, q
 - A question may carry response positions directly, subparts each with positions, or both; formatVersion 1 allows both shapes and identity follows containers, not the shape.
 - A subpart belongs to its question. The same printed path under another question is another subpart.
 
+**Shared-mark cardinality.** The formatVersion 1 schema deliberately keeps `sharedMarks[].appliesTo` at one or more response position refs, because this specification does not tighten [ExamRecords.md](ExamRecords.md). A `sharedMark` with a single member is a degenerate form and is not a shared mark as defined above. Whether the deterministic checks of [E05 (#223)](https://github.com/philfanzhou/Emenda/issues/223) reject a newly recorded single-member shared mark is a catalog rule owned by #223, not a schema constraint. No example in [ExamRecordIdentityExamples.md](ExamRecordIdentityExamples.md) uses a single-member shared mark.
+
 ### Declared inventory and declared-but-uncaptured containers
 
 The declared inventory of [ExamRecords.md](ExamRecords.md) is the set of containers in the body: `coverage.questions.total` equals the question containers, `coverage.answerAreas.total` equals the response-position containers across questions and subparts, `coverage.pages.total` equals the `pages` entries, and `coverage.evaluation.total` is derivable from those containers and never exceeds them. Nothing is counted without a container, and undiscovered items stay unknown.
