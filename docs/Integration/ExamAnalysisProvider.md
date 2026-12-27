@@ -132,3 +132,21 @@ Use the evidence owner as the gateway caller (`Emenda:Mcp:ExamCaller` must match
 Use `{"replace":{"before":"old paragraph","after":"revised paragraph"}}` as the replacement member of an edit. The anchor must appear exactly once in the expected revision. Preserve the original line endings. For staged writes set baseVersion to the decimal expected revision as a string. A request receipt and the complete draft or publication commit atomically. See [transport recovery](#private-submission-transport).
 
 Drafts may have unresolved references. Correct findings using their code, severity, field, line, column and recovery guidance. Re-read the current draft after a conflict and explicitly reapply intended changes. Only publication makes the new version visible to learners. Publication checks the same domain rules even when the client omitted validation. Resource handles always require fresh permissions for the corresponding read.
+
+## Exam teaching release 1.0.0
+
+All five exam packages target contract v1. Emenda authored the examples from synthetic problems. No uploaded papers, student identifiers, executable files or credentials are included. Chapter order and titles are suggestions only. The four subject guides live with the mistake analysis skill. Each guide carries version 1.0.0.
+
+| Package | Minimum visible gateway permissions | Manifest SHA-256 |
+| --- | --- | --- |
+| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f` |
+| [emenda-exam-grading](../../src/Host/Mcp/Skills/emenda-exam-grading/SKILL.md) | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
+| [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
+| [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472` |
+| [emenda-mistake-review](../../src/Host/Mcp/Skills/emenda-mistake-review/SKILL.md) | `emenda_get_exam_review` | `d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024` |
+
+The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package suppresses the exam set and leaves the original summary skill available. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
+
+After publishing the Host, copy the complete selected folder under `Mcp/Skills/` for local use. Preserve LF, UTF-8 and names. Verify the manifest against the table, then verify each listed file. Reject extra paths and unsupported actions. Native and tool-only transports use the same gateway package reader and release digest. Update the gateway admission list in a separately reviewed change when releasing new versions. A local copy never supplies credentials or bypasses the gateway.
+
+For release verification run `TeachingBundleTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.

@@ -19,6 +19,29 @@ public sealed class TeachingBundleTests
     }
 
     [Fact]
+    public void ExamReleasesRequireReviewedToolsProvenanceAndBytes()
+    {
+        var catalog = new ExamTeaching();
+        Assert.Equal(ExamTeaching.Version, catalog.InstalledVersion);
+        Assert.Equal(5, ExamTeaching.Releases.DistinctBy(p => p.Name).Count());
+        foreach (var release in ExamTeaching.Releases)
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills", release.Name);
+            byte[] Load(string path) => File.ReadAllBytes(Path.Combine(root, path));
+            var raw = JsonNode.Parse(Load("manifest.json"))!;
+            var entries = TeachingBundle.LoadEmbedded(release).List().Resources;
+            Assert.NotEmpty(entries);
+            Assert.All(entries, entry => Assert.True(entry.MimeType is "text/markdown" or "application/json"));
+            Assert.Empty(TeachingBundle.Load(Load, release with { Required = ["emenda_unknown"] }).List().Resources);
+            Assert.Empty(TeachingBundle.Load(p => p == "SKILL.md" ? "changed"u8.ToArray() : Load(p), release).List().Resources);
+            raw["provenance"] = "untrusted";
+            var changed = Encoding.UTF8.GetBytes(raw.ToJsonString());
+            Assert.Empty(TeachingBundle.Load(p => p == "manifest.json" ? changed : Load(p),
+                release with { Digest = ExamDelegation.Hash(changed) }).List().Resources);
+        }
+    }
+
+    [Fact]
     public void ResourceUrisMatchOnlyTheAdvertisedBytes()
     {
         var bundle = TeachingBundle.LoadEmbedded();

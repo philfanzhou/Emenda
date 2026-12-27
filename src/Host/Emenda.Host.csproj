@@ -19,11 +19,29 @@
     <EmbeddedResource Include="Mcp/emenda.exam.v1.json" LogicalName="Emenda.Mcp.Exam.v1" />
     <Content Remove="Mcp/emenda.exam.v1.json" />
     <Content Remove="Mcp/Skills/**/*" />
-    <SummarySkill Include="Mcp/Skills/emenda-mistake-summary/SKILL.md" />
-    <SummarySkill Include="Mcp/Skills/emenda-mistake-summary/references/comparison.md" />
-    <SummarySkill Include="Mcp/Skills/emenda-mistake-summary/manifest.json" />
-    <Content Include="@(SummarySkill)" CopyToOutputDirectory="PreserveNewest" />
-    <EmbeddedResource Include="@(SummarySkill)" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-summary/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-summary/references/comparison.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-summary/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/references/checklist.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/references/operations.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/references/outline.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/references/report.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-grading/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-grading/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-annotation/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-annotation/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/references/chemistry.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/references/english.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/references/mathematics.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/references/physics.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-review/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-mistake-review/manifest.json" />
+    <Content Include="@(TeachingSkill)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="@(TeachingSkill)" />
     <InternalsVisibleTo Include="Emenda.Service.Tests" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
