@@ -3,17 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace Emenda.Host.Security;
 
-/// <summary>
-/// One caller entry of the dynamic caller file. The shape mirrors
-/// <see cref="ProductCallerCredential"/> (plain credential value, the same
-/// value a caller presents in <c>X-Emenda-Api-Key</c>) plus management
-/// metadata shown in the admin console.
-/// </summary>
+/// <summary>Legacy input and one-time issuance can carry a key. PostgreSQL holds its digest only.</summary>
 public sealed class DynamicCallerEntry
 {
     public string Name { get; set; } = string.Empty;
 
     public string ApiKey { get; set; } = string.Empty;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApiKeyDigest { get; set; }
 
     public bool Enabled { get; set; } = true;
 
@@ -33,7 +31,7 @@ public sealed class DynamicCallerEntry
 }
 
 /// <summary>
-/// File document of the dynamic caller store (version 2; version 1 remains readable).
+/// Legacy versions 1 and 2 are imported into the digest-only version 3 registry.
 /// </summary>
 public sealed class DynamicCallerDocument
 {
@@ -48,15 +46,7 @@ public sealed class DynamicCallerDocument
     public List<McpKey> McpKeys { get; set; } = [];
 }
 
-/// <summary>
-/// Caller credentials persisted in a JSON file under a configurable path
-/// (default <c>/app/data/emenda-callers.json</c>, volume-mountable). Dynamic
-/// entries override configuration by name, including disabled entries and
-/// durable deletion tombstones. Bootstrap requires an explicitly provisioned
-/// empty document; missing or invalid state never falls back to configuration.
-/// The file is read once per process. Writes serialize on one async lock and
-/// publish the new cache only after an atomic temp-file move succeeds.
-/// </summary>
+/// <summary>Dynamic overrides, tombstones and standalone MCP keys form one atomic registry.</summary>
 public sealed partial class DynamicCallerStore
 {
     private const string TimestampFormat = "O";
@@ -88,16 +78,14 @@ public sealed partial class DynamicCallerStore
     }
 
     /// <summary>
-    /// Reads entries including deletion tombstones. State is loaded once;
-    /// unreadable or invalid state blocks both authentication and management
-    /// until operators restore a valid file and restart the process.
+    /// Includes tombstones. Database reads always observe committed revocations.
     /// </summary>
     public async Task<IReadOnlyList<DynamicCallerEntry>> ListAsync(CancellationToken ct = default)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             return _cache.Select(Clone).ToList();
         }
         finally
@@ -114,7 +102,7 @@ public sealed partial class DynamicCallerStore
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             var next = _cache.Select(Clone).ToList();
             var entry = next.FirstOrDefault(c =>
                 string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -139,7 +127,7 @@ public sealed partial class DynamicCallerStore
                 entry.Note = note;
                 entry.UpdatedAtUtc = now;
             }
-            Save(next);
+            await SaveAsync(next, null, ct);
             _logger.LogInformation(
                 "Dynamic caller store: caller {CallerName} created/rotated by {Actor}", name, createdBy);
             return Clone(entry);
@@ -157,7 +145,7 @@ public sealed partial class DynamicCallerStore
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             var next = _cache.Select(Clone).ToList();
             var entry = next.FirstOrDefault(c => !c.Deleted &&
                 string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -166,7 +154,7 @@ public sealed partial class DynamicCallerStore
             if (note is not null) entry.Note = note;
             if (canOperateExtractions is { } grant) entry.CanOperateExtractions = grant;
             entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString(TimestampFormat);
-            Save(next);
+            await SaveAsync(next, null, ct);
             return Clone(entry);
         }
         finally
@@ -181,7 +169,7 @@ public sealed partial class DynamicCallerStore
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             var next = _cache.Select(Clone).ToList();
             var entry = next.FirstOrDefault(c => !c.Deleted &&
                 string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -191,8 +179,9 @@ public sealed partial class DynamicCallerStore
             entry.Enabled = false;
             entry.CanOperateExtractions = false;
             entry.ApiKey = string.Empty;
+            entry.ApiKeyDigest = null;
             entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString(TimestampFormat);
-            Save(next, _mcpKeys.Where(k => !string.Equals(k.Caller, name, StringComparison.OrdinalIgnoreCase)).ToList());
+            await SaveAsync(next, _mcpKeys.Where(k => !string.Equals(k.Caller, name, StringComparison.OrdinalIgnoreCase)).ToList(), ct);
             return removed;
         }
         finally
@@ -201,7 +190,7 @@ public sealed partial class DynamicCallerStore
         }
     }
 
-    private void EnsureLoaded()
+    private void LoadLegacy()
     {
         if (_loadFailure is not null) throw _loadFailure;
         if (_loaded) return;
@@ -214,7 +203,7 @@ public sealed partial class DynamicCallerStore
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in document.Callers)
             {
-                if (entry is null || !names.Add(entry.Name))
+                if (entry is null || entry.ApiKeyDigest != null || !names.Add(entry.Name))
                     throw new InvalidDataException("Caller entries must be non-null and uniquely named.");
                 Validate(entry.Name, entry.Deleted ? "tombstone" : entry.ApiKey);
                 if (entry.Deleted && (document.Version != 2 || entry.Enabled || entry.ApiKey != string.Empty))
@@ -238,7 +227,18 @@ public sealed partial class DynamicCallerStore
     }
 
     /// <summary>Persists before publishing the next cache; a failed write leaves current keys unchanged.</summary>
-    private void Save(List<DynamicCallerEntry> next, List<McpKey>? keys = null)
+    private async Task SaveAsync(List<DynamicCallerEntry> next, List<McpKey>? keys, CancellationToken ct)
+    {
+        if (_connectionString != null)
+        {
+            await WriteRegistryAsync(next, keys ?? _mcpKeys, ct);
+            return;
+        }
+        SaveLegacy(next, keys);
+    }
+
+    // Only used by non-relational test hosts and legacy fixtures.
+    private void SaveLegacy(List<DynamicCallerEntry> next, List<McpKey>? keys)
     {
         try
         {
@@ -283,6 +283,7 @@ public sealed partial class DynamicCallerStore
     {
         Name = entry.Name,
         ApiKey = entry.ApiKey,
+        ApiKeyDigest = entry.ApiKeyDigest,
         Enabled = entry.Enabled,
         CanOperateExtractions = entry.CanOperateExtractions,
         Deleted = entry.Deleted,

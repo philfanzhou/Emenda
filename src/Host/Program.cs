@@ -199,15 +199,20 @@ if (extraction.IsConfigured)
 app.Logger.LogInformation("OSS: Endpoint={Endpoint}, Bucket={Bucket}, Prefixes=emenda/,mistakes/",
     OssEndpoint.Parse(ossConfig.InternalEndpoint).Origin, ossConfig.BucketName);
 
-// Deployment preflight validates local inputs without connecting to dependencies,
-// upgrading the database, starting background workers or binding a listener.
+// Container preflight also checks the registry read-only. Direct --check-config stays offline by default.
+var callerStore = app.Services.GetService<DynamicCallerStore>();
+var configuredNames = app.Services.GetRequiredService<IOptions<ProductCallerAuthenticationOptions>>()
+    .Value.ValidCallers.Select(c => c.Name).ToArray();
 if (args is ["--check-config"])
 {
     PortalStudentAssertion.CheckConfiguration(app.Configuration);
     AdminStudentDirectory.CheckConfiguration(app.Configuration);
     app.Services.GetRequiredService<IImageObjectStore>();
     app.Services.GetRequiredService<Emenda.Host.Services.Images.ManagedLegacyImageStore>();
-    await app.Services.GetRequiredService<CallerRegistry>().ListAsync();
+    if (app.Configuration.GetValue<bool>("Emenda:Security:DynamicCallers:CheckDatabase"))
+        await DynamicCallerStore.InitializeAsync(callerStore, connectionString, configuredNames, checkOnly: true);
+    else
+        await app.Services.GetRequiredService<CallerRegistry>().ListAsync();
     Console.WriteLine("Emenda configuration valid.");
     return;
 }
@@ -219,6 +224,7 @@ using (var scope = app.Services.CreateScope())
     {
         var loggerFactory = scope.ServiceProvider.GetRequiredService<ILoggerFactory>();
         await DatabaseInitializer.InitializeAsync(dbContext, loggerFactory);
+        await DynamicCallerStore.InitializeAsync(callerStore, connectionString, configuredNames, checkOnly: false);
     }
     else
     {

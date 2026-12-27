@@ -32,7 +32,7 @@ wired through `start.sh`):
 | `Emenda:Admin:Oidc:ClientSecret` | yes | The application's client secret |
 | `Emenda:Admin:Oidc:RedirectUri` | yes | Exact callback, `<origin>/admin/auth/oidc/callback` |
 | `Emenda:Admin:RequiredRole` | no | Case-sensitive ID-token role value. Defaults to `admin`. |
-| `Emenda:Security:DynamicCallers:Path` | no | Dynamic caller file path (the official image sets `/app/data/emenda-callers.json`) |
+| `Emenda:Security:DynamicCallers:Path` | no | Legacy import path (the official image sets `/app/data/emenda-callers.json`) |
 
 Emenda accepts HTTP and HTTPS URLs. `Authority` determines whether discovery requires
 HTTPS. `RedirectUri` determines the `Secure` flag on the session, correlation and nonce
@@ -94,102 +94,30 @@ continues to use static configuration only.
   reveal their keys. Disable/delete of an untouched configuration entry
   returns **409**: change deployment configuration, or rotate it into a
   dynamic credential first. Rotation immediately replaces the static key.
-- **Dynamic file** — `Emenda:Security:DynamicCallers:Path`. Existing version 1
-  documents are readable without migration. Every successful management
-  write persists a version 2 document atomically before publishing the new
-  in-memory state. Existing records without `canOperateExtractions` default to
-  `false`:
-
-```json
-{
-  "version": 2,
-  "callers": [
-    {
-      "name": "study-platform",
-      "apiKey": "generated-caller-key",
-      "enabled": true,
-      "deleted": false,
-      "note": "Study platform backend",
-      "createdAtUtc": "2026-11-11T00:00:00.0000000+00:00",
-      "createdBy": "admin",
-      "updatedAtUtc": "2026-11-11T00:00:00.0000000+00:00"
-    },
-    {
-      "name": "retired-platform",
-      "apiKey": "",
-      "enabled": false,
-      "deleted": true
-    }
-  ]
-}
-```
-
-Deletion removes the credential from the console's effective caller list and
-clears its stored secret, but **keeps a tombstone by name**. This prevents a
-same-name deployment key from becoming valid again after deletion or restart.
-Tombstones cannot be revealed, rotated or enabled (404); an explicit Create
-with that name generates a new credential. Never remove tombstones manually
-while a same-name configuration caller can still exist.
+- **Dynamic registry** — PostgreSQL `emenda_security.registry` in the configured Emenda database. Dynamic overrides include disabled entries and durable deletion tombstones. Explicit creation can reuse a deleted name with a fresh key and no operations grant. A deletion also revokes all standalone MCP keys for that caller.
 
 ### First bootstrap and recovery
 
-A configured dynamic path must already contain a valid document. Missing,
-unreadable, malformed or unsupported-version files, invalid entries, duplicate
-names and invalid tombstones block **all caller authentication**, including
-static callers; they never silently fall back to deployment keys. Presented
-credentials receive **503** on the product API, and authenticated management
-requests also receive **503**. Invalid files are logged and are not replaced
-by management operations. Health and the admin login surface remain available.
+The official image sets `Emenda:Security:DynamicCallers:Path` to `/app/data/emenda-callers.json`. Keep this setting after migration. Empty means static-only on installations that have never enabled the registry. The service refuses to ignore an existing registry.
 
-For a confirmed **new installation only**, provision an empty file on the
-persistent volume before the first request:
-
-```sh
-mkdir -p ./data
-(umask 077; set -C; printf '%s\n' '{"version":1,"callers":[]}' > ./data/emenda-callers.json)
-```
-
-The no-clobber command fails rather than overwriting existing state. Use the
-actual configured/mounted path and grant the service account read/write
-access. This file contains plaintext caller keys: restrict volume access and
-protect backups. Use a persistent volume (for example `-v emenda-data:/app/data`)
-so container replacement preserves both credentials and revocations.
-
-**Do not bootstrap to recover a missing file or lost volume.** Restore the
-latest trusted credential state, including all tombstones, then restart.
-Losing the entire volume still fails closed because the missing file is never
-automatically initialized. However, explicitly replacing it with an empty
-document, restoring an older snapshot, removing the dynamic-path setting or
-rolling back the binary can remove revocation history. There is no external
-revocation authority to detect that rollback. If the state cannot be recovered,
-remove/rotate the deployment's old static keys before deliberately initializing
-new state; then issue new caller credentials. Do not claim old keys remain
-revoked after an operator discards their only revocation record.
-
-Existing version 1 overrides remain authoritative when read by this version:
-rotation, disable and deletion preserve suppression of their static
-predecessors across restart. Previously deleted overrides whose history was
-already lost cannot be reconstructed; rotate/remove those deployment keys
-as part of the upgrade.
+1. Stop previous writers. Mount the original version 1 or 2 file for the first start. Only a **new installation** should use `./start.sh --init-callers`. Invalid or missing input blocks the initial import, including authentication with static keys. The database role needs schema creation rights on first start.
+2. Startup takes a transaction-scoped lock and imports all overrides, operations grants, creator and timestamps, tombstones and MCP bindings together. The singleton version 3 JSONB document and its revision form the atomic write boundary. Subsequent starts ignore the file even when every credential has been revoked. Inspect the console and test one permitted and one denied request. Keep the original plaintext file private during rollback validation. It receives no updates. Retire it after acceptance.
+3. Back up the **whole database**, including `emenda_security`, with object storage. Protect the database as sensitive data. Never restore only public tables. In a recovery, isolate traffic and restore both stores before starting Emenda. Verify the registry exists. Read `SELECT configured_names FROM emenda_security.registry` before startup to recover the last configured static names. Recreate deployment credentials under those exact names and replace database, object store, OIDC and service credentials, assertion trust pairs and upstream secrets. Configure the same issuer role policy. Refresh matching clients. No original caller file or application encryption key is required.
+4. Dynamic credentials and standalone MCP tokens are stored as SHA-256 digests. Existing clients can still authenticate with retained tokens. When lost, rotate each credential in the console and securely distribute the one-time result. Rotation retains the caller name, enabled state and extraction operations grant. Standalone MCP rotation retains its ID, caller, student and label. Gateway-only installations manage device grants in the User Portal. Reconcile any revocations after the snapshot before reopening traffic.
+5. Rolling back to a file-backed binary requires a matching pre-cutover snapshot and reconciliation of subsequent rotations and revocations. Never use stale credentials for a live rollback.
 
 ### Runtime operations
 
-The file is read **once per process**, not watched. Console changes affect the
-next request immediately and persist across restart. Direct edits, repair or
-restoration of the file require a process restart; a process that failed its
-initial load remains unavailable until restart. Stop the service before manual
-maintenance to avoid overwriting in-memory state or losing console changes.
-Only one service process may write a given file; this is not a distributed
-multi-instance credential store.
+Each read checks the committed registry. Conditional updates reject concurrent changes instead of overwriting revocations. Reload before retrying a failed write. A missing row or invalid registry blocks access. Never initialize over damaged state.
 
 Console operations (unsafe methods require CSRF; the fixed session cookie
 never leaves the browser's cookie jar):
 
 | Action | Endpoint | Effect |
 |---|---|---|
-| List (masked keys) | `GET /admin/api/callers` | effective, non-deleted callers: name, `abcd****wxyz`, source, state, `canOperateExtractions`, note |
+| List (masked keys) | `GET /admin/api/callers` | effective, non-deleted callers: name, masked key, source, state, `canOperateExtractions`, note |
 | Create | `POST /admin/api/callers` | generates a 43-char key, shown **once**; explicitly recreates a deleted name with a new key |
-| Reveal | `GET /admin/api/callers/{name}/secret` | full key of a non-deleted dynamic entry; configuration entries return 409 |
+| Reveal | `GET /admin/api/callers/{name}/secret` | 409 for digest-only and configuration entries. Rotate instead |
 | Rotate | `POST /admin/api/callers/{name}/rotate` | existing caller only; new key revokes the previous one; static entries become dynamic overrides; disabled entries stay disabled |
 | Enable/disable | `PUT /admin/api/callers/{name}` | dynamic entries only; disabling never reactivates their static predecessor |
 | Grant/revoke extraction operations | `PUT /admin/api/callers/{name}` | dynamic entries only; send `{"canOperateExtractions":true}` or `{"canOperateExtractions":false}` |
@@ -219,12 +147,10 @@ The [MCP integration guide](../Integration/MCP.md) covers access scope and clien
 |---|---|---|
 | List | `GET /admin/api/callers` | Each caller's `mcpKeys` includes ID, label, student ID and creation time. A missing dynamic store makes key management unavailable. |
 | Issue | `POST /admin/api/mcp-keys` | Submit `caller`, `studentId` and `label`. Returns `data.id` and the one-time `data.token`. |
+| Rotate | `POST /admin/api/mcp-keys/{id}/rotate` | Replaces the token, retaining its grant. Returns the new token once. |
 | Revoke | `DELETE /admin/api/mcp-keys/{id}` | Returns 204 on success. The key stops working on the next request. |
 
-Both mutations use the admin session and existing CSRF protection. The caller file stores
-only a SHA-256 digest of each random MCP key alongside its grant. Back up the entire file.
-An older build that rewrites this file may drop the `mcpKeys` collection. Reissue missing
-keys after an upgrade and reconcile revocations before restoring a backup.
+All mutations require the admin session and CSRF protection. The registry stores only a digest of each random MCP key alongside its grant.
 
 ## Student search in the admin workspace
 

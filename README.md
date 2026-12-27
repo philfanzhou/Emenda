@@ -42,12 +42,7 @@ The **admin console** at `GET /admin` lists upload jobs and mistakes, supports e
 student ID filters, detail and deletion, and manages caller credentials. OIDC uses the
 configured issuer and callback URLs directly. Trusted LAN deployments can keep their HTTP URLs.
 
-Before a **new installation**, explicitly initialize the
-persistent caller file with `./start.sh --init-callers` using the same image/data mount as
-the service, then run `./start.sh`. Initialization never overwrites an existing file.
-Missing or invalid configured credential state fails closed with HTTP 503; restore lost
-state rather than bootstrapping over historical revocations. Console writes are immediate;
-direct file edits require a restart. See [Admin Console](docs/development/AdminConsole.md).
+Use `./start.sh --init-callers` only on a **new installation**. Upgrades import the existing caller file once into PostgreSQL. Back up the full database including `emenda_security`. Restore the database and rotate lost keys under their existing names. See [Admin Console](docs/development/AdminConsole.md#first-bootstrap-and-recovery).
 
 [Remote MCP access](docs/Integration/MCP.md) runs at `/mcp` on the same listener.
 Share the HTTPS `/setup` URL with a native agent. With portal pairing enabled, the user

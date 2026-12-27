@@ -3,7 +3,7 @@
 Emenda serves trusted backend callers with a dedicated PostgreSQL database and a private
 S3-compatible bucket, configured through appsettings/environment configuration only. The
 optional admin console uses standard OIDC with SignaCore or another configured issuer. The image
-runs in the default `Production` ASP.NET Core environment and keeps the dynamic caller file at
+runs in the default `Production` ASP.NET Core environment and imports the legacy caller registry once from
 `/app/data/emenda-callers.json`.
 
 The runtime image includes the Tesseract CLI and its `osd` language data for worksheet orientation. For a non-container installation, install both on the host and make `tesseract` available on the service process's PATH. PostgreSQL advisory locks limit simultaneous page checks and rotations to two across Emenda processes using the same database. See [Automatic extraction](../modules/AutomaticExtraction.md) for the fallback and image format rules.
@@ -15,7 +15,7 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 | Dedicated PostgreSQL connection | `EMENDA_DB_CONNECTION` (required) | `ConnectionStrings:Emenda` |
 | Static caller credential | `EMENDA_API_KEY` (required) | `Emenda:Security:Callers:0:ApiKey` |
 | Stable caller name | `EMENDA_CALLER_NAME` (default `platform`) | `Emenda:Security:Callers:0:Name` |
-| Persistent credential mount | `EMENDA_DATA_DIR` (default named volume `emenda-data`) | file `/app/data/emenda-callers.json` |
+| First import mount | `EMENDA_DATA_DIR` (default named volume `emenda-data`) | file `/app/data/emenda-callers.json` |
 | Private bucket for managed legacy images | `OSS_LEGACY_IMAGE_BUCKET` (optional) | `Oss:LegacyImageBucket` |
 | Internal S3 origin | `OSS_INTERNAL_ENDPOINT` (required, `http://` or `https://` with host and optional port) | `Oss:InternalEndpoint` |
 | S3 credentials | `OSS_ACCESS_KEY`, `OSS_SECRET_KEY` (required) | `Oss:AccessKey`, `Oss:SecretKey` |
@@ -32,7 +32,7 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 ## Remote agents
 
 The integrated [MCP endpoint](../Integration/MCP.md) uses the existing HTTP listener and
-caller file. For internet access, terminate TLS at the public ingress and forward only
+caller registry. For internet access, terminate TLS at the public ingress and forward only
 the exact paths `GET /setup` (public instructions) and `/mcp` (Bearer authentication)
 on the same dedicated hostname. The client derives the service URL from the guide URL.
 Do not redirect either path to another origin. Keep the admin console and product API
@@ -120,13 +120,7 @@ export EMENDA_DATA_DIR='emenda-data'
 ./start.sh --init-callers
 ```
 
-This command creates `{"version":1,"callers":[]}` exclusively; it fails instead of
-replacing an existing file. Service startup never silently initializes missing credential
-state. The static credential supplied below is merged with this registry; rotations and
-deletions retain durable suppression of any predecessor. Preserve the credential volume.
-If it is lost or damaged, restore it and restart. Creating a fresh empty registry or
-restoring an old snapshot can undo historical revocations: also rotate/remove deployment
-static keys before such an explicit recovery. See [Admin Console](AdminConsole.md).
+This creates an empty version 1 document without overwriting existing state. For upgrades, mount the existing file unchanged for the first start. All subsequent changes go to PostgreSQL. Back up the whole database including `emenda_security` and the private bucket. See [migration, rollback and lost-key recovery](AdminConsole.md#first-bootstrap-and-recovery).
 
 Configure secrets in your deployment environment, not in source control:
 
@@ -142,14 +136,13 @@ export OSS_PUBLIC_BASE_URL='https://example.internal/oss'
 ./start.sh
 ```
 
-`start.sh` checks inputs, runs the new image with `--check-config` and networking disabled,
+`start.sh` checks inputs, runs the new image with `--check-config` and a read-only registry check (`Emenda:Security:DynamicCallers:CheckDatabase=true`),
 then creates the candidate container before stopping the previous instance. Preflight reads
 the caller registry and validates local configuration without database migration, listeners
 or background work. Missing or invalid caller state blocks deployment. If Docker cannot start
 the candidate, the script restores the old container name and its prior running state.
 A successful Docker start does not guarantee application readiness. Check `/health/ready`
-after deployment. No automatic rollback occurs after the new process starts. Management changes are immediate; external file
-edits require a restart. For static-only deployments outside `start.sh`, explicitly set
+after deployment. No automatic rollback occurs after the new process starts. The direct offline check without this flag only validates the legacy import inputs. For never-migrated static-only deployments outside `start.sh`, explicitly set
 `Emenda:Security:DynamicCallers:Path` to an empty value and manage keys through deployment
 configuration only.
 

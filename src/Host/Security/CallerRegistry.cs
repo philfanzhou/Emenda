@@ -8,13 +8,13 @@ public enum CallerEntrySource
     /// <summary>Static <c>Emenda:Security:Callers</c> configuration (file/env).</summary>
     Configuration = 0,
 
-    /// <summary>Dynamic caller file managed by the admin console.</summary>
+    /// <summary>Dynamic caller registry managed by the admin console.</summary>
     Dynamic = 1
 }
 
 /// <summary>
 /// One effective caller credential: the static configuration entry or the
-/// dynamic file entry that won the merge, with its source and management
+/// dynamic entry that won the merge, with its source and management
 /// metadata. The API key is only handed to the admin console endpoints.
 /// </summary>
 public sealed class EffectiveCallerEntry
@@ -22,6 +22,8 @@ public sealed class EffectiveCallerEntry
     public required string Name { get; init; }
 
     public required string ApiKey { get; init; }
+
+    internal string? ApiKeyDigest { get; init; }
 
     public required CallerEntrySource Source { get; init; }
 
@@ -40,7 +42,7 @@ public readonly record struct CallerAuthenticationMatch(string Name, bool CanOpe
 
 /// <summary>
 /// The effective caller set: static configuration callers merged with the
-/// dynamic caller file by name (a dynamic entry replaces a static entry with
+/// dynamic caller registry by name (a dynamic entry replaces a static entry with
 /// the same name, so the admin console can rotate a deployment credential).
 /// Matching uses a fixed-time comparison over every candidate, mirroring the
 /// original middleware behaviour.
@@ -110,12 +112,12 @@ public sealed class CallerRegistry
     public async Task<CallerAuthenticationMatch?> MatchAsync(string provided, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(provided)) return null;
-        var providedBytes = System.Text.Encoding.UTF8.GetBytes(provided);
+        var providedBytes = DynamicCallerStore.Digest(provided);
         EffectiveCallerEntry? matched = null;
         var matches = 0;
         foreach (var entry in await ListAsync(ct).ConfigureAwait(false))
         {
-            var expected = System.Text.Encoding.UTF8.GetBytes(entry.ApiKey);
+            var expected = entry.ApiKeyDigest == null ? DynamicCallerStore.Digest(entry.ApiKey) : Convert.FromHexString(entry.ApiKeyDigest);
             if (expected.Length == providedBytes.Length &&
                 System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected, providedBytes))
             {
@@ -130,6 +132,7 @@ public sealed class CallerRegistry
     {
         Name = name,
         ApiKey = entry.ApiKey,
+        ApiKeyDigest = entry.ApiKeyDigest,
         Source = CallerEntrySource.Dynamic,
         Enabled = entry.Enabled,
         CanOperateExtractions = entry.CanOperateExtractions,

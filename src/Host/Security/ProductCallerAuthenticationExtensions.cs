@@ -15,17 +15,15 @@ public static class ProductCallerAuthenticationExtensions
             throw new InvalidOperationException(
                 $"Emenda requires at least one caller credential under {ProductCallerAuthenticationOptions.SectionName}:Callers (Name + ApiKey).");
 
-        // The dynamic caller file is optional: without a configured path the
-        // effective caller set is exactly the static configuration. The path
-        // is typically volume-mounted so credentials survive redeploys.
+        // The legacy path opts into dynamic callers and supplies the first PostgreSQL import.
         var dynamicPath = configuration["Emenda:Security:DynamicCallers:Path"];
         if (!string.IsNullOrWhiteSpace(dynamicPath))
             services.AddSingleton(provider => new DynamicCallerStore(
                 dynamicPath, provider.GetRequiredService<ILogger<DynamicCallerStore>>()));
         services.AddSingleton<CallerRegistry>();
         Console.WriteLine(string.IsNullOrWhiteSpace(dynamicPath)
-            ? "Emenda dynamic caller file: (disabled; Emenda:Security:DynamicCallers:Path is empty)"
-            : $"Emenda dynamic caller file: {dynamicPath}");
+            ? "Emenda caller import path: (disabled; Emenda:Security:DynamicCallers:Path is empty)"
+            : $"Emenda caller import path: {dynamicPath}");
 
         return services;
     }
