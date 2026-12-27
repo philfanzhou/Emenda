@@ -17,7 +17,7 @@ public static class AdminConsoleEndpoints
     {
         var settings = app.Services.GetRequiredService<AdminConsoleSettings>();
         var page = CallerPage.Render(AdminConsoleRenderState.For(
-            app.Services.GetService<DynamicCallerStore>()?.Path));
+            app.Services.GetService<DynamicCallerStore>() is { } store ? (store.UsesPostgres ? "PostgreSQL" : store.Path) : null));
 
         app.MapGet("/admin/callers", (HttpContext http) =>
         {
@@ -67,6 +67,12 @@ public static class AdminConsoleEndpoints
         var gatewayOnly = app.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
         api.MapGet("/callers", (CallerRegistry registry, CancellationToken ct) => ListCallers(registry, gatewayOnly, ct));
         if (!gatewayOnly) api.MapPost("/mcp-keys", IssueMcpKey);
+        if (!gatewayOnly) api.MapPost("/mcp-keys/{id:guid}/rotate", async (Guid id, CallerRegistry registry, HttpContext http, CancellationToken ct) =>
+        {
+            if (registry.DynamicStore is not { } dynamicStore) return StoreUnavailable();
+            var token = await dynamicStore.RotateMcpKeyAsync(id, Actor(http), ct);
+            return token == null ? Results.NotFound() : Results.Json(new { success = true, data = new { id, token } });
+        });
         api.MapDelete("/mcp-keys/{id:guid}", async (Guid id, CallerRegistry registry, HttpContext http, CancellationToken ct) =>
         {
             if (registry.DynamicStore is not { } store) return StoreUnavailable();
@@ -157,6 +163,8 @@ public static class AdminConsoleEndpoints
         var entry = await FindCallerAsync(registry, name, ct).ConfigureAwait(false);
         if (entry is null)
             return CallerNotFound();
+        if (entry.ApiKeyDigest != null)
+            return Results.Json(new { success = false, message = "仅保存密钥摘要，请轮换密钥。" }, statusCode: 409);
         if (entry.Source != CallerEntrySource.Dynamic)
             return Results.Json(
                 new { success = false, message = "静态配置条目的密钥由部署配置持有，不在控制台显示；可用轮换生成动态覆盖。" },
@@ -173,8 +181,8 @@ public static class AdminConsoleEndpoints
         var existing = await FindCallerAsync(registry, name, ct).ConfigureAwait(false);
         if (existing is null)
             return CallerNotFound();
-        var rotated = await store.UpsertAsync(existing.Name, GenerateKey(), Actor(http), existing.Note, ct)
-            .ConfigureAwait(false);
+        var rotated = await store.RotateAsync(existing, GenerateKey(), Actor(http), ct).ConfigureAwait(false);
+        if (rotated is null) return CallerNotFound();
         return Results.Json(new { success = true, data = new { name = rotated.Name, apiKey = rotated.ApiKey } });
     }
 

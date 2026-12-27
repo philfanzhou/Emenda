@@ -86,7 +86,7 @@ if grep -q 'EnabledStudents' "$log"; then exit 1; fi
 deploy EMENDA_EXTRACTION_ENABLED=false EMENDA_LAYOUT_ENABLED=false
 if grep -Eq 'TutorBaseUrl|Layout__BaseUrl|__Enabled=|PostLogoutRedirectUri|DynamicCallers__Path' "$log"; then exit 1; fi
 deploy "${upstreams[@]}" EMENDA_EXTRA_HTTP_PORTS="5010 5011" EMENDA_ADMIN_POST_LOGOUT_REDIRECT_URI=obsolete EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS=true
-grep -q '^run .*--check-config$' "$log"
+grep -q '^run .*Emenda__Security__DynamicCallers__CheckDatabase=true .*--check-config$' "$log"
 if grep -Eq '__Enabled=|PostLogoutRedirectUri|AutoOrientPages|CleanupLegacyObjects' "$log"; then exit 1; fi
 grep -q '^create .*5010:5007 .*5011:5007 .*Emenda__Extraction__TutorApiKey=tutor-key .*Mistake__Layout__ApiKey=layout-key' "$log"
 [[ $(cut -d' ' -f1 "$log" | paste -sd' ' -) == "run ps create inspect stop rename rename start rm" ]]

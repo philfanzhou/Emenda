@@ -75,7 +75,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       <tbody id="callerRows"><tr><td colspan="6">正在读取调用方…</td></tr></tbody></table>
       <div id="count" class="table-foot muted" role="status"></div></div>
     <details class="card config"><summary>凭据来源说明</summary><p>动态凭据覆盖同名部署配置。静态条目由部署配置管理；如需授予试卷运维权限，请先生成同名动态凭据，旧密钥会失效。</p>
-      <p class="muted">部署配置 <code>Emenda:Security:Callers</code> · 动态文件 <code>{{System.Net.WebUtility.HtmlEncode(state.DynamicPath)}}</code></p></details>
+      <p class="muted">部署配置 <code>Emenda:Security:Callers</code> · 动态存储 <code>{{System.Net.WebUtility.HtmlEncode(state.DynamicPath)}}</code></p></details>
     <dialog id="createDialog" aria-labelledby="createTitle"><form id="createForm">
       <h2 id="createTitle">新建调用方</h2><label>调用方名称<input id="newName" maxlength="128" placeholder="例如 study-platform" required></label>
       <label>备注（可选）<input id="newNote"></label><div class="row"><button class="primary" id="create">创建凭据</button><button type="button" data-close>取消</button></div>
@@ -91,7 +91,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       </form>
     </dialog>
     <dialog id="actionDialog" aria-labelledby="actionTitle"><h2 id="actionTitle"></h2><div id="actions" class="row"></div></dialog>
-    <dialog id="keyDialog" aria-labelledby="keyTitle"><h2 id="keyTitle"></h2><p class="muted">请复制并妥善保存密钥。</p><code id="newKey"></code><button type="button" data-close>关闭</button></dialog>
+    <dialog id="keyDialog" aria-labelledby="keyTitle"><h2 id="keyTitle"></h2><p class="muted">密钥仅显示一次，请复制并妥善保存。</p><code id="newKey"></code><button type="button" data-close>关闭</button></dialog>
   </section>
 </main>
 <script>
@@ -205,17 +205,14 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       name.append(element('strong', c.name), element('div', c.note || '—', 'muted'));
       const dynamic = c.source === 'dynamic';
       row.insertCell().append(element(dynamic ? 'code' : 'span', dynamic ? c.maskedKey : '由部署配置保管'));
-      row.insertCell().textContent = dynamic ? '动态文件' : '部署配置';
+      row.insertCell().textContent = dynamic ? '数据库' : '部署配置';
       row.insertCell().append(
         element('span', c.enabled ? '已启用' : '已停用', c.enabled ? 'pill correct' : 'pill'),
         element('div', c.canOperateExtractions ? '试卷运维：已授权' : '试卷运维：未授权', 'muted'));
       row.insertCell().textContent = c.updatedAtUtc ? new Date(c.updatedAtUtc).toLocaleString('zh-CN', {hour12:false}) : '—';
       const actions = row.insertCell();
       if (dynamic) {
-        actions.append(action('查看密钥', async () => {
-          const body = await fetchJson(callerUrl(c) + '/secret');
-          showKey(c.name, body.data.apiKey);
-        }, 'link'), action('更多', () => openActions(c)));
+        actions.append(action('更多', () => openActions(c)));
       } else actions.textContent = '配置管理';
       if (c.mcpKeys) actions.append(action('MCP 密钥 (' + c.mcpKeys.length + ')', () => openMcp(c), 'link'));
       const headings = rows.closest('table').tHead.rows[0].cells;
@@ -244,7 +241,17 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       const info = element('span', key.label);
       info.append(element('div', '学生 ' + key.studentId + ' · ' + new Date(key.createdAt).toLocaleString('zh-CN', {hour12:false}), 'muted'));
       info.append(element('div', '编号 ' + key.id, 'muted'));
-      row.append(info, action('撤销', async () => {
+      row.append(info, action('轮换', async () => {
+        if (pending || !confirm('为学生 ' + key.studentId + ' 重新签发 ' + key.label + '？旧密钥会立即失效。')) return;
+        setPending(true);
+        try {
+          const result = await withCsrf('POST', '/admin/api/mcp-keys/' + key.id + '/rotate');
+          dialog.close();
+          showKey('MCP 只读密钥 · 编号 ' + key.id, result.data.token);
+          await reload();
+        } catch (error) { if (error.message !== 'unauthenticated') alert(error.message); }
+        finally { setPending(false); }
+      }), action('撤销', async () => {
         if (pending || !confirm('撤销 ' + key.label + ' 的只读密钥？\n学生 ' + key.studentId + '\n编号 ' + key.id)) return;
         setPending(true);
         try {
