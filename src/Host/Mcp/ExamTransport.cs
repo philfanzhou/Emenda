@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Emenda.Database;
+using Emenda.Host.Services.Reports;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 
@@ -107,6 +108,12 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
             if (row.Expired) throw new ExtractionException("upload_expired", 410);
         }
 
+        // Keep authorized receipt lookup available while new submissions and uploads are fenced.
+        void CheckPilot()
+        {
+            if (stage != "receipt") ExamPilot.RequireWrite(config, call.Student, call.Operation);
+        }
+        CheckPilot();
         object data;
         if (stage == "begin") data = new { state = "pending", partSize = PartSize, length, digest, version };
         else if (stage == "receipt") data = new { state = "pending", digest };
@@ -132,9 +139,11 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
                 """, ct);
             Authorize(call);
             if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
+            CheckPilot();
             await tx.CommitAsync(ct);
             return JsonSerializer.Deserialize<JsonElement>(result);
         }
+        CheckPilot();
         await tx.CommitAsync(ct);
         return new { success = true, requestId = call.Request, data };
     }

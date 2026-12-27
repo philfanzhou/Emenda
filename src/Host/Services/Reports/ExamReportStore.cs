@@ -7,8 +7,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Emenda.Host.Services.Reports;
 
 /// <summary>Private draft operations. Access comes from a trusted adapter, never from a request body.</summary>
-internal sealed class ExamReportStore(MistakeDbContext db)
+internal sealed class ExamReportStore(MistakeDbContext db, IConfiguration? config = null)
 {
+    internal void RequirePilot(Access access, ExamPilot.Capability capability) =>
+        ExamPilot.Require(config, access.Student, capability);
+
     internal sealed record Access(string Student, Guid Exam, int Subject, string Actor, bool CanEdit);
     internal sealed record Edit(int ExpectedRevision, Guid RequestKey, int FormatVersion, string Body, string Reason);
     internal sealed record Revision(Guid ReportId, int Number, string Body, int FormatVersion, string Author,
@@ -102,6 +105,7 @@ internal sealed class ExamReportStore(MistakeDbContext db)
                 return prior;
             }
         }
+        RequirePilot(access, ExamPilot.Capability.Draft);
         if (current != edit.ExpectedRevision) throw new Conflict("report_revision_changed", current);
         var id = head?.Id ?? Guid.NewGuid();
         var next = checked(current + 1);
@@ -122,6 +126,7 @@ internal sealed class ExamReportStore(MistakeDbContext db)
                 {digest},{edit.RequestKey},{access.Subject})
             """, ct);
         var saved = await FindAsync(access, next, null, ct) ?? throw new InvalidOperationException("Report save failed.");
+        RequirePilot(access, ExamPilot.Capability.Draft);
         if (transaction != null) await transaction.CommitAsync(ct);
         return saved;
     }

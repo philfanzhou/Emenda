@@ -74,6 +74,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
             if (tx != null) await tx.CommitAsync(ct);
             return new(prior.Revision, prior.PublishedAt, prior.Fingerprint);
         }
+        drafts.RequirePilot(access, ExamPilot.Capability.Publish);
         if (draft.Number != input.ExpectedRevision) throw new Conflict("report_revision_changed", draft.Number);
         var previous = await PointerAsync(draft.ReportId, ct);
         if (previous != input.ExpectedPublished || previous == draft.Number)
@@ -98,6 +99,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
         var time = await db.Database.SqlQuery<DateTime>($"""
             SELECT published_at AS "Value" FROM exam_publication WHERE report_id={draft.ReportId} AND revision={draft.Number}
             """).SingleAsync(ct);
+        drafts.RequirePilot(access, ExamPilot.Capability.Publish);
         if (tx != null) await tx.CommitAsync(ct);
         return new(draft.Number, time, input.Fingerprint);
     }

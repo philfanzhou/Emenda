@@ -37,6 +37,42 @@ public sealed class ExamExportPostgresTests
     }
 
     [Fact]
+    public async Task StopFailedRendererAndFenceQueuedWorkWithoutLosingPublishedEvidence()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var (jobs, owner, f) = await Setup(database, db);
+        const string pilot = "Emenda:ExamPilot:";
+        f.Config[pilot + "Students:0"] = f.Call.Student;
+        f.Config[pilot + "Draft"] = "true";
+        f.Config[pilot + "Publish"] = "true";
+        await Draft(db, f, true);
+        f.Config[pilot + "Draft"] = "false";
+        f.Config[pilot + "Publish"] = "false";
+        var input = new Request("published", 1, Guid.NewGuid());
+        await Assert.ThrowsAsync<ExtractionException>(() => jobs.StartAsync(owner, input, default));
+        f.Config[pilot + "Export"] = "true";
+        var bad = await jobs.StartAsync(owner, input, default);
+        Assert.True(await jobs.RunOneAsync(default, (_, _) => throw new InvalidOperationException()));
+        var failed = await jobs.GetAsync(owner, bad.JobId, default);
+        Assert.Equal("renderer_unavailable", failed.Failure);
+        Assert.Null(failed.Length);
+        var pending = await jobs.StartAsync(owner, input with { RequestKey = Guid.NewGuid() }, default);
+        f.Config[pilot + "Export"] = "false";
+        Assert.False(await jobs.RunOneAsync(default));
+        await Assert.ThrowsAsync<ExtractionException>(() => jobs.StartAsync(owner, input with { RequestKey = Guid.NewGuid() }, default));
+        Assert.Equal(1, await db.Database.SqlQueryRaw<int>(
+            "SELECT count(*)::int AS \"Value\" FROM exam_export WHERE state='queued' AND artifact IS NULL").SingleAsync());
+        var report = await f.Data("get_exam_report", new { revision = 1 });
+        Assert.Equal(1, report.GetProperty("publication").GetProperty("revision").GetInt32());
+        f.Config[pilot + "Export"] = "true";
+        Assert.True(await jobs.RunOneAsync(default));
+        Assert.Equal("ready", (await jobs.GetAsync(owner, pending.JobId, default)).State);
+        f.Config[pilot + "Students:0"] = Guid.NewGuid().ToString();
+        await Assert.ThrowsAsync<ExtractionException>(() => jobs.DownloadAsync(owner, pending.JobId, null, default));
+    }
+
+    [Fact]
     public async Task ZeroMistakesReplayBindingExpiryAndDelegatedChunks()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

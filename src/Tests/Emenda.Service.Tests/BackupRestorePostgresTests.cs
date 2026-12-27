@@ -7,6 +7,10 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Emenda.Database;
+using Emenda.Host.Services.Extraction;
+using Emenda.Host.Services.Reports;
+using Emenda.Service.Intake;
+using Microsoft.Extensions.Configuration;
 
 namespace Emenda.Service.Tests;
 
@@ -16,6 +20,79 @@ public sealed class BackupRestorePostgresTests
     private const string ProcessLog = "20260612030015_AddStudentIdToProcessLog";
     private const string Reanalyze = "20260626000000_AddReanalyzeJob";
     private static readonly string[] BusinessTables = ["mistake_item", "process_log"];
+
+    [Fact]
+    public async Task ExamPublicationAndPrivateOriginalRestoreTogetherWithWritesFenced()
+    {
+        await using var drill = await Drill.CreateAsync();
+        await using var source = drill.Context(drill.Source);
+        await source.GetService<IMigrator>().MigrateAsync("20261220110000_ExamSectionScores");
+        var student = Guid.NewGuid().ToString();
+        var exam = Guid.NewGuid();
+        var item = Guid.NewGuid();
+        var bytes = ExamArchiveTests.Original(1);
+        var digest = Payload.HashBytes(bytes);
+        var page = Payload.Identity($"worksheet:{student}:{digest}");
+        var backup = Path.Combine(drill.Directory, digest + ".png");
+        await File.WriteAllBytesAsync(backup, bytes);
+        await source.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height,orientation)
+            VALUES({student},{page},{digest},'image/png',{bytes.Length},140,240,1);
+            INSERT INTO student_exam(student_id,id,pages,subject,admission_hash)
+            VALUES({student},{exam},ARRAY[{page}],2,'saved');
+            INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
+                review_status,created_at,source_kind,content)
+            VALUES({item},{student},2,7,{exam},'source','[]'::jsonb,2,now(),'legacy',
+                jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Question','referenceAnswer','A'))
+            """);
+        await source.GetService<IMigrator>().MigrateAsync();
+        source.CallerScope = "portal";
+        var access = new ExamReportStore.Access(student, exam, 2, "editor", true);
+        var edit = new ExamReportStore.Edit(0, Guid.NewGuid(), 1, "# Review\n\n::mistake-list", "verified");
+        var pilot = new ConfigurationManager();
+        pilot["Emenda:ExamPilot:Students:0"] = student;
+        var drafts = new ExamReportStore(source, pilot);
+        var publications = new ExamPublicationService(source, drafts, new(source));
+        await Assert.ThrowsAsync<ExtractionException>(() => drafts.SaveDraftAsync(access, edit, default));
+        pilot["Emenda:ExamPilot:Draft"] = "true";
+        var saved = await drafts.SaveDraftAsync(access, edit, default);
+        var preview = await publications.PreviewAsync(access, default);
+        var publish = new ExamPublicationService.Publish(1, null, preview.Fingerprint, Guid.NewGuid());
+        await Assert.ThrowsAsync<ExtractionException>(() => publications.PublishAsync(access, publish, default));
+        pilot["Emenda:ExamPilot:Draft"] = "false";
+        pilot["Emenda:ExamPilot:Publish"] = "true";
+        var receipt = await publications.PublishAsync(access, publish, default);
+        pilot["Emenda:ExamPilot:Publish"] = "false";
+
+        var dump = await drill.DumpAsync();
+        var target = await drill.NewDatabaseAsync();
+        await drill.RestoreAsync(dump, target);
+        await using var db = drill.Context(target);
+        db.CallerScope = "portal";
+        var restored = new ExamReportStore(db, pilot);
+        var reader = new ExamPublicationService(db, restored, new(db));
+        Assert.Equal(saved, await restored.SaveDraftAsync(access, edit, default));
+        Assert.Equal(receipt, await reader.PublishAsync(access, publish, default));
+        await Assert.ThrowsAsync<ExtractionException>(() => restored.SaveDraftAsync(access,
+            edit with { ExpectedRevision = 1, RequestKey = Guid.NewGuid() }, default));
+        var report = await reader.ReadAsync(access with { Actor = "family", CanEdit = false }, 1, default);
+        Assert.Equal(item, Assert.Single(report.Sources.Corrections).Id);
+        Assert.Equal(saved.Digest, report.Digest);
+        Assert.Equal(digest, Assert.Single(report.Sources.Originals).Sha256);
+        var restoredPath = Path.Combine(drill.Directory, "restored.png");
+        File.Copy(backup, restoredPath);
+        var original = await File.ReadAllBytesAsync(restoredPath);
+        Assert.Equal(digest, Payload.HashBytes(original));
+        var pdf = await ExamPdf.RenderAsync(PrintEdition.Published(report), (id, _) =>
+        {
+            Assert.Equal(page, id);
+            return Task.FromResult((original, "image/png"));
+        }, _ => Task.CompletedTask, default);
+        using var parsed = UglyToad.PdfPig.PdfDocument.Open(pdf);
+        Assert.Equal(1, parsed.GetPages().Sum(p => p.NumberOfImages));
+        Assert.Equal("1", await drill.ScalarAsync(target,
+            $"SELECT count(*) FROM student_exam WHERE id='{exam}' AND pages=ARRAY['{page}'::uuid]"));
+    }
 
     [Theory]
     [InlineData(false)]

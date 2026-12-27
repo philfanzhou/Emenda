@@ -185,3 +185,21 @@ This private maintenance operation is off by default. Use synthetic data for reh
 4. After interruption retry the identical input under the original approval and compare receipt and inventory. Reconcile a conflict manually. Disable import and remove its pins. Confirm the original reader and standard PDF still work. Publication is a distinct decision and operation.
 
 The PostgreSQL gate exercises a disposable database with a deliberate in-transaction evidence change, retry and replay. The portal standard browser suite separately checks hidden marks, page count and the original filename while private jobs are unavailable.
+
+## Isolated pilot and rollback
+
+Stage the extra restrictions **before** enabling callers. Supply `Emenda:ExamPilot:Students` as a list of canonical lowercase student UUIDs and explicitly set these child switches under `Emenda:ExamPilot` to false first. Any populated pilot section activates the restrictions. Missing, malformed or false switches deny new operations and an empty audience allows nobody. Keep the section populated throughout rollback. Removing the section restores the prior caller and feature policies. The switches never grant access.
+
+| Switch | Additional restriction |
+| --- | --- |
+| Prepare | Delegated score, annotation and candidate writes |
+| Draft | New report revisions from portal, delegated tools or approved import |
+| Review | Single and batch delegated review decisions |
+| Publish | Portal and delegated publication |
+| Export | New full export jobs, worker claims, progress, download and cancellation subject to the existing export settings |
+
+Leave legacy archive routes and existing review workflows under their current policies. These switches do not replace gateway grants, actor review permissions, per-paper import approval, teacher and family scope checks or the export allowlist. If cancellation is needed, cancel queued jobs while still authorized. To stop rendering, disable Export or the master export flag. Jobs remain private and expire on schedule. Re-enabling before expiry can resume queued work. Drain in-flight requests and inspect counts before declaring the fence effective. Use the same authorized operation, original request key and identical payload for a committed receipt, or the delegated receipt stage with its original digest. Preserve the grant for reconciliation only while safe. Revocation takes priority. Do not generate a fresh request ID to investigate a lost reply. Keep populated tables, publication history, reviewed items, assets and receipt records intact.
+
+Observe meter `Emenda.Exams`, counter `emenda.exam.events`, single tag `outcome`. Denied and Conflict count rejections in delegated dispatch and the private report group. Ready, RenderFailed and Incomplete count worker completion attempts. Abandoned jobs may have no worker event. Independently reconcile with `SELECT state,count(*) FROM exam_export GROUP BY state` on an authorized isolated database. Never export actor, student, request keys, input, report text, digests or artifact data as metric labels.
+
+Run BackupRestorePostgresTests for the schema 44 upgrade, pg_dump and fresh restore with a separately copied synthetic original, draft and publication replay under a write fence and rendering against restored bytes. Run ExamReviewPostgresTests and ExamExportPostgresTests for accepted review replay, injected render failure, queued work, cohort withdrawal and recovery. Verify real object-store backup and retention separately before any live pilot.

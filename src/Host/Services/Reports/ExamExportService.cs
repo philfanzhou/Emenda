@@ -24,13 +24,16 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
     private static readonly string[] Omissions = ["整卷分析报告", "未经确认的内容"];
     private const string Section = "Emenda:ExamExports:";
 
-    internal static bool Enabled(IConfiguration config) => config.GetValue<bool>(Section + "Enabled");
+    internal static bool Enabled(IConfiguration config) => config.GetValue<bool>(Section + "Enabled") &&
+        (!config.GetSection("Emenda:ExamPilot").Exists() ||
+            bool.TryParse(config["Emenda:ExamPilot:Export"], out bool enabled) && enabled);
     private bool AllowsDraft(Owner owner) => owner.Channel == "portal" && owner.Access.CanEdit &&
         config.GetValue<bool>(Section + "DraftPreview");
 
     private ReportEvidence.Scope Verify(Owner owner)
     {
         var a = owner.Access;
+        ExamPilot.Require(config, a.Student, ExamPilot.Capability.Export);
         var audience = config.GetSection(Section + "Students").Get<string[]>();
         if (!Enabled(config) || string.IsNullOrEmpty(owner.Caller) || owner.Caller != db.CallerScope ||
             owner.Caller != config["Emenda:ExamReports:EvidenceCaller"] || owner.Binding == Guid.Empty ||
@@ -142,6 +145,7 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
             VALUES({id},{scope.Student},{scope.Exam},{owner.Key},{input.RequestKey},{json},{Version(edition)},'queued',0,
                 {edition.Sources.Originals.Length},clock_timestamp()+interval '30 minutes')
             """, ct);
+        Verify(owner);
         if (tx != null) await tx.CommitAsync(ct);
         return new(id, input.Mode, input.Revision);
     }
