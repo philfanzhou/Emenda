@@ -35,7 +35,78 @@
     "localId": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
-      "description": "Service-issued reference used within this document. Cross-document identity, alignment and lineage rules belong to E02 (#220)."
+      "description": "Document-local reference used within this document. A ref or id is a temporary reference scoped to a submission and snapshot, is not stable identity, and is mapped by the service to a service-issued stable identifier reported in the save receipt. Identity, alignment and lineage rules are in ExamRecordIdentity.md (E02, #220)."
+    },
+    "stableId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+      "description": "Service-issued opaque stable identifier of one identity-bearing container, kept distinct from the document-local ref or id. It persists across renumbering, reordering, compatible edits and new record revisions of the same learner activity, is never authored or derived by a client and is never reassigned to another container. Omitted means the identity has not yet been established and is never inferred. Rules are in ExamRecordIdentity.md (E02, #220)."
+    },
+    "lineage": {
+      "type": "object",
+      "description": "Predecessor links recorded when a verified change of granularity (split or merge) replaces one or more containers with new ones. Omitted when the container continues an existing identity; renumbering, reordering and compatible edits never create lineage. Predecessor containers stay in prior revisions and are not copied into this snapshot.",
+      "required": ["predecessors"],
+      "properties": {
+        "predecessors": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/predecessorLink" },
+          "description": "Containers replaced by this one. A container with no predecessor omits lineage."
+        },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "predecessorLink": {
+      "type": "object",
+      "description": "Link from a container created by a verified split or merge to one container it replaced. The predecessor stable identifier is preserved in history and is never reissued.",
+      "required": ["kind", "stableId", "evidence"],
+      "properties": {
+        "kind": { "enum": ["split", "merge"], "description": "split: the predecessor was split and this container is one descendant. merge: the predecessor was merged with at least one other predecessor into this container." },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "maxItems": 64,
+          "description": "Archived evidence for the verified change of granularity that created the link."
+        }
+      },
+      "additionalProperties": false
+    },
+    "unresolvedAlignment": {
+      "type": "object",
+      "description": "Explicit record that the cited evidence cannot establish a unique match or boundary for this container. Presence means unresolved. While present, marks, scores, verified judgments and scoring membership of the affected scope must not be added, changed or reassigned; only new evidence or an authorized correction resolves it, never agent order, confidence or majority.",
+      "required": ["reason", "sources"],
+      "properties": {
+        "reason": { "enum": ["repeated_number", "continuation", "distant_answer_card", "competing_boundaries", "missing_source", "other"] },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "maxItems": 64,
+          "description": "Source pointers: references to source.evidence[].id entries naming the archived pages and regions on which the competing matches or boundaries rest."
+        },
+        "candidates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 2,
+          "uniqueItems": true,
+          "description": "Document-local refs or ids of the competing containers in this snapshot, when they exist."
+        },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "externalLinks": {
+      "type": "array",
+      "description": "Verified links from this container to existing paper, question, candidate, mistake or catalog identities in the same authorized learner scope. Absent means no link is recorded; a catalog link is optional and never required. A link never identifies this container, never confirms its facts and never collapses distinct learner activities.",
+      "items": { "$ref": "#/$defs/factExternalLink" },
+      "minItems": 1,
+      "uniqueItems": true
     },
     "rules": {
       "type": "object",
@@ -249,6 +320,10 @@
       "required": ["ref"],
       "properties": {
         "ref": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
         "paperSection": { "$ref": "#/$defs/factString" },
         "printedNumber": { "$ref": "#/$defs/factString" },
         "statement": { "$ref": "#/$defs/factString" },
@@ -290,6 +365,10 @@
       "required": ["ref"],
       "properties": {
         "ref": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
         "printedPath": { "$ref": "#/$defs/factString" },
         "statement": { "$ref": "#/$defs/factString" },
         "referenceAnswer": { "$ref": "#/$defs/factString" },
@@ -318,6 +397,10 @@
       "required": ["ref", "response"],
       "properties": {
         "ref": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
         "printedLabel": { "$ref": "#/$defs/factString" },
         "response": { "$ref": "#/$defs/responseContent" },
         "originalMarking": {
@@ -397,6 +480,10 @@
       "required": ["id", "value", "appliesTo"],
       "properties": {
         "id": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
         "value": { "$ref": "#/$defs/factNumber" },
         "maximum": { "$ref": "#/$defs/factNumber" },
         "basis": { "$ref": "#/$defs/factScoreBasis" },
@@ -416,6 +503,10 @@
       "required": ["id", "members"],
       "properties": {
         "id": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
         "members": {
           "type": "array",
           "items": { "$ref": "#/$defs/localId" },
@@ -722,6 +813,38 @@
         {
           "properties": {
             "value": { "enum": ["strength", "gap", "error", "note", "other"] }
+          }
+        }
+      ]
+    },
+    "externalTarget": {
+      "type": "object",
+      "description": "Typed target of a verified external link to an existing identity: an archived paper (Exam Archive), an extraction question, a mistake candidate, a confirmed mistake item or a Question Catalog item.",
+      "required": ["kind", "targetId"],
+      "properties": {
+        "kind": { "enum": ["paper", "question", "candidate", "mistake", "catalog"] },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "description": "Opaque service-issued identifier of the existing target record."
+        },
+        "targetVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Version or revision of the target observed when the link was verified. Omitted means not recorded."
+        }
+      },
+      "additionalProperties": false
+    },
+    "factExternalLink": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "$ref": "#/$defs/externalTarget" }
           }
         }
       ]

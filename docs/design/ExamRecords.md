@@ -11,7 +11,7 @@ The body never contains learner, caller or actor identity supplied by a client. 
 **Authority boundaries.**
 
 - [`ExamRecords.v1.schema.json`](ExamRecords.v1.schema.json) is the structural authority for the JSON body. This prose field dictionary is the semantic authority. Where the two differ, this document states the intended meaning and the schema must be corrected before release.
-- [E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable question and response-position identity, temporary references, alignment, precedence, lineage and the field-level authority matrix. This document defines only the container shape and the independence of those containers, and reserves their future extension points under [Reserved extension points for identity and lineage](#reserved-extension-points-for-identity-and-lineage-220).
+- [E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable question and response-position identity, temporary references, alignment, precedence, lineage and the field-level authority matrix. This document defines the container shape and the independence of those containers, and carries the optional, additive identity and lineage members under [Additive identity and lineage members](#additive-identity-and-lineage-members-220).
 - [E05 (#223)](https://github.com/philfanzhou/Emenda/issues/223) owns the versioned rule catalog, validation findings, coverage computation and score reconciliation. This document records that findings reference a versioned catalog and that a document records the catalog version and digest applied at its last reconciliation. It does not define a numeric rule-ID registry or the reconciliation algorithm.
 - [E07 (#225)](https://github.com/philfanzhou/Emenda/issues/225) owns merge, lossless incremental edits and confirmation enforcement. [E08 (#226)](https://github.com/philfanzhou/Emenda/issues/226) owns revision-pinned reads. [E15 (#233)](https://github.com/philfanzhou/Emenda/issues/233) owns regression fixtures.
 
@@ -160,9 +160,9 @@ A blank answer line with full original credit is represented by `state = "blank_
 - A **score group** has `id`, `members` (response position or shared mark refs within the owning question) and optional `earned`, `maximum` and `basis`. How recorded control totals, direct positions and reconstructed groups reconcile is owned by E05.
 - An **observation** has `id`, `text` (fact string) and optional `kind` (`strength`, `gap`, `error`, `note`, `other`). It is preserved independently of marks and response text.
 
-#### Reserved extension points for identity and lineage (#220)
+#### Additive identity and lineage members (#220)
 
-[E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable identity, alignment, precedence and lineage. Every container in formatVersion 1 is closed (`additionalProperties: false`), so this section reserves where that data will live: E02 will add optional, additive members for stable identity, predecessor and lineage links, unresolved alignment and verified external links to the question, subpart, response-position, shared-mark and score-group containers. Such additive optional members are compatible inside formatVersion 1 and require a schema update in the same change that introduces them. Until E02 lands no such member exists in formatVersion 1 and no reader may infer one. Unknown members already present in a stored snapshot are still preserved verbatim, as [Compatibility and evolution](#compatibility-and-evolution) states.
+[E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable identity, alignment, precedence and lineage. Every authored container in formatVersion 1 is closed (`additionalProperties: false`) except the intentionally open namespaced `extensions` object. E02 adds optional, additive members for stable identity, predecessor and lineage links, unresolved alignment and verified external links to the question, subpart, response-position, shared-mark and score-group containers. Such additive optional members are compatible inside formatVersion 1 and require a schema update in the same change that introduces them; the members are in the schema and their normative rules are in [ExamRecordIdentity.md](ExamRecordIdentity.md). Omitting `stableId`, `lineage` or `unresolvedAlignment` leaves that identity, lineage or alignment unknown and never inferred. Omitting `externalLinks` means no link is recorded, not that links are unknown; no reader may infer an omitted member. Unknown members already present in a stored snapshot are still preserved verbatim, as [Compatibility and evolution](#compatibility-and-evolution) states.
 
 ## Fact provenance envelope
 
@@ -185,7 +185,7 @@ Every recorded fact is a JSON object carrying its value and provenance bound to 
 | --- | --- | --- |
 | `original_evidence` | Fact supplied directly by archived evidence or an authoritative service-held source record without agent interpretation. | Recorded stage, review origin, mark origin and score status taken from the authoritative archive record; recorded mark basis. |
 | `transcription` | Reading or transcription of page content by a human or agent. | Response text, printed number, handwritten notation read from an image. |
-| `derivation` | Deterministic computation from other recorded facts under a rule catalog version. | Normalized text, reconstructed score-group earned and maximum values, section total reconciliation. |
+| `derivation` | Deterministic computation from other recorded facts under a rule catalog version. | Normalized text, reconstructed score-group earned and maximum values. |
 | `review` | Judgment produced by a review workflow or review scope. | Later review mark or reviewed uncertainty. |
 | `human_confirmation` | Explicit confirmation of a specific fact by an authorized human, bound to actor, time and evidence. | Teacher confirms an ambiguous handwritten answer reading. |
 | `correction` | Explicit superseding fact that replaces an earlier fact through `supersedes`. | Authorized correction of a mistranscribed final answer. |
@@ -239,6 +239,7 @@ The body is a complete snapshot, but no caller has to submit or receive a whole 
 This format sets no byte limit, chunk size or storage threshold. Concrete limits are measured and owned by [E03 (#221)](https://github.com/philfanzhou/Emenda/issues/221) and [E04 (#222)](https://github.com/philfanzhou/Emenda/issues/222) for storage and by the cross-repository wire contract for transport. A limit that cannot be met must be reported as a bounded-scope requirement, never met by dropping facts.
 
 Provenance is deliberately repeated per fact so that every fact stays independently readable. Evidence descriptors are shared through `source.evidence[].id` so page data is never duplicated. No compaction, projection, index or cache may drop, merge or rewrite provenance, evidence references, superseded facts or unknown extension content.
+
 ## Compatibility and evolution
 
 Compatibility is defined over three independent version dimensions: document format version, rule-catalog version and guidance or skill version.
