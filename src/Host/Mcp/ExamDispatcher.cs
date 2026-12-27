@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Emenda.Database;
+using Emenda.Host.Services.Reports;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Protocol;
@@ -96,8 +97,21 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
             }
             return Result(new { success = true, requestId = call.Request, data });
         }
+        catch (ExamReportStore.Conflict ex)
+        {
+            return Result(new { success = false, requestId = call.Request, errorCode = ex.Message, status = 409,
+                issues = new[] { ExamReportHandler.Issue(ex.Message, currentRevision: ex.CurrentRevision) } });
+        }
+        catch (ReportDocument.Invalid ex)
+        {
+            return Result(new { success = false, requestId = call.Request, errorCode = ex.Message, status = 422,
+                issues = new[] { ExamReportHandler.Issue(ex.Message, ex.Line, ex.Column) } });
+        }
         catch (ExtractionException ex) when (ex.Status != 403)
         {
+            if (call.Operation.Contains("report", StringComparison.Ordinal) || call.Operation == "validate_exam_analysis")
+                return Result(new { success = false, requestId = call.Request, errorCode = ex.Code, status = ex.Status,
+                    issues = new[] { ExamReportHandler.Issue(ex.Code) } });
             return Result(new { success = false, requestId = call.Request, errorCode = ex.Code, status = ex.Status });
         }
         catch (JsonException) { return Result(new { success = false, errorCode = "invalid_payload", status = 400 }); }

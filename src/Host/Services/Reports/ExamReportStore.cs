@@ -68,7 +68,7 @@ internal sealed class ExamReportStore(MistakeDbContext db)
     {
         RequireEditor(access);
         string digest = Validate(edit);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
         // Serialize first saves too, even when the report row does not exist yet.
         var exam = await db.Database.SqlQuery<Guid?>($"""
             SELECT id AS "Value" FROM student_exam
@@ -98,7 +98,7 @@ internal sealed class ExamReportStore(MistakeDbContext db)
                 if (prior.Number - 1 != edit.ExpectedRevision || prior.Author != access.Actor ||
                     prior.FormatVersion != edit.FormatVersion || prior.Reason != edit.Reason || prior.Digest != digest)
                     throw new Conflict("report_request_key_reused", current);
-                await transaction.CommitAsync(ct);
+                if (transaction != null) await transaction.CommitAsync(ct);
                 return prior;
             }
         }
@@ -122,7 +122,7 @@ internal sealed class ExamReportStore(MistakeDbContext db)
                 {digest},{edit.RequestKey},{access.Subject})
             """, ct);
         var saved = await FindAsync(access, next, null, ct) ?? throw new InvalidOperationException("Report save failed.");
-        await transaction.CommitAsync(ct);
+        if (transaction != null) await transaction.CommitAsync(ct);
         return saved;
     }
 }
