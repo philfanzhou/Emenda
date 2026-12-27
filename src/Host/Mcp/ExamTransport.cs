@@ -75,6 +75,8 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
             """).ToListAsync(ct)).SingleOrDefault();
         if (row == null)
         {
+            // Reject a new upload before returning any base-version information or allocating a slot.
+            ExamPilot.RequireWrite(config, call.Student, call.Operation);
             if (stage is not (null or "begin")) throw new ExtractionException("operation_missing", 404);
             if (stage == "begin")
             {

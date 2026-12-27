@@ -77,6 +77,7 @@ public sealed class ExamOperationPostgresTests
         await Reject("request_conflict", commit, call with { Grant = Guid.NewGuid() });
         Assert.Equal(80, await Score());
 
+        var accepted = call;
         var receipt = await Send(commit);
         Assert.Equal(receipt, await Send(commit));
         Assert.Equal(receipt, await Send(commit with { stage = "receipt" }));
@@ -98,5 +99,11 @@ public sealed class ExamOperationPostgresTests
         Assert.Equal(1, await ExamTransport.CleanupAsync(db, CancellationToken.None));
         Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*)::int AS \"Value\" FROM exam_operation_part").SingleAsync());
         Assert.Equal(2, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*)::int AS \"Value\" FROM exam_operation").SingleAsync());
+
+        config["Emenda:ExamPilot:Prepare"] = "false";
+        call = call with { Request = Guid.NewGuid() };
+        await Reject("exam_pilot_denied", begin with { baseVersion = "stale" });
+        Assert.Equal(receipt, await Send(commit with { stage = "receipt" }, accepted));
+        Assert.Equal(82, await Score());
     }
 }
