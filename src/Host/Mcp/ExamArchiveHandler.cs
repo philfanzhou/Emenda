@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host.Mcp;
 
-internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService extraction) : IExamHandler
+internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService extraction, ExamTeaching? teaching = null) : IExamHandler
 {
     public IReadOnlyCollection<string> Operations =>
     [
@@ -91,7 +91,8 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
             // R06 signs a single permitted operation. The gateway owns the rest of the grant.
             return new { exam = details, state, checks, snapshot.Pending, snapshot.ReviewedCount,
                 permittedActions = new[] { "emenda_" + call.Operation }, actionDiscovery = "tools/list",
-                versions = new { provider = 1, annotation = 1, report = 1, skill = (string?)null, guide = (string?)null } };
+                versions = new { provider = 1, annotation = 1, report = 1,
+                    skill = teaching?.InstalledVersion, guide = teaching?.InstalledVersion } };
         }
 
         var editing = call.Operation is "preview_exam_annotations" or "save_exam_annotations";

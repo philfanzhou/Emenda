@@ -49,18 +49,26 @@ internal static class PrivateCatalog
                 (scope.Operation == null && (name == "tools/list" || Legacy.Contains(name))));
     }
 
+    private static bool ExamResources(IServiceProvider services) =>
+        services.GetRequiredService<IHttpContextAccessor>().HttpContext?.Features.Get<ReadScope>() is { } scope &&
+        ExamDispatcher.Enabled(services.GetRequiredService<IConfiguration>(), scope.Caller);
+
     internal static void WithPrivateCatalog(this IMcpServerBuilder builder) =>
         builder.WithListResourcesHandler((context, ct) =>
         {
             if (!Allowed(context.Services, "resources/list") || context.Params?.Cursor != null)
                 throw new McpException("Resource discovery denied.");
             var bundle = context.Services!.GetRequiredService<TeachingBundle>();
-            return ValueTask.FromResult(bundle.List());
+            var listing = bundle.List();
+            return ValueTask.FromResult(ExamResources(context.Services!)
+                ? context.Services!.GetRequiredService<ExamTeaching>().Include(listing) : listing);
         }).WithReadResourceHandler((context, ct) =>
         {
             if (!Allowed(context.Services, "resources/read") || context.Params?.Uri is not { } uri)
                 throw new McpException("Resource access denied.");
             var bundle = context.Services!.GetRequiredService<TeachingBundle>();
+            if (ExamResources(context.Services!) && context.Services!.GetRequiredService<ExamTeaching>()
+                .Read(uri) is { } result) return ValueTask.FromResult(result);
             return ValueTask.FromResult(bundle.Read(uri));
         }).WithRequestFilters(filters =>
         {

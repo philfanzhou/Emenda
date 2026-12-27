@@ -134,17 +134,22 @@ public sealed class PrivateCatalogTests : IDisposable
         Assert.ThrowsAny<JsonException>(() => ExamTransport.Parse("""{"x":1,"x":2}"""u8.ToArray()));
     }
 
-    [Fact]
-    public async Task PackagedFilesMatchScopedResourcesByteForByteAsync()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PackagedFilesMatchScopedResourcesByteForByteAsync(bool exams)
     {
+        var config = factory.Services.GetRequiredService<IConfiguration>();
+        config["Emenda:Mcp:ExamOperations"] = exams.ToString();
+        config["Emenda:Mcp:ExamCaller"] = StandaloneWebApplicationFactory.CallerName;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
         using var http = Agent("resources/list");
         await using var catalog = await ConnectAsync(http, ct);
         var list = await catalog.ListResourcesAsync(new ListResourcesRequestParams(), ct);
-        Assert.Equal(3, list.Resources.Count);
+        Assert.Equal(exams ? 21 : 3, list.Resources.Count);
         var root = Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills");
-        var local = Directory.EnumerateFiles(Path.Combine(root, TeachingBundle.Name), "*", SearchOption.AllDirectories)
+        var local = Directory.EnumerateFiles(exams ? root : Path.Combine(root, TeachingBundle.Name), "*", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order(StringComparer.Ordinal);
         Assert.Equal(local, list.Resources.Select(r => r.Name).Order(StringComparer.Ordinal));
         using var reader = Agent("resources/read");

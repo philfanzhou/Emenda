@@ -53,6 +53,7 @@ if (gatewayOnly)
     builder.Services.AddScoped<IExamHandler, ExamReviewHandler>();
     builder.Services.AddScoped<IExamHandler, ExamReportHandler>();
     builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
+    builder.Services.AddSingleton<ExamTeaching>();
     mcp.WithPrivateCatalog();
 }
 // Admin console (OpenID Connect + caller management). Registers

@@ -63,7 +63,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         db.CallerScope = call.Caller;
         var service = Service();
         var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
-        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service),
+        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service, new ExamTeaching()),
             new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config),
             new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config)]);
         var input = new CallToolRequestParams
@@ -108,6 +108,7 @@ public sealed class ExamArchivePostgresTests
         foreach (var identity in new[] { f.Call with { Student = "other" }, f.Call with { Subject = 3 } })
             Assert.Equal(404, (await f.InvokeAsync("get_exam_analysis_context", new { }, identity)).Body.GetProperty("status").GetInt32());
         var context = await f.Data("get_exam_analysis_context", new { });
+        Assert.Equal(ExamTeaching.Version, context.GetProperty("versions").GetProperty("guide").GetString());
         var exam = context.GetProperty("exam");
         Assert.Equal(f.Pages, exam.GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("id").GetGuid()));
         Assert.Equal(0, context.GetProperty("state").GetProperty("revision").GetInt32());
