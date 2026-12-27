@@ -229,7 +229,7 @@ Both documents below are complete formatVersion 1 bodies that include the option
 
 ### I-1 Five-position question with stable identity, shared mark, score group and verified links
 
-Two pages, one question (`sid-q17`), four subparts, five response positions (subpart `(3)` holds two), a shared mark over `(1)` and `(2)`, one reconstructed score group summing the shared mark and three direct marks, stable identifiers on all identity-bearing containers, verified links (paper and catalog on the question, candidate on the first position of `(3)`, mistake on the second), and known `stage` and `confirmationScope`. Coverage: pages `2/2`, questions `1/1`, answer areas `5/5` (five response-position containers), evaluation `5/5`. The document illustrates the convergence that both processing orders described in O-1 reach: the same question, subparts, response positions, effective facts, scoring membership and coverage totals whichever order the readings arrive in. Here the two subparts `(1)` and `(2)` share one recorded check and the two answer lines under `(3)` are evidenced by separate verified crops.
+Two pages, one question (`sid-q17`), four subparts, five response positions (subpart `(3)` holds two), a shared mark over `(1)` and `(2)`, one reconstructed score group summing the shared mark and three direct marks, stable identifiers on all identity-bearing containers, verified links (paper and catalog on the question, candidate on the first position of `(3)`, mistake on the second), and known `stage`, and `confirmationScope = selected_facts` backed by exactly one per-fact human confirmation: the authorized teacher `teacher:demo-02` confirmed the response `finalAnswer` of `(4)` as `7` (`origin = human_confirmation`, `status = verified`, evidence `ev-17-4`). Coverage: pages `2/2`, questions `1/1`, answer areas `5/5` (five response-position containers), evaluation `5/5`. The document illustrates the convergence that both processing orders described in O-1 reach: the same question, subparts, response positions, effective facts, scoring membership and coverage totals whichever order the readings arrive in. Here the two subparts `(1)` and `(2)` share one recorded check and the two answer lines under `(3)` are evidenced by separate verified crops.
 
 ```json
 {
@@ -1000,14 +1000,14 @@ Two pages, one question (`sid-q17`), four subparts, five response positions (sub
                 },
                 "finalAnswer": {
                   "value": "7",
-                  "origin": "transcription",
+                  "origin": "human_confirmation",
                   "status": "verified",
                   "evidence": [
                     "ev-17-4"
                   ],
                   "recordedBy": {
-                    "role": "agent",
-                    "ref": "agent:reader-02"
+                    "role": "teacher",
+                    "ref": "teacher:demo-02"
                   },
                   "recordedAt": "2026-06-12T09:40:00Z"
                 },

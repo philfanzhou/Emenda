@@ -214,7 +214,7 @@ All additions are optional and additive on the five identity-bearing containers 
 
 Compatibility:
 
-- Because every addition is optional, a formatVersion 1 document written before this extension remains valid and carries no identity, alignment, lineage or link information; an omitted member is unknown and never inferred.
+- Because every addition is optional, a formatVersion 1 document written before this extension remains valid and carries no identity, alignment, lineage or link information: omitting `stableId`, `lineage` or `unresolvedAlignment` leaves that identity, lineage or alignment unknown and never inferred, and omitting `externalLinks` means no link is recorded, not that links are unknown.
 - A formatVersion 1 reader that does not implement this extension treats these members as unknown members already present in a stored snapshot: it preserves them verbatim, never interprets them and never drops them, as [ExamRecords.md](ExamRecords.md) requires. A reader implementing this document interprets them.
 - No member, constraint, enumeration or example meaning of the base specification is removed or tightened, and no document or rule-catalog migration is required.
 - Document-local references (`ref`, `id`) keep their structural pattern and internal role; the schema description now states that they are temporary, document-local references and not stable identity.
