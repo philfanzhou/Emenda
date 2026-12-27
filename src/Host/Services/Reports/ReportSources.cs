@@ -17,6 +17,13 @@ internal sealed class ReportSources(MistakeDbContext db)
     {
         public string Fingerprint() => Hash(this);
 
+        public object Visible() => new
+        {
+            Title, Date, Subject, Score,
+            Originals = Originals.Select(p => new { p.Id, p.Position, p.Mime, p.Width, p.Height, p.Orientation, p.Annotations }),
+            Corrections = Corrections.Select(i => new { i.Id, i.Question, i.Answer, i.Explanation })
+        };
+
         public bool Retains(Snapshot previous) =>
             previous.Originals.All(old => Originals.Any(p => p.Id == old.Id && p.Sha256 == old.Sha256)) &&
             previous.Corrections.All(old => Corrections.Any(i => i.Id == old.Id && i.ImageVersion == old.ImageVersion));
@@ -28,7 +35,8 @@ internal sealed class ReportSources(MistakeDbContext db)
                 new ReportEvidence.ScoreRow("A", Score.A, Score.MaxA),
                 new ReportEvidence.ScoreRow("B", Score.B, Score.MaxB)
             };
-            var pages = Originals.Select(p => new ReportEvidence.Page(scope, p.Id, true, p.Annotations != null)).ToArray();
+            var pages = Originals.Select(p => new ReportEvidence.Page(scope, p.Id, true,
+                p.Annotations?.GetProperty("marks").GetArrayLength() > 0)).ToArray();
             var assets = Originals.Select(p => new ReportEvidence.Asset(scope, p.Id, p.Mime, p.Width, p.Height, true)).ToArray();
             var items = Corrections.Select(i => new ReportEvidence.Item(scope, i.Id, true, i.Question, i.Answer, i.Explanation, null)).ToArray();
             return ReportDocument.Parse(body, scope, new ReportEvidence(scope, Title, Date, Score,
@@ -56,6 +64,9 @@ internal sealed class ReportSources(MistakeDbContext db)
                 """).SingleOrDefaultAsync(ct);
             if (id == null) throw new ExtractionException("exam_not_found", 404);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT id FROM worksheet_page WHERE student_id={scope.Student} AND id IN
+                    (SELECT unnest(pages) FROM student_exam WHERE student_id={scope.Student} AND id={scope.Exam})
+                    ORDER BY id FOR SHARE;
                 SELECT id FROM mistake_item WHERE student_id={scope.Student} AND source_exam_id={scope.Exam} FOR SHARE
                 """, ct);
         }
@@ -108,9 +119,10 @@ internal sealed class ReportSources(MistakeDbContext db)
         using var document = JsonDocument.Parse(json);
         var marks = document.RootElement.GetProperty("marks").EnumerateArray().Select(m =>
         {
-            var fields = m.EnumerateObject().Where(p => p.Name is "id" or "batchId" or "type" or "color" or
-                "width" or "x" or "y" or "size" or "text" or "fontSize" &&
-                p.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+            var type = m.GetProperty("type").GetString();
+            var fields = m.EnumerateObject().Where(p => p.Name is "id" or "batchId" or "type" or "color" or "width" ||
+                type == "text" && p.Name is "x" or "y" or "text" or "fontSize" ||
+                type == "check" && p.Name is "x" or "y" or "size")
                 .ToDictionary(p => p.Name, p => p.Value);
             if (m.TryGetProperty("points", out var points))
                 fields["points"] = JsonSerializer.SerializeToElement(points.EnumerateArray().Select(p =>

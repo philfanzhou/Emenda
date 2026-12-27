@@ -81,7 +81,10 @@ public sealed class ExamReportPostgresTests
         var current = await service.ReadAsync(family, null, ct);
         Assert.False(current.Publication.Stale);
         Assert.Empty(current.Sources.Corrections);
-        var output = System.Text.Json.JsonSerializer.Serialize(current);
+        var output = System.Text.Json.JsonSerializer.Serialize(current.Visible());
+        Assert.DoesNotContain("ScoreToken", output);
+        Assert.DoesNotContain("AnnotationVersion", output);
+        Assert.DoesNotContain("ReviewVersion", output);
         Assert.DoesNotContain("secret", output);
         Assert.DoesNotContain("Private reason", output);
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE student_exam SET score=95 WHERE id={exam}");

@@ -16,7 +16,10 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
     internal sealed record Receipt(int Revision, DateTime PublishedAt, string Fingerprint);
     internal sealed record Entry(int Revision, DateTime PublishedAt, bool Stale);
     internal sealed record Published(Entry Publication, ReportDocument Document, ReportSources.Snapshot Sources,
-        string Profile, string Digest);
+        string Profile, string Digest)
+    {
+        internal object Visible() => new { Publication, Document, Sources = Sources.Visible(), Profile, Digest };
+    }
 
     private const string Profile = "exam-analysis-v1";
     private sealed record Frozen(ReportSources.Snapshot Sources, ReportDocument Document, string Profile, string Digest);

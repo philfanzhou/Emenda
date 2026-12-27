@@ -67,7 +67,7 @@ public static partial class ExtractionEndpoints
             ExamPublicationService service, CancellationToken ct) =>
             Ok(await service.PublishAsync(ReportAccess(http), input, ct)));
         group.MapGet("/published", async (HttpContext http, int? revision, ExamPublicationService service, CancellationToken ct) =>
-            Ok(await service.ReadAsync(ReportAccess(http), revision, ct)));
+            Ok((await service.ReadAsync(ReportAccess(http), revision, ct)).Visible()));
         group.MapGet("/history", async (HttpContext http, ExamPublicationService service, CancellationToken ct) =>
             Ok(await service.HistoryAsync(ReportAccess(http), ct)));
     }
