@@ -71,6 +71,17 @@ public static partial class ExtractionEndpoints
             Ok((await service.ReadAsync(ReportAccess(http), revision, ct)).Visible()));
         group.MapGet("/history", async (HttpContext http, ExamPublicationService service, CancellationToken ct) =>
             Ok(await service.HistoryAsync(ReportAccess(http), ct)));
+        group.MapGet("/legacy/inventory", async (HttpContext http, LegacyExamImport service, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "private, no-store";
+            return Ok(await service.InventoryAsync(ReportAccess(http), ct));
+        });
+        group.MapPost("/legacy/import", async (HttpContext http, LegacyExamImport.Input input,
+            LegacyExamImport service, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "private, no-store";
+            return Ok(await service.ImportAsync(ReportAccess(http), input, ct));
+        });
 
         ExamExportService.Owner Owner(HttpContext http, Guid binding)
         {

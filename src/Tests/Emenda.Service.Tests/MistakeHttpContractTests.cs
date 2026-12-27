@@ -86,6 +86,7 @@ public sealed class MistakeHttpContractTests
         }
         const string reports = "/api/exam-reports/{student:guid}/{exam:guid}/{subject:int}/";
         var reportRoutes = new HashSet<string> { "GET draft", "PUT draft", "GET preview", "POST publish", "GET published", "GET history",
+            "GET legacy/inventory", "POST legacy/import",
             "GET exports/{binding:guid}/options", "POST exports/{binding:guid}", "GET exports/{binding:guid}/{id:guid}",
             "DELETE exports/{binding:guid}/{id:guid}", "GET exports/{binding:guid}/{id:guid}/file" };
         foreach (var other in endpoints.Where(endpoint => !IsBusiness(endpoint.RoutePattern.RawText!)))

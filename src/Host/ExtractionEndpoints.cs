@@ -53,6 +53,7 @@ public static partial class ExtractionEndpoints
         services.AddScoped<ReportSources>();
         services.AddScoped<ExamPublicationService>();
         services.AddScoped<ExamExportService>();
+        services.AddScoped<LegacyExamImport>();
         services.AddHostedService<ExamExportWorker>();
         services.AddScoped<IExtractionService>(sp => sp.GetRequiredService<ExtractionService>());
         services.AddScoped<IExtractionDeletionService>(sp => sp.GetRequiredService<ExtractionService>());
