@@ -8,7 +8,7 @@ namespace Emenda.Host;
 
 public static partial class ExtractionEndpoints
 {
-    private sealed record AnnotationWrite(Guid TeacherId, int Subject, Guid? BaseEditToken, JsonElement Document);
+    internal sealed record AnnotationWrite(Guid TeacherId, int Subject, Guid? BaseEditToken, JsonElement Document);
     private sealed record StoredAnnotation(string? Document, Guid? EditToken);
 
     private static void MapExamAnnotations(RouteGroupBuilder exams)
@@ -48,10 +48,18 @@ public static partial class ExtractionEndpoints
     private static async Task<IResult> WriteAnnotationAsync(string student, Guid id, int position, AnnotationWrite input,
         MistakeDbContext db, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var editToken = await StoreAnnotationAsync(student, id, position, input, db, ct);
+        await transaction.CommitAsync(ct);
+        return Ok(new { editToken });
+    }
+
+    internal static async Task<Guid> StoreAnnotationAsync(string student, Guid id, int position, AnnotationWrite input,
+        MistakeDbContext db, CancellationToken ct)
+    {
         if (input.TeacherId == Guid.Empty || input.Subject is < MinExamSubject or > MaxExamSubject ||
             !ValidAnnotation(input.Document)) throw new ExtractionException("invalid_annotation");
 
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Hold the subject stable across the write, including simultaneous metadata changes.
         var page = await db.Database.SqlQuery<Guid?>($"""
             SELECT pages[{position}] AS "Value" FROM student_exam
@@ -72,11 +80,10 @@ public static partial class ExtractionEndpoints
                 ON CONFLICT DO NOTHING
                 """, ct);
         if (changed != 1) throw new ExtractionException("annotation_conflict", 409);
-        await transaction.CommitAsync(ct);
-        return Ok(new { editToken });
+        return editToken;
     }
 
-    private static bool ValidAnnotation(JsonElement document)
+    internal static bool ValidAnnotation(JsonElement document)
     {
         static bool Number(JsonElement obj, string name, double min = 0, double max = 1) =>
             obj.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number &&

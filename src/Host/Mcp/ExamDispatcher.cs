@@ -1,11 +1,29 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Emenda.Database;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Protocol;
 
 namespace Emenda.Host.Mcp;
+
+internal sealed record ExamImage(object Metadata, byte[] Bytes, string Mime);
+
+internal static class ExamInput
+{
+    private static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        PropertyNameCaseInsensitive = false,
+        NumberHandling = JsonNumberHandling.Strict,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true
+    };
+
+    internal static T Read<T>(this JsonElement payload) where T : class =>
+        payload.Deserialize<T>(Strict) ?? throw new ExtractionException("invalid_payload");
+}
 
 internal interface IExamHandler
 {
@@ -44,7 +62,7 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
 
     private static CallToolResult Result(object value) => new()
     {
-        Content = [new TextContentBlock { Text = JsonSerializer.Serialize(value, JsonSerializerOptions.Web) }]
+        Content = new List<ContentBlock> { new TextContentBlock { Text = JsonSerializer.Serialize(value, JsonSerializerOptions.Web) } }
     };
 
     internal async Task<CallToolResult> InvokeAsync(ExamDelegation call, CallToolRequestParams input, CancellationToken ct)
@@ -66,7 +84,14 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
                 SELECT 1 AS "Value" FROM student_exam
                 WHERE student_id={call.Student} AND id={call.Exam} AND subject={call.Subject}
                 """).AnyAsync(ct)) throw new ExtractionException("exam_not_found", 404);
-            return Result(new { success = true, requestId = call.Request, data = await handler.ExecuteAsync(call, payload, ct) });
+            var data = await handler.ExecuteAsync(call, payload, ct);
+            if (data is ExamImage image)
+            {
+                var result = Result(new { success = true, requestId = call.Request, data = image.Metadata });
+                result.Content.Add(ImageContentBlock.FromBytes(image.Bytes, image.Mime));
+                return result;
+            }
+            return Result(new { success = true, requestId = call.Request, data });
         }
         catch (ExtractionException ex) when (ex.Status != 403)
         {
