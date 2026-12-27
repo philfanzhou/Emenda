@@ -1,4 +1,5 @@
 using Emenda.Database;
+using Emenda.Database.Entities;
 using Emenda.Domain.Models;
 using Emenda.Domain.Services;
 using Emenda.Service.Intake;
@@ -22,6 +23,20 @@ public sealed partial class ExtractionService
         await RequireIdleAsync(db, id, ct);
         if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
+        await ApplyReviewAsync(db, job, snapshot, questionId, request, reviewer, mistakes, ct);
+        var archived = request.ReviewStatus == (int)ReviewStatus.Confirmed &&
+            await ArchiveIfReviewedAsync(db, job, ct);
+        await transaction.CommitAsync(ct);
+        return new ReviewMistakeItemResponse { Success = true, JobArchived = archived, StudentId = job.StudentId, SourceUploadId = $"extract:{job.Id:N}" };
+    }
+
+    internal static async Task ApplyReviewAsync(MistakeDbContext db, ExtractionJobEntity job,
+        ExtractionSnapshot snapshot, Guid questionId, ExtractionReviewRequest request, string reviewer,
+        IMistakeDomainService mistakes, CancellationToken ct)
+    {
+        if (job.Version != request.ExpectedVersion || db.Database.CurrentTransaction == null)
+            throw new ExtractionException("version_conflict", 409);
+        var id = job.Id;
         var question = snapshot.Questions.SingleOrDefault(view => view.Question.Id == questionId);
         if (question is null || question.ItemDeleted || question.ItemId != request.ItemId)
             throw new ExtractionException("question_not_found", 404);
@@ -48,9 +63,27 @@ public sealed partial class ExtractionService
                 version = job.Version, actor = reviewer, returnReason = request.ReturnReason });
             await db.SaveChangesAsync(ct);
         }
-        var archived = request.ReviewStatus == (int)ReviewStatus.Confirmed &&
-            await ArchiveIfReviewedAsync(db, job, ct);
-        await transaction.CommitAsync(ct);
-        return new ReviewMistakeItemResponse { Success = true, JobArchived = archived, StudentId = job.StudentId, SourceUploadId = $"extract:{job.Id:N}" };
+    }
+
+    internal static async Task<(ExtractionJobEntity Job, ExtractionSnapshot Snapshot)> LockExamReviewAsync(
+        MistakeDbContext db, ExtractionAccess access, string student, Guid exam, int subject, bool write, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction == null || db.CallerScope != access.Caller || access.Administrator)
+            throw new ExtractionException("review_denied", 403);
+        var id = await db.Database.SqlQuery<Guid?>($"""
+            SELECT analysis_job AS "Value" FROM student_exam
+            WHERE student_id={student} AND id={exam} AND subject={subject} FOR SHARE
+            """).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("analysis_missing", 404);
+        await TryLockAsync(db, "extraction-storage:" + id, ct);
+        var job = await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Id == id && j.StudentId == student, ct);
+        if (job == null || job.Caller != Owner(access)) throw new ExtractionException("analysis_missing", 404);
+        await TryLockAsync(db, "extraction-student-content:" + student, ct);
+        await TryLockAsync(db, $"extraction-source:{job.Caller}:{job.SourceKey}", ct);
+        await TryLockAsync(db, id.ToString(), ct);
+        await db.Entry(job).ReloadAsync(ct);
+        if (job.Version < 1 || job.Status != "Succeeded" && (write || job.Status != "Archived"))
+            throw new ExtractionException("review_unavailable", 409);
+        await RequireIdleAsync(db, id, ct);
+        return (job, await CurrentSnapshotAsync(db, job, ct, includeSupplements: true));
     }
 }

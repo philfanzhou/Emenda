@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using Emenda.Database;
+using Emenda.Database.Repositories;
+using Emenda.Domain.Services;
 using Emenda.Host.Mcp;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Images;
@@ -50,7 +52,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
     }
 
     internal async Task<(JsonElement Body, byte[]? Image)> InvokeAsync(string operation, object payload,
-        ExamDelegation? identity = null, Guid? request = null)
+        ExamDelegation? identity = null, Guid? request = null, bool denied = false)
     {
         var body = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
         var call = (identity ?? Call) with { Operation = operation, Request = request ?? Guid.NewGuid(),
@@ -59,7 +61,9 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         await using var db = database.CreateContext();
         db.CallerScope = call.Caller;
         var service = Service();
-        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service), new ExamCandidatesHandler(db, service)]);
+        var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
+        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service),
+            new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config)]);
         var input = new CallToolRequestParams
         {
             Name = operation, Arguments = new Dictionary<string, JsonElement>
@@ -71,6 +75,11 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
             }
         };
         var response = await dispatcher.InvokeAsync(call, input, CancellationToken.None);
+        if (denied)
+        {
+            Assert.True(response.IsError);
+            return (default, null);
+        }
         Assert.False(response.IsError == true, operation);
         return (JsonSerializer.Deserialize<JsonElement>(Assert.IsType<TextContentBlock>(response.Content[0]).Text),
             response.Content.OfType<ImageContentBlock>().SingleOrDefault()?.Data.ToArray());

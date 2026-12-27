@@ -9,7 +9,7 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    private static async Task<bool> ArchiveIfReviewedAsync(MistakeDbContext db, ExtractionJobEntity job,
+    internal static async Task<bool> ArchiveIfReviewedAsync(MistakeDbContext db, ExtractionJobEntity job,
         CancellationToken ct, Guid? requestKey = null)
     {
         var pending = from question in db.ExtractionQuestions

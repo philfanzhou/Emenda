@@ -51,6 +51,7 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
         IExamHandler handler, CancellationToken ct)
     {
         Authorize(call);
+        if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
         var stage = input.TryGetProperty("stage", out _) ? Text(input, "stage") : null;
         if (stage != null && input.EnumerateObject().Count() != (stage switch
             { "part" or "begin" => 4, "receipt" or "commit" => 2, _ => -1 }))
@@ -128,6 +129,7 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
                 DELETE FROM exam_operation_part WHERE caller={call.Caller} AND request_id={call.Request}
                 """, ct);
             Authorize(call);
+            if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
             await tx.CommitAsync(ct);
             return JsonSerializer.Deserialize<JsonElement>(result);
         }
