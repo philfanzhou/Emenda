@@ -118,6 +118,7 @@ builder.Services.AddSingleton<IOssService>(sp => new Emenda.Host.Services.Images
     new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(connectionString).Options,
     sp.GetRequiredService<IImageObjectStore>()));
 builder.Services.AddHostedService<Emenda.Host.Services.Images.ImageRelocationWorker>();
+builder.Services.AddHostedService<Emenda.Host.Services.Images.ImageReconciliationWorker>();
 
 // The two upstream services form one pipeline. Partial credentials are a deployment error.
 var structaDocLayoutOptions = builder.Configuration.GetSection(StructaDocLayoutOptions.SectionName)

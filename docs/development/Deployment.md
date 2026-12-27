@@ -265,3 +265,10 @@ dotnet Emenda.Host.dll recover-worksheets apply
 Check the reported counts and nonzero exits. Resolve missing or corrupt objects before switching clients. Apply creates one group per eligible job using its ID, caller, student, timestamp and ordered verified sources. It preserves the binding and available result counts. A second apply should import zero. Jobs already deleted without sources cannot be reconstructed. Exam bindings and unrelated diagnostic inputs are excluded. No command starts recognition or changes confirmed mistakes.
 
 Start the service, allow relocation to complete and verify signed page reads, student isolation, retained results and unchanged job counts. Switch the portal API and UI together. For rollback keep the upgraded service with its prior contract enabled or restore the matched database and object backup after reconciling any newer writes. Downgrade refuses to discard populated worksheets.
+
+## Extraction image reconciliation
+
+`Emenda__ImageReconciliation__Mode` defaults to `Audit`. Enable `Automatic` only after validating
+bucket ownership, conditional requests and recovery space. Use `Off` to stop this worker.
+See [the operating and recovery guide](../operations/extraction-image-reconciliation.md) for
+the seven-day observation period, reference guards and manual review process.
