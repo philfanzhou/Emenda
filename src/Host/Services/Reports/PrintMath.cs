@@ -25,10 +25,11 @@ internal sealed class PrintMath(string text)
     private string Group()
     {
         while (index < text.Length && char.IsWhiteSpace(text[index])) index++;
-        return Atom();
+        if (index == text.Length || text[index] is '^' or '_' or '}') throw new ExtractionException("invalid_formula");
+        return Atom(true);
     }
 
-    private string Atom()
+    private string Atom(bool argument = false)
     {
         if (index >= text.Length) throw new ExtractionException("invalid_formula");
         char c = text[index++];
@@ -36,13 +37,14 @@ internal sealed class PrintMath(string text)
         {
             var nested = Sequence();
             if (index >= text.Length || text[index++] != '}') throw new ExtractionException("invalid_formula");
-            return nested;
+            return argument || nested.Length == 1 ? nested : $"({nested})";
         }
         if (c is '^' or '_')
         {
             var value = Group();
             const string plain = "0123456789+-";
             string symbols = c == '^' ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
+            if (value.Length == 0) throw new ExtractionException("invalid_formula");
             return value.All(plain.Contains) ? new string(value.Select(v => symbols[plain.IndexOf(v)]).ToArray()) : $"{c}({value})";
         }
         if (c != '\\') return c.ToString();

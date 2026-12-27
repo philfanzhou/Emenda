@@ -9,6 +9,14 @@ namespace Emenda.Service.Tests;
 
 public sealed class ExamPdfTests
 {
+    [Fact]
+    public void ScriptPreservesScopeAndRejectsRepeatedOperators()
+    {
+        Assert.Equal("(x+y)²", PrintMath.Format("{x+y}^2"));
+        Assert.Equal("(2)/(3)", PrintMath.Format(@"\frac{2}{3}"));
+        Assert.Throws<ExtractionException>(() => PrintMath.Format("x^ ^ 2"));
+    }
+
     internal static (PrintEdition Edition, Dictionary<Guid, byte[]> Files) Paper(int pages, int marks, int subject)
     {
         var files = new Dictionary<Guid, byte[]>();
