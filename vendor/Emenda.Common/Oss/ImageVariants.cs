@@ -22,6 +22,12 @@ public interface IImageVariantParent
 /// </remarks>
 public static class ImageVariants
 {
+    // A fixed set keeps lock storage bounded even with many distinct parents.
+    // All sizes of a parent share one render. Cache hits never wait on a render.
+    private static readonly SemaphoreSlim Decoders = new(Math.Clamp(Environment.ProcessorCount, 1, 4));
+    private static readonly SemaphoreSlim[] RenderSlots = Enumerable.Range(0, 16)
+        .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     public const string Full = "full";
     public const string Thumbnail = "thumbnail";
     public const string Small = "small";
@@ -47,6 +53,14 @@ public static class ImageVariants
     }
 
     public static string PathFor(string parentPath, string size) => ThumbnailHelper.GetThumbnailPath(parentPath, size);
+
+    /// <summary>Bounds simultaneous decodes, including background work and private images.</summary>
+    public static async Task<Dictionary<string, byte[]>> RenderAsync(byte[] parent, CancellationToken ct)
+    {
+        await Decoders.WaitAsync(ct);
+        try { return Render(parent); }
+        finally { Decoders.Release(); }
+    }
 
     /// <summary>Renders every variant upright, on white, without metadata and never enlarged.</summary>
     public static Dictionary<string, byte[]> Render(byte[] parent)
@@ -85,21 +99,13 @@ public static class ImageVariants
         catch (Exception) { return null; }
         await using (stream)
         {
-            using var memory = new MemoryStream();
-            var buffer = new byte[81920];
-            int count;
             try
             {
-                while ((count = await stream.ReadAsync(buffer, ct)) > 0)
-                {
-                    if (memory.Length + count > MaxVariantBytes) return null;
-                    memory.Write(buffer, 0, count);
-                }
+                var bytes = await ImageBytes.ReadAsync(stream, MaxVariantBytes, ct);
+                return bytes is { Length: > 3 } && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF ? bytes : null;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception) { return null; }
-            var bytes = memory.ToArray();
-            return bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF ? bytes : null;
         }
     }
 
@@ -120,7 +126,7 @@ public static class ImageVariants
         IOssService oss, string parentPath, byte[] parentBytes, CancellationToken ct = default)
     {
         if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
-        var variants = Render(parentBytes);
+        var variants = await RenderAsync(parentBytes, ct);
         return (await StoreRenderedAsync(oss, parentPath, variants, ct), variants);
     }
 
@@ -156,11 +162,19 @@ public static class ImageVariants
             throw new ArgumentException("A variant size is required.", nameof(size));
         if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
         if (await TryReadAsync(oss, parentPath, normalized, ct) is { } cached) return cached;
-        var variants = Render(await verifiedParent(ct));
-        try { await StoreRenderedAsync(oss, parentPath, variants, ct); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception) { /* The cache stays empty; the background backlog or the next read retries. */ }
-        return variants[normalized];
+        var slot = RenderSlots[(uint)StringComparer.Ordinal.GetHashCode(parentPath) % RenderSlots.Length];
+        await slot.WaitAsync(ct);
+        try
+        {
+            // Another request may have completed a different size since the initial miss.
+            if (await TryReadAsync(oss, parentPath, normalized, ct) is { } ready) return ready;
+            var variants = await RenderAsync(await verifiedParent(ct), ct);
+            try { await StoreRenderedAsync(oss, parentPath, variants, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { /* The cache stays empty. A later read or the backlog retries. */ }
+            return variants[normalized];
+        }
+        finally { slot.Release(); }
     }
 
     /// <summary>Removes every variant of a parent (all content versions for extraction objects).</summary>

@@ -15,9 +15,6 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
     private const int MaxParentBytes = 64 * 1024 * 1024;
     private const int MaxAttempts = 8;
 
-    /// <summary>Emenda: the chunk size a stored image is read through.</summary>
-    private const int ReadBufferBytes = 81920;
-
     /// <summary>Emenda: the longest delay a failing variant task waits before its next attempt, in seconds.</summary>
     private const int MaxRetryDelaySeconds = 3600;
 
@@ -81,19 +78,10 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
         if (!await oss.ObjectExistsOrThrowAsync(path, ct)) return true;
         var expected = await ExpectedDigestAsync(path, ct);
         if (expected == "") return true;
-        byte[] bytes;
+        byte[]? bytes;
         await using (var stream = await oss.DownloadAsync(path).WaitAsync(ct))
-        using (var memory = new MemoryStream())
-        {
-            var buffer = new byte[ReadBufferBytes];
-            int count;
-            while ((count = await stream.ReadAsync(buffer, ct)) > 0)
-            {
-                if (memory.Length + count > MaxParentBytes) { logger.LogWarning("Image variant parent exceeds its budget"); return true; }
-                memory.Write(buffer, 0, count);
-            }
-            bytes = memory.ToArray();
-        }
+            bytes = await ImageBytes.ReadAsync(stream, MaxParentBytes, ct);
+        if (bytes == null) { logger.LogWarning("Image variant parent exceeds its budget"); return true; }
         if (expected is not null && !Convert.ToHexStringLower(SHA256.HashData(bytes)).StartsWith(expected, StringComparison.Ordinal))
         {
             // Never derive display images from bytes that do not match the recorded upload.

@@ -78,6 +78,28 @@ public sealed class ImageVariantTests
         }
     }
 
+    private sealed class NonSeekable(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
+    public async Task BoundedReadsCheckDeclaredAndActualLengthsAndRespectCancellation()
+    {
+        byte[] bytes = [10, 20, 30];
+        Assert.Equal(bytes, await ImageBytes.ReadAsync(new NonSeekable(bytes), 3, default));
+        Assert.Null(await ImageBytes.ReadAsync(new NonSeekable(bytes), 2, default));
+        Assert.Equal(bytes, await ImageBytes.ReadAsync(new NonSeekable(bytes), 3, default, 3));
+        Assert.Null(await ImageBytes.ReadAsync(new NonSeekable(bytes), 3, default, 2));
+        await Assert.ThrowsAsync<EndOfStreamException>(() => ImageBytes.ReadAsync(new NonSeekable(bytes), 4, default, 4));
+        using var stream = new MemoryStream(bytes);
+        Assert.Null(await ImageBytes.ReadAsync(stream, 2, default));
+        Assert.Equal(0, stream.Position);
+        stream.Position = 1;
+        Assert.Equal(bytes[1..], await ImageBytes.ReadAsync(stream, 2, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ImageBytes.ReadAsync(stream, 3, new(true)));
+    }
+
     [Fact]
     public async Task VariantsAreStoredBesideTheParentAndRemovedWhenTheParentDisappears()
     {
@@ -101,9 +123,21 @@ public sealed class ImageVariantTests
             foreach (var (size, _) in ImageVariants.Sizes) Assert.False(await oss.ObjectExistsAsync(ImageVariants.PathFor(gone, size)));
 
             // A read renders on a cache miss and never needs the parent again afterwards.
-            await oss.DeleteAsync(ImageVariants.PathFor(parent, "thumbnail"));
+            await ImageVariants.DiscardAsync(oss, parent);
             var calls = 0;
-            var thumbnail = await ImageVariants.ReadOrCreateAsync(oss, parent, "thumbnail", _ => { calls++; return Task.FromResult(bytes); });
+            var ready = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requests = Enumerable.Range(0, 16).Select(index => ImageVariants.ReadOrCreateAsync(
+                oss, parent, index % 2 == 0 ? "thumbnail" : "small",
+                _ => { Interlocked.Increment(ref calls); return ready.Task; })).ToArray();
+            using var cancellation = new CancellationTokenSource();
+            var waiter = ImageVariants.ReadOrCreateAsync(oss, parent, "medium", _ => ready.Task, cancellation.Token);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
+            ready.SetResult(bytes);
+            var results = await Task.WhenAll(requests);
+            for (var index = 0; index < results.Length; index++)
+                Assert.Equal(variants[index % 2 == 0 ? "thumbnail" : "small"], results[index]);
+            var thumbnail = results[0];
             Assert.Equal(1, calls);
             Assert.Equal(thumbnail, await ImageVariants.ReadOrCreateAsync(oss, parent, "thumbnail", _ => { calls++; return Task.FromResult(bytes); }));
             Assert.Equal(1, calls);

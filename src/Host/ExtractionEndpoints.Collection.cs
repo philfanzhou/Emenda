@@ -1,3 +1,4 @@
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Host.Security;
 using Emenda.Host.Services.Extraction;
@@ -35,9 +36,6 @@ public static partial class ExtractionEndpoints
 
     /// <summary>The request body budget of the exam score endpoint.</summary>
     private const int ExamScoreRequestBudgetBytes = 1024;
-
-    /// <summary>The chunk size a worksheet page upload is read in.</summary>
-    private const int ReadBufferBytes = 81920;
 
     // A missing component is unknown. Never turn a partially marked paper into a zero.
     private record ExamScore(decimal? Score, decimal? MaxScore, decimal? ScoreA = null, decimal? MaxScoreA = null,
@@ -104,16 +102,14 @@ public static partial class ExtractionEndpoints
         group.MapPut("/worksheet-pages", async (string student, HttpRequest request, ExtractionService service, CancellationToken ct) =>
         {
             if (request.ContentType is not ("image/jpeg" or "image/png")) throw new ExtractionException("unsupported_image", 415);
-            if (request.ContentLength > policy.MaxUploadBytes) throw new ExtractionException("image_too_large", 413);
-            using var memory = new MemoryStream();
-            var buffer = new byte[ReadBufferBytes];
-            int count;
-            while ((count = await request.Body.ReadAsync(buffer, ct)) != 0)
+            byte[] bytes;
+            try
             {
-                if (memory.Length + count > policy.MaxUploadBytes) throw new ExtractionException("image_too_large", 413);
-                memory.Write(buffer, 0, count);
+                bytes = await ImageBytes.ReadAsync(request.Body, policy.MaxUploadBytes, ct, request.ContentLength)
+                    ?? throw new ExtractionException("image_too_large", 413);
             }
-            var imageId = await service.UploadPageAsync(student, new() { Content = memory.ToArray(), ContentType = request.ContentType }, ct);
+            catch (EndOfStreamException) { throw new ExtractionException("invalid_image", 400); }
+            var imageId = await service.UploadPageAsync(student, new() { Content = bytes, ContentType = request.ContentType }, ct);
             return Ok(new { imageId });
         }).WithMetadata(new RequestSizeLimitAttribute(policy.MaxUploadBytes));
         group.MapPost("/worksheet-pages/check", async (HttpContext http, string student, CheckPages input,

@@ -18,9 +18,6 @@ public static class MistakeImageEndpoints
 {
     private const int MaxLegacyBytes = 15 * 1024 * 1024;
 
-    /// <summary>The chunk size a legacy mistake image is read in.</summary>
-    private const int ReadBufferBytes = 81920;
-
     public static WebApplication MapMistakeImageEndpoints(this WebApplication app)
     {
         app.MapGet("/api/mistakes/{id:guid}/images/{index:int}", ReadImageAsync);
@@ -79,15 +76,8 @@ public static class MistakeImageEndpoints
     internal static async Task<byte[]> ReadLegacyStreamAsync(Stream source, CancellationToken ct)
     {
         await using var stream = source;
-        using var memory = new MemoryStream();
-        var buffer = new byte[ReadBufferBytes];
-        int count;
-        while ((count = await stream.ReadAsync(buffer, ct)) > 0)
-        {
-            if (memory.Length + count > MaxLegacyBytes) throw new InvalidDataException("Image exceeds its size budget.");
-            memory.Write(buffer, 0, count);
-        }
-        return memory.ToArray();
+        return await ImageBytes.ReadAsync(stream, MaxLegacyBytes, ct)
+            ?? throw new InvalidDataException("Image exceeds its size budget.");
     }
 
     private static string MediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
