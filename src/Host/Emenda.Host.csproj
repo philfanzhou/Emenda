@@ -9,6 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.4.1" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />

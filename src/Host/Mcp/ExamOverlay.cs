@@ -70,7 +70,8 @@ internal static class ExamOverlay
         return png.ToArray();
     }
 
-    internal static void Draw(SKCanvas canvas, float width, float height, JsonElement document)
+    internal delegate void PrintText(string value, float x, float y, float size, SKColor color);
+    internal static void Draw(SKCanvas canvas, float width, float height, JsonElement document, PrintText? print = null)
     {
         SKPoint Point(JsonElement m) => new(m.GetProperty("x").GetSingle() * width, m.GetProperty("y").GetSingle() * height);
         using var paint = new SKPaint { IsAntialias = true, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
@@ -106,7 +107,8 @@ internal static class ExamOverlay
             var y = anchor.Y + fontSize * .88f;
             foreach (var line in mark.GetProperty("text").GetString()!.ReplaceLineEndings("\n").Split('\n'))
             {
-                canvas.DrawText(line, anchor.X, y, SKTextAlign.Left, font, paint);
+                if (print != null) print(line, anchor.X, y, fontSize, paint.Color);
+                else canvas.DrawText(line, anchor.X, y, SKTextAlign.Left, font, paint);
                 y += fontSize * 1.25f;
             }
         }
