@@ -140,9 +140,7 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
     {
         var n = Number(input, "part");
         if (n < 0 || n > (row.Length - 1) / PartSize) throw new ExtractionException("invalid_part");
-        byte[] bytes;
-        try { bytes = Convert.FromBase64String(Text(input, "data")); }
-        catch (FormatException) { throw new ExtractionException("invalid_part"); }
+        var bytes = DecodePart(Text(input, "data"));
         if (bytes.Length != Math.Min(PartSize, row.Length - n * PartSize) || ExamDelegation.Hash(bytes) != digest)
             throw new ExtractionException("invalid_part");
         if (await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -151,6 +149,16 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
             DO UPDATE SET content=excluded.content WHERE exam_operation_part.content=excluded.content
             """, ct) != 1) throw new ExtractionException("part_conflict", 409);
         return new { state = "pending", part = n, digest };
+    }
+
+    internal static byte[] DecodePart(string data)
+    {
+        try
+        {
+            var base64 = data.Replace('-', '+').Replace('_', '/');
+            return Convert.FromBase64String(base64.PadRight((base64.Length + 3) / 4 * 4, '='));
+        }
+        catch (FormatException) { throw new ExtractionException("invalid_part"); }
     }
 
     private async Task<JsonElement> AssembleAsync(ExamDelegation call, Session row, CancellationToken ct)
@@ -175,7 +183,7 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
             """, ct);
 }
 
-internal sealed class ExamUploadCleanup(IServiceScopeFactory services, IConfiguration config,
+internal sealed class ExamUploadCleanup(IServiceScopeFactory services,
     ILogger<ExamUploadCleanup> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -183,7 +191,6 @@ internal sealed class ExamUploadCleanup(IServiceScopeFactory services, IConfigur
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            if (!config.GetValue<bool>("Emenda:Mcp:ExamOperations")) continue;
             try
             {
                 await using var scope = services.CreateAsyncScope();

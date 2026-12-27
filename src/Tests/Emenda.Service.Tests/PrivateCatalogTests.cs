@@ -116,6 +116,17 @@ public sealed class PrivateCatalogTests : IDisposable
     }
 
     [Fact]
+    public void UrlSafePartFitsEvenWhenEveryStandardCharacterWouldBeEscaped()
+    {
+        var bytes = Convert.FromBase64String(new string('+', ExamTransport.PartSize * 4 / 3));
+        var encoded = Convert.ToBase64String(bytes).Replace('+', '-');
+        var payload = JsonSerializer.Serialize(new { stage = "part", part = 0, data = encoded, sha256 = ExamDelegation.Hash(bytes) });
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(new { payload }).Length < 40000);
+        Assert.Equal(bytes, ExamTransport.DecodePart(encoded));
+        Assert.Equal(new byte[] { 255 }, ExamTransport.DecodePart("_w"));
+    }
+
+    [Fact]
     public void ReassembledDataCannotInjectIdentityOrAmbiguousKeys()
     {
         Assert.Throws<Emenda.Service.Intake.ExtractionException>(() =>
