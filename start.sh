@@ -16,7 +16,7 @@ if [ "${1:-}" = "--init-callers" ]; then
     # never an automatic response to a missing credential volume.
     docker run --rm --entrypoint /bin/sh -v "$DATA_MOUNT" "$IMAGE_NAME" -c \
       'umask 077; set -C; printf '\''{"version":1,"callers":[]}\n'\'' > /app/data/emenda-callers.json'
-    echo "Initialized caller store. Preserve this volume; initialization does not restore historical revocations."
+    echo "Initialized caller store. Use this only for the first PostgreSQL import."
     exit 0
 fi
 if [ "$#" -ne 0 ]; then
@@ -181,8 +181,8 @@ runtime=(
 )
 
 # Use the exact same inputs as the server. The image supplies the caller file path.
-if ! docker run --rm --network none "${runtime[@]}" "$IMAGE_NAME" --check-config; then
-    echo "Configuration check failed. Use --init-callers only for a new installation. Restore lost caller state from backup." >&2
+if ! docker run --rm -e Emenda__Security__DynamicCallers__CheckDatabase=true "${runtime[@]}" "$IMAGE_NAME" --check-config; then
+    echo "Configuration check failed. Use --init-callers only for a new installation. Check connectivity and restore the full database including emenda_security." >&2
     exit 1
 fi
 

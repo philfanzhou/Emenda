@@ -28,7 +28,7 @@ public sealed partial class DynamicCallerStore
         await _lock.WaitAsync(ct);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             return _mcpKeys.ToArray();
         }
         finally { _lock.Release(); }
@@ -45,12 +45,30 @@ public sealed partial class DynamicCallerStore
         await _lock.WaitAsync(ct);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             if (_cache.Any(c => string.Equals(c.Name, caller, StringComparison.OrdinalIgnoreCase) && (c.Deleted || !c.Enabled)))
                 throw new ArgumentException("调用方已停用或删除。");
-            Save(_cache, [.. _mcpKeys, key]);
+            await SaveAsync(_cache, [.. _mcpKeys, key], ct);
             _logger.LogInformation("MCP key {KeyId} issued for {Caller} by {Actor}", key.Id, caller, actor);
             return (key, token);
+        }
+        finally { _lock.Release(); }
+    }
+
+    internal async Task<string?> RotateMcpKeyAsync(Guid id, string actor, CancellationToken ct)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            await LoadAsync(ct);
+            var key = _mcpKeys.SingleOrDefault(k => k.Id == id);
+            if (key == null) return null;
+            var token = "emcp_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            var next = _mcpKeys.Select(k => k.Id == id
+                ? k with { Digest = Convert.ToHexStringLower(Digest(token)) } : k).ToList();
+            await SaveAsync(_cache, next, ct);
+            _logger.LogInformation("MCP key {KeyId} rotated by {Actor}", id, actor);
+            return token;
         }
         finally { _lock.Release(); }
     }
@@ -60,10 +78,10 @@ public sealed partial class DynamicCallerStore
         await _lock.WaitAsync(ct);
         try
         {
-            EnsureLoaded();
+            await LoadAsync(ct);
             var next = _mcpKeys.Where(k => k.Id != id).ToList();
             if (next.Count == _mcpKeys.Count) return false;
-            Save(_cache, next);
+            await SaveAsync(_cache, next, ct);
             _logger.LogInformation("MCP key {KeyId} revoked by {Actor}", id, actor);
             return true;
         }
