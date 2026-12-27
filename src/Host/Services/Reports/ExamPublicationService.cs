@@ -38,14 +38,14 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
 
     internal async Task<Preview> PreviewAsync(Access access, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
         var draft = await drafts.ReadDraftAsync(access, null, ct) ?? throw new ExtractionException("report_not_found", 404);
         var scope = Scope(access);
         var source = await sources.ReadAsync(scope, false, ct);
         var check = ReportChecks.Assess(source);
         var result = new Preview(draft.Number, await PointerAsync(draft.ReportId, ct), source.Fingerprint(),
             source.Resolve(draft.Body, scope), source, Profile, check.Ready, check.Issues);
-        await tx.CommitAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return result;
     }
 
@@ -119,7 +119,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
 
     internal async Task<Published> ReadAsync(Access access, int? revision, CancellationToken ct, bool includeMarkdown = false)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
         var source = await sources.ReadAsync(Scope(access), false, ct);
         var row = await Publications(access, revision, false).SingleOrDefaultAsync(ct)
             ?? throw new ExtractionException("report_not_found", 404);
@@ -134,21 +134,21 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
                   AND r.revision={row.Revision} AND r.digest={frozen.Digest}
                 """).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("report_unavailable", 409);
         }
-        await tx.CommitAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return new(new(row.Revision, row.PublishedAt, row.Fingerprint != source.Fingerprint()),
             frozen.Document, frozen.Sources, frozen.Profile, frozen.Digest) { Markdown = body };
     }
 
     internal async Task<List<Entry>> HistoryAsync(Access access, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
         var source = await sources.ReadAsync(Scope(access), false, ct);
         string fingerprint = source.Fingerprint();
         List<Entry> result = [];
         await foreach (var row in Publications(access, null, true).AsAsyncEnumerable().WithCancellation(ct))
             if (source.Retains(Decode(row).Sources))
                 result.Add(new(row.Revision, row.PublishedAt, row.Fingerprint != fingerprint));
-        await tx.CommitAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return result;
     }
 }

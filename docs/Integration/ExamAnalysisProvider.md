@@ -154,3 +154,23 @@ For release verification run `TeachingBundleTests` and `PrivateCatalogTests`. Co
 ## Validation findings
 
 Draft receipts, portal preview and `validate_exam_analysis` share the [consistency rules](../design/ExamAnalysis.md#shared-consistency-checks). Preview and validation expose ready and issues. Each issue has code, severity, location and recovery. For pending decisions, the MCP report adapter returns the first affected page when it can match the archived source. Inspect pending item IDs and pictures only with the separate review permission. Review the [editorial rubric](../design/ExamAnalysisRubric.md) before publishing.
+
+## Private PDF jobs
+
+Apply additive migration 49 before enabling `Emenda:ExamExports:Enabled`. The default is off. An optional `Emenda:ExamExports:Students` array limits access to exact learner IDs. Set `Emenda:ExamExports:DraftPreview` separately for trusted portal editors. Standard browser export is independent.
+
+Use the signed report prefix and append `/exports/{binding:guid}`. The BFF derives a nonempty binding from the authenticated account or session and signs the entire path. Never accept a binding from the browser. Verify the current family link or teacher assignment again on every request. The binding is additional isolation inside a caller and learner scope.
+
+| Method | Suffix | Purpose |
+| --- | --- | --- |
+| GET | /options | Published revision, allowed draft number, compilation eligibility and omissions |
+| POST | empty | Submit `{mode,revision,requestKey}` with a stable UUID. Returns jobId, mode and revision |
+| GET | /{jobId} | State, page progress, total, expiresAt, failure, retryable, length and sha256 |
+| DELETE | /{jobId} | Cancel and discard any ready bytes |
+| GET | /{jobId}/file | Freshly authorized PDF. Reject any response other than a successful application/pdf |
+
+Use `published` with an exact published revision, including reviewed papers with zero mistakes. Use `compilation` with null revision only after an explicit choice, when the exam has confirmed material and a recorded score but no report. The label and omissions are part of the PDF. Use `draft` with the current private revision in an authorized portal preview. Preview never creates a publication.
+
+MCP calls share the service and use the signed request and grant as their idempotency key and binding. Call `export_exam_pdf` with mode and revision (published or compilation only). Poll `get_exam_export` with jobId. For ready jobs also supply offset starting at zero for base64 content, status and nextOffset in bytes. Recheck length and SHA-256 after assembling chunks of up to 256 KiB. `cancel_exam_export` takes jobId. No storage URL or credential leaves Emenda.
+
+State transitions are queued, rendering and ready, or failed, cancelled and expired. Check receipts after network loss. For retryable failures inspect the source or renderer before submitting a new request key. A changed draft, removed evidence or changed compilation requires a fresh selection. Never silently substitute another edition. The worker has a five-minute budget. Timed-out claims fail after six minutes. Jobs expire 30 minutes after acceptance. The one-minute sweep erases expired artifacts even when export is disabled and removes metadata after one more day. Deleting the exam cascades immediately. PostgreSQL stores only complete artifacts in a private bytea column. Include that temporary capacity in storage planning and treat backup copies as sensitive learner data.
