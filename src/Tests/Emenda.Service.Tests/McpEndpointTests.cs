@@ -132,6 +132,8 @@ public sealed partial class AdminConsoleEndpointTests
         }, agent);
         await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
         var tools = await client.ListToolsAsync(cancellationToken: ct);
+        var standalone = await client.ListToolsAsync(new ListToolsRequestParams(), ct);
+        Assert.Null(standalone.Meta?["ruoyu.study/provider"]);
         Assert.Equal(new[] { "get_mistake", "get_mistake_image", "list_mistakes", "mistake_summary" }, tools.Select(t => t.Name).Order());
         foreach (var tool in tools) Assert.DoesNotContain("studentId", tool.JsonSchema.ToString());
 

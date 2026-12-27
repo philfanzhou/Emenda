@@ -52,9 +52,21 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
     private static McpKey? GatewayKey(HttpContext context)
     {
         var config = context.RequestServices.GetRequiredService<IConfiguration>();
-        if (!PortalStudentAssertion.TryResolveMcpStudent(context, config, out var student)
-            || context.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] is not string caller)
+        if (context.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] is not string caller)
             return null;
+        string? student;
+        string? operation = null;
+        if (context.Request.Headers.TryGetValue(PrivateCatalog.OperationHeader, out var values))
+        {
+            if (values.Count != 1 || values[0] is not { Length: > 0 } name ||
+                !PrivateCatalog.IsOperation(name) ||
+                !PortalStudentAssertion.TryResolveMcpRead(context, config, name, out student))
+                return null;
+            operation = name;
+        }
+        else if (!PortalStudentAssertion.TryResolveMcpStudent(context, config, out student))
+            return null;
+        context.Features.Set(new PrivateCatalog.ReadScope(caller, student, operation));
         return new McpKey(Guid.Empty, caller, student, "Ruoyu", "", DateTimeOffset.UtcNow);
     }
 

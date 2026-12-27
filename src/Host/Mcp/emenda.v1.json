@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "provider": "emenda",
+  "operations": [
+    {
+      "name": "mistake_summary",
+      "version": 1,
+      "permission": "mistake_summary",
+      "effect": "read",
+      "maxRequestBytes": 65536,
+      "timeoutSeconds": 45,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_mistakes",
+      "version": 1,
+      "permission": "list_mistakes",
+      "effect": "read",
+      "maxRequestBytes": 65536,
+      "timeoutSeconds": 45,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 1
+          },
+          "subject": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "grade": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_mistake",
+      "version": 1,
+      "permission": "get_mistake",
+      "effect": "read",
+      "maxRequestBytes": 65536,
+      "timeoutSeconds": 45,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_mistake_image",
+      "version": 1,
+      "permission": "get_mistake_image",
+      "effect": "read",
+      "maxRequestBytes": 65536,
+      "timeoutSeconds": 45,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
