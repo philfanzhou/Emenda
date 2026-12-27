@@ -65,7 +65,7 @@ public sealed partial class ExtractionService
             """, ct);
     }
 
-    private static bool IsJobObjectPath(Guid jobId, string path)
+    internal static bool IsJobObjectPath(Guid jobId, string path)
     {
         var key = path.AsSpan();
         Span<Range> segments = stackalloc Range[MaxPathSegments];

@@ -48,7 +48,7 @@ public interface IImageObjectStore : IOssService
     Task<List<OssObjectInfo>> ListMistakeImageAsync(string original);
 }
 
-public class S3OssService : IImageObjectStore, IDisposable
+public partial class S3OssService : IImageObjectStore, IDisposable
 {
     private readonly IMinioClient _internalClient;
     private readonly IMinioClient _presignClient;

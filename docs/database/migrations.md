@@ -436,3 +436,10 @@ expects the conversation tables, column, default, indexes and constraints only f
 ### Published report snapshots
 
 Schema 46 adds `exam_publication` and an idempotency index. A published revision references one existing draft revision. Archive deletion cascades through the report and revisions. The upgrade creates no publications. Back up the archive, referenced images, report tables and publication table together. Run the normal upgrade, verify schema 46, then check a zero-mistake paper and historical reads on an isolated copy with `ExamReportPostgresTests`. Disable the report adapter before recovery. Keep the compatible schema 46 binary and reconcile request keys after restoring the consistent backup. The down migration refuses to discard publications.
+
+## Schema 47 — extraction image reconciliation
+
+The additive migration creates an empty `image_reconciliation` table. It performs no storage operations.
+Back up the database and bucket before upgrade. Verify schema 47 and review [operating modes and recovery](../operations/extraction-image-reconciliation.md).
+Verify migration history and inventory on an isolated copy. A downgrade refuses to drop recovery bytes.
+Use a matching database and binary for rollback, preserving recovery receipts and subsequent writes.
