@@ -11,6 +11,8 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Private exam record schema, evidence rules and compatibility](./design/ExamRecords.md)
 - [Private exam record JSON Schema, formatVersion 1](./design/ExamRecords.v1.schema.json)
 - [Private exam record synthetic examples](./design/ExamRecordsExamples.md)
+- [Private exam record identity, alignment, precedence and authority](./design/ExamRecordIdentity.md)
+- [Private exam record identity decision tables and expected matches](./design/ExamRecordIdentityExamples.md)
 
 ## Authoritative product documentation
 

@@ -51,3 +51,35 @@ An authored assessment of one archived exam that explains performance, correctio
 **Exam Report Revision** (target):
 
 An immutable edition of an exam analysis report. Publication identifies the edition and the evidence used for learner-facing reading and printing.
+
+**Learner Activity** (target):
+One learner's archived exam attempt as recorded by the private exam record. It reuses the existing Exam Archive identity of the archived paper and is not a record revision, a response position or an analysis. Only evidenced learner work creates a new learner activity.
+_Avoid_: Attempt Record、Analysis Run
+
+**Record Revision** (target):
+One immutable snapshot of the whole private exam record body. A later revision, re-analysis, review, regrade or correction is a new revision of the same learner activity, never a new attempt.
+_Avoid_: Attempt、Version Snapshot
+
+**Question** (target):
+One printed exam item bound to one paper section, with its subparts, response positions, reference answer, marking and scoring containers in a private exam record.
+_Avoid_: Mistake Item、Catalog Question
+
+**Subpart** (target):
+A printed subdivision of one question, identified by its printed path within that question. A subpart owns response positions but is not itself a unit of capture.
+_Avoid_: Sub-question、Part
+
+**Response Position** (target):
+The unit at which one learner response is captured, bound to evidence and included in scoring membership. A shared mark may cover several response positions without merging them.
+_Avoid_: Answer Slot、Blank
+
+**Shared Mark** (target):
+One mark awarded across two or more response positions of the same question and counted once for scoring. The positions remain separate.
+_Avoid_: Group Mark、Combined Mark
+
+**Scoring Group** (target):
+A container that reconciles response positions and shared marks of one question under a recorded, direct, reconstructed or estimated score. Membership does not merge positions.
+_Avoid_: Score Bucket、Total Group
+
+**Verified External Link** (target):
+A service-verified link from a record container to an existing paper, extraction question, mistake candidate, confirmed mistake or catalog identity. A catalog link is optional and never collapses distinct learner activities.
+_Avoid_: Catalog Match、Binding
