@@ -83,10 +83,12 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
         }
     }
 
-    private static string Version(PrintEdition edition) => Payload.HashJson(new
-    {
-        edition.Label, evidence = edition.Sources.Fingerprint(), edition.Document
-    });
+    private static readonly System.Text.Json.JsonSerializerOptions PrintJson = new(Payload.Json) { MaxDepth = 128 };
+    private static string Version(PrintEdition edition) => Payload.HashBytes(
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            edition.Label, evidence = edition.Sources.Fingerprint(), edition.Document
+        }, PrintJson));
 
     private async Task<PrintEdition> CurrentAsync(Ticket ticket, string fingerprint, CancellationToken ct)
     {
@@ -112,6 +114,7 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
     {
         var scope = Verify(owner);
         if (input.RequestKey == Guid.Empty) throw new ExtractionException("invalid_request");
+        if (input.Mode == "draft" && !AllowsDraft(owner)) throw new ExtractionException("export_mode_denied", 403);
         var ticket = new Ticket(owner, input);
         var json = Payload.Serialize(ticket);
         await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
@@ -169,6 +172,10 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
         if (row.State == "expired") throw new ExtractionException("export_expired", 410);
         if (row.State != "ready" || row.Length == null || offset < 0 || offset >= row.Length)
             throw new ExtractionException("export_unavailable", 409);
+        // Keep the evidence stable from the final check through the file or chunk read.
+        // Use the same lock order as a publication and never hold it during rendering or network I/O.
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
+        await sources.ReadAsync(Verify(owner), true, ct);
         var ticket = Payload.Read<Ticket>(row.Input);
         await CurrentAsync(ticket, row.Fingerprint, ct);
         int start = offset.GetValueOrDefault() + 1, size = offset == null ? row.Length.Value : 256 * 1024;
@@ -181,6 +188,7 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
         Verify(owner);
         if (bytes == null || bytes.Length == 0 || offset == null && Payload.HashBytes(bytes) != row.Digest)
             throw new ExtractionException("export_unavailable", 409);
+        if (tx != null) await tx.CommitAsync(ct);
         return bytes;
     }
 }

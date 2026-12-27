@@ -70,6 +70,8 @@ public sealed class ExamExportPostgresTests
         var recorded = await f.Data("export_exam_pdf", command, request);
         Assert.True(JsonElement.DeepEquals(recorded, await f.Data("export_exam_pdf", command, request)));
         var jobId = recorded.GetProperty("jobId").GetGuid();
+        var changed = f.Call with { Grant = Guid.NewGuid() };
+        Assert.Equal(404, (await f.InvokeAsync("get_exam_export", new { jobId }, changed)).Body.GetProperty("status").GetInt32());
         Assert.Equal("queued", (await f.Data("get_exam_export", new { jobId })).GetProperty("state").GetString());
         Assert.True(await jobs.RunOneAsync(default));
         var chunk = await f.Data("get_exam_export", new { jobId, offset = 0 });
@@ -98,6 +100,9 @@ public sealed class ExamExportPostgresTests
         f.Config["Emenda:ExamExports:DraftPreview"] = "true";
         await Assert.ThrowsAsync<ExtractionException>(() => jobs.StartAsync(owner, draft, default));
         var preview = await jobs.StartAsync(teacher, draft, default);
+        f.Config["Emenda:ExamExports:DraftPreview"] = "false";
+        await Assert.ThrowsAsync<ExtractionException>(() => jobs.StartAsync(teacher, draft, default));
+        f.Config["Emenda:ExamExports:DraftPreview"] = "true";
         Assert.True(await jobs.RunOneAsync(default));
         using var doc = PdfDocument.Open(await jobs.DownloadAsync(teacher, preview.JobId, null, default));
         Assert.All(doc.GetPages(), p => Assert.Contains("未发布草稿", p.Text));
