@@ -2,6 +2,8 @@
 
 ## Ruoyu gateway mode
 
+The [exam analysis provider proposal](ExamAnalysisProvider.md) describes planned additions. Existing gateway read assertions authorize no mutations.
+
 Set `EMENDA_MCP_GATEWAY_ONLY=true` with the existing portal student assertion trust. Remove standalone pairing settings. The startup script publishes the service on loopback by default. Set `EMENDA_MCP_PRIVATE_BIND` to the private host IPv4 address reachable from the portal containers when needed. This binding covers all Emenda HTTP traffic, including administration. Verify existing private consumers and remove public reverse proxy routes to Emenda before cutover.
 
 The gateway uses stateless POST `/api/mcp` with the product caller API key and a signed student assertion for purpose `mcp-read` and route `/api/mcp`. The portal controls device grants. Gateway mode disables standalone setup, direct MCP and standalone key issuance. Standalone key digests and permissions remain in PostgreSQL and become usable again if standalone mode is restored. The following instructions apply to standalone mode.

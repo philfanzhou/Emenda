@@ -3,6 +3,12 @@
 Emenda is a self-hosted, AI-driven mistake-management service for learning platforms,
 extracted from the Ruoyu.Study platform and now an independent open-source product.
 
+## Exam analysis design
+
+- [Current MCP access](./Integration/MCP.md)
+- [Target paper workflow, Markdown revisions and complete PDF](./design/ExamAnalysis.md)
+- [Proposed provider operations, permissions and teaching skills](./Integration/ExamAnalysisProvider.md)
+
 ## Authoritative product documentation
 
 | Document | Purpose |

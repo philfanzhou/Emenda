@@ -1,0 +1,56 @@
+# Emenda exam analysis provider
+
+**Proposed integration surface.** No new operation below is enabled by this document. See [current MCP access](MCP.md), [domain behavior and publication rules](../design/ExamAnalysis.md) and the [Ruoyu gateway contract](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/integrations/exam-analysis.md).
+
+## Integration boundary
+
+In Ruoyu gateway mode the User Portal is the public server. Emenda serves its private provider through the existing internal transport. Preserve standalone operation and the four existing read tools. Do not grant new actions to standalone keys or previously paired devices. Portal HTTP routes and MCP tools must use the same application services. Neither path requires an agent to access a database, object key or service credential.
+
+The provider advertises versioned schemas, required permissions, side effects, limits and skill compatibility. The gateway registers the provider, admits contracts and prefixes new names with `emenda_`. For example, `get_exam` becomes `emenda_get_exam`. Route by exact operation. Scope every request, cursor, artifact, draft and receipt to authenticated caller and learner. Verify the current paper, subject, actor and purpose before processing. A read assertion cannot authorize a grade, mark, draft, review or publication. Bind writes to a trusted actor and record delegation separately from any teacher identity. The model cannot choose a reviewer identity.
+
+## Operation families
+
+The names below are proposed local names. Final machine-readable contracts require their own version and compatibility tests. Permission labels describe independent capabilities. Each operation also checks its underlying resource access.
+
+| Capability | Proposed operations | Minimum input and observable result |
+| --- | --- | --- |
+| Exam read | `list_exams`, `get_exam`, `get_exam_page`, `get_exam_annotations` | Scoped paginated discovery, then exam ID and one-based position where applicable. Return authorized metadata, original or saved document, score and edit tokens. |
+| Analysis context | `get_exam_analysis_context` | Exam ID. Return page inventory, current source fingerprint, applicable skill/guide versions, permitted actions, report revision, existing analysis state and outstanding checks. Hide fields outside the caller's grants. |
+| Score write | `save_exam_score` | Exam ID, score token and overall or A/B values. Return authoritative totals, provenance and new token. |
+| Annotation read and write | `preview_exam_annotations`, `save_exam_annotations` | Preview authorized saved marks or an editor's candidate on the original. Saving needs write permission, position, base edit token and complete validated document. Return new token. |
+| Candidate submission | `submit_exam_mistakes` | Bound analysis, expected version, source IDs, ordered normalized regions, question identity, evidence and content. Use the extraction lifecycle to create attributable pending items and retained pictures. Never insert storage paths from a caller. |
+| Scoped inspection | `list_exam_mistakes` | Exam ID and cursor. Return confirmed items by default. Pending records and candidate images require a separate review scope. Check source exam ID on all pages. |
+| Review | `review_exam_mistake`, `confirm_exam_mistakes` | Exact expected version and question/item pairs. Require explicit review authority. Reject stale pairs. Return per-item receipts and final status, including closure after the last decision. |
+| Report read | `get_exam_report` | Exam ID and optional revision. Return authorized Markdown, resolved resource references, provenance allowed for the audience and publication state. Draft access is separate. |
+| Draft write | `save_exam_report`, `update_exam_report` | Body or completed upload, expected base revision, format version and change reason. Return revision, digest and validation findings. |
+| Validate and publish | `validate_exam_analysis`, `publish_exam_report` | Validate the candidate and source fingerprint. Publication separately requires publish permission and the expected revision. Return the published revision or actionable conflicts. |
+| Export | `export_exam_pdf`, `get_exam_export`, `cancel_exam_export` | Complete report revision or explicitly selected compilation. Return a scoped operation ID, status, progress, expiry and an authorized artifact handle. The standard browser download stays independent. |
+
+An agent may submit and review only with both capabilities and the requested review scope. Check all candidate mappings and image readiness before a batch. Apply the established [version-bound decisions](../modules/AutomaticExtraction.md#pre-merge-isolation-and-version-bound-review) and return any completed subset. On interruption, re-read receipts before resuming. Do not silently recreate an archived task or repeat decisions after a concurrent change. A report write never authorizes a review.
+
+### Transport and retries
+
+- Keep the gateway's current 64 KiB request ceiling, including the protocol envelope. For larger Markdown, annotation or candidate submissions, negotiate an upload session bound to operation, learner, exam, actor, expected version, size, expiry and whole-body digest. Send numbered bounded parts with per-part digests. Identical parts replay safely. Reject conflicting, missing or oversized parts. A final commit verifies the complete body and authorization again before any business write. Discard expired staging data.
+- Use authorized page and image reads for evidence. Return large reports and PDFs via bounded private resource reads or authenticated downloads through Ruoyu. Do not put PDFs into tool arguments, publish bucket URLs or expose provider credentials. Cancel or expire unused exports. Authorize again before serving bytes.
+- Every mutation accepts a request ID. Bind the receipt to operation, actor, scope and payload digest. Return the same outcome on replay, reject changed payloads and distinguish version conflicts from temporary failures. Never retry an unknown write under a new ID without checking its result.
+- Return stable issue codes, severity, affected page or item, expected/current revision when permitted and a safe recovery action. For example, `page_missing` asks for a source check, `edit_conflict` for a refreshed base, and `review_incomplete` for pending decisions. Do not include private prompt or credential data.
+
+## Teaching skills
+
+Maintain the authoritative packages in Emenda. Publish a versioned manifest for each reviewed `SKILL.md` with its allowed files, digests, minimum compatible contract and capabilities. The gateway handles native [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview), ordinary tool fallback and local package access from the same release. No live learner material belongs in these bundles.
+
+| Package | Instruction set and references |
+| --- | --- |
+| `emenda-exam-analysis` | Main workflow, scope selection, task recovery, sample reports, optional chapter templates, validation checklist and final read-back |
+| `emenda-exam-grading` | Final answer versus rough work, official versus provisional scoring, partial credit, A/B totals and unresolved evidence |
+| `emenda-exam-annotation` | Red marks, normalized positions, page orientation, protected writing areas and visual review |
+| `emenda-mistake-analysis` | Student answer, first wrong step, reason, reference solution, prevention and an independent check |
+| `emenda-mistake-review` | Source alignment, joined crops, duplicates, ambiguity, version-bound confirmation and post-review checks |
+
+Load supporting guides on demand. Physics checks units, diagrams, circuit states and reverse substitution. Chemistry checks ionic state, charge and atom balance, table headings and denominators. Mathematics checks domain, cases and verification. English checks textual evidence, phrasing and revision alternatives. Keep estimation guidance and example layouts editable independently of the storage schema.
+
+The main skill guides the agent through context, paper inspection, grading, annotation, review, report preparation, validation, authorized publication and read-back. Record completed work and outstanding issues. Respect requested scope. A preview-only task stops before publication. If a capability is missing, report the omitted operation and preserve already authorized work. Cross-domain workflows belong to Ruoyu.Study.
+
+## Provider verification
+
+Replay de-identified papers under native skills, tool-only and local package clients. Compare evidence coverage, total and section reconciliation, question identity, crop readability, grading uncertainties, usable corrections and final receipts rather than literal prose. Include a caller that skips the skill and submits invalid input. Domain validation must still reject it. Test spoofed actor fields, expired uploads, conflicting retries, subject changes, lost responses, withdrawn items and cross-learner resource access. Verify that a student cannot retrieve a teacher preview or a stale artifact after revocation.

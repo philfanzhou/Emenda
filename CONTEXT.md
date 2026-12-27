@@ -43,3 +43,11 @@ A shared, editable set of teacher marks on one archived exam page. The current d
 A learner's dated paper, optional score and ordered immutable worksheet pages. Emenda owns the page registry, private originals and display variants. Saving an exam does not start extraction. An explicit analysis binds the paper to an extraction job; the bound job waits in AwaitingStart until the caller starts it. Job cleanup preserves the archive and its originals.
 
 A mistake generated from an archived exam retains its student-scoped source exam ID and extraction job identity. Each exam admits its own analysis even when another exam has identical pages. The exam title and current confirmed mistakes are read from their respective records.
+
+**Exam Analysis Report** (target):
+
+An authored assessment of one archived exam that explains performance, corrections and suggested practice. It is distinct from an extraction summary, a page annotation and a longitudinal learning assessment.
+
+**Exam Report Revision** (target):
+
+An immutable edition of an exam analysis report. Publication identifies the edition and the evidence used for learner-facing reading and printing.
