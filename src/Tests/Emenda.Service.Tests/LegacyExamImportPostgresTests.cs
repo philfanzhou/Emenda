@@ -70,6 +70,16 @@ public sealed class LegacyExamImportPostgresTests
         f.Config[key + "SourceKind"] = "verified-markdown";
         await Assert.ThrowsAsync<ExtractionException>(() => imports.ImportAsync(actor, input with { Body = mark.text }, default));
 
+        await using (var conflict = await db.Database.BeginTransactionAsync())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO student_exam(student_id,id,subject,pages,admission_hash)
+                VALUES({call.Student},{Guid.NewGuid()},2,{f.Pages.Reverse().ToArray()},'same originals')
+                """);
+            Assert.Contains("ambiguous_exam", (await imports.InventoryAsync(actor, default)).Findings);
+            await conflict.RollbackAsync();
+        }
+
         // Fault injection is confined to this disposable database and fires only on the first attempt.
         await db.Database.ExecuteSqlRawAsync("""
             CREATE SEQUENCE import_attempt;

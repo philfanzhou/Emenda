@@ -53,11 +53,18 @@ internal sealed class LegacyExamImport(MistakeDbContext db, ReportSources source
             .OrderBy(log => log.Id).Select(log => new { log.Id, log.MistakeItemId, log.Action, log.CreatedAt, log.Details })
             .ToArrayAsync(ct);
         var historyHash = ReportSources.Hash(history);
+        var ids = pages.Select(p => p.Id).ToArray();
+        if (await db.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM student_exam
+            WHERE student_id={scope.Student} AND id<>{scope.Exam} AND subject={scope.Subject}
+                AND pages @> {ids}::uuid[] AND pages <@ {ids}::uuid[]
+            """).AnyAsync(ct)) findings.Add("ambiguous_exam");
         if (source.Pending > 0) findings.Add("unresolved_review");
         if (source.ScoreFindings.Any(f => f.Severity == "error")) findings.Add("inconsistent_score");
         if (source.Corrections.Any(c => string.IsNullOrWhiteSpace(c.Question))) findings.Add("ambiguous_item");
         var confirmed = source.Corrections.Select(c => c.Id).ToArray();
         var fingerprint = ReportSources.Hash(new { scope, source = source.Fingerprint(), pages, confirmed, historyHash });
+        Scope(access);
         return new(source, new(scope.Student, scope.Exam, scope.Subject, source.ScoreToken, source.Score,
             pages.ToArray(), confirmed, history.Length, historyHash, fingerprint, findings.Order().ToArray()));
     }
@@ -92,7 +99,8 @@ internal sealed class LegacyExamImport(MistakeDbContext db, ReportSources source
         before.Source.Resolve(input.Body, scope);
         var saved = await drafts.SaveDraftAsync(access, edit, ct);
         var after = await InspectAsync(access, true, ct);
-        if (before.Inventory.Fingerprint != after.Inventory.Fingerprint || Approved(input) != edit)
+        if (after.Inventory.Findings.Length != 0 || before.Inventory.Fingerprint != after.Inventory.Fingerprint ||
+            Approved(input) != edit)
             throw new ExtractionException("import_evidence_changed", 409);
         await tx.CommitAsync(ct);
         return new(saved.ReportId, saved.Number, saved.Digest, after.Inventory.Fingerprint);
