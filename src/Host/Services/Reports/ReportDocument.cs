@@ -38,6 +38,7 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
     {
         private readonly Dictionary<string, int> headings = new(StringComparer.Ordinal);
         private int count;
+        private long evidenceCharacters;
 
         private static Invalid Error(MarkdownObject token, string code) =>
             new(code, token.Line + 1, token.Column + 1);
@@ -140,6 +141,9 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
 
         private object Correction(ReportEvidence.Item item, MarkdownObject token)
         {
+            Count(token);
+            evidenceCharacters += (long)item.Question.Length + (item.Answer?.Length ?? 0) + (item.Explanation?.Length ?? 0);
+            if (evidenceCharacters > 4_194_304) throw Error(token, "expanded_evidence_too_large");
             if (item.Picture is { } picture) Asset(picture, token);
             return new { item.Id, item.Question, item.Answer, item.Explanation, item.Picture };
         }
@@ -152,7 +156,15 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
             {
                 case "::exam-info": return new("exam-info", line, Value: new { source.Title, source.Date, source.Owner.Subject });
                 case "::exam-score": return new("exam-score", line, Value: source.Recorded);
-                case "::score-breakdown": return new("score-breakdown", line, Value: source.Breakdown);
+                case "::score-breakdown":
+                    if (source.Breakdown != null)
+                        foreach (var row in source.Breakdown)
+                        {
+                            Count(token);
+                            evidenceCharacters += row.Label.Length;
+                            if (evidenceCharacters > 4_194_304) throw Error(token, "expanded_evidence_too_large");
+                        }
+                    return new("score-breakdown", line, Value: source.Breakdown);
                 case "::mistake-list": return new("mistake-list", line, Value: confirmed.Select(i => Correction(i, token)).ToArray());
                 case "::page-break": return new("page-break", line);
             }

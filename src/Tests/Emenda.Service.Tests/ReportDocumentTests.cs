@@ -50,6 +50,35 @@ public sealed class ReportDocumentTests
     }
 
     [Fact]
+    public void AlignedDerivationsAndUnitsArePreserved()
+    {
+        const string body = """
+            $$
+            \begin{aligned}
+            v &= \frac{d}{t}\\
+              &= 3\,\mathrm{m/s}
+            \end{aligned}
+            $$
+            """;
+        var formula = Assert.Single(ReportDocument.Parse(body, Scope, Evidence).Blocks);
+        Assert.Equal("display-math", formula.Kind);
+        Assert.Contains(@"\mathrm{m/s}", formula.Text);
+    }
+
+    [Fact]
+    public void ExpansionIsBoundedAndErrorsPointToTheDirective()
+    {
+        var repeated = Evidence with
+        {
+            Items = Enumerable.Range(0, 120).Select(_ => Evidence.Items[0] with
+                { Id = Guid.NewGuid(), Explanation = new string('A', 1000) }).ToArray()
+        };
+        var source = string.Join("\n\n", Enumerable.Repeat("::mistake-list", 200));
+        var error = Assert.Throws<ReportDocument.Invalid>(() => ReportDocument.Parse(source, Scope, repeated));
+        Assert.True(error.Line > 1);
+    }
+
+    [Fact]
     public void OnlyProjectedEvidenceMayEnterTheOutput()
     {
         var doc = ReportDocument.Parse($$"""
