@@ -69,6 +69,11 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
         return string.Concat(previous.AsSpan(0, offset), patch.After, previous.AsSpan(offset + patch.Before.Length));
     }
 
+    // A report permission does not include inspection of pending question/item pairs.
+    private static ReportChecks.Finding[] Findings(ReportChecks.Finding[] issues) =>
+        issues.Select(i => i.Location.Field == "review" ? i with
+            { Location = i.Location with { ItemId = null } } : i).ToArray();
+
     private static object Handles(ReportSources.Snapshot snapshot) => new
     {
         pages = snapshot.Originals.Select(p => new { pageId = p.Id, p.Position }),
@@ -115,7 +120,7 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
                 try
                 {
                     var source = await sources.ReadAsync(scope, false, ct);
-                    issues.AddRange(ReportChecks.Assess(source).Issues);
+                    issues.AddRange(Findings(ReportChecks.Assess(source).Issues));
                     source.Resolve(body, scope);
                 }
                 catch (ReportDocument.Invalid e) { issues.Add(Issue(e.Message, e.Line, e.Column, page: e.Page, itemId: e.ItemId)); }
@@ -131,7 +136,7 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
                 if (input.Fingerprint != null && input.Fingerprint != preview.Fingerprint)
                     throw new ExamReportStore.Conflict("report_sources_changed", preview.Revision);
                 return new { preview.Revision, preview.Published, preview.Fingerprint, preview.Profile,
-                    preview.Ready, preview.Issues };
+                    preview.Ready, issues = Findings(preview.Issues) };
             }
             case "publish_exam_report":
             {

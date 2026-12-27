@@ -103,6 +103,12 @@ public sealed class ExamReviewPostgresTests
         var preview = await new ExamPublicationService(db, new(db), new(db)).PreviewAsync(access, default);
         Assert.False(preview.Ready);
         Assert.Contains(preview.Issues, i => i.Code == "ambiguous_answer" && i.Location.ItemId == pairs[1].ItemId);
+        f.Config["Emenda:ExamReports:EvidenceCaller"] = f.Call.Caller;
+        var reportOnly = await f.Data("validate_exam_analysis", new { expectedRevision = 1 });
+        Assert.DoesNotContain(pairs[1].ItemId.ToString(), reportOnly.GetRawText());
+        var warning = reportOnly.GetProperty("issues").EnumerateArray()
+            .Single(i => i.GetProperty("code").GetString() == "ambiguous_answer");
+        Assert.Equal(2, warning.GetProperty("location").GetProperty("page").GetInt32());
         Assert.Equal(2, await db.MistakeItems.CountAsync(i => i.ReviewStatus == (int)ReviewStatus.PendingReview));
         var unclear = await f.Data(Single, all with { Pairs = [pairs[1]] });
         Assert.Equal("ambiguous", unclear.GetProperty("decisions")[0].GetProperty("outcome").GetString());

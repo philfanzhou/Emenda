@@ -47,9 +47,10 @@ internal static class ReportChecks
             issues.Add(new("duplicate_original", "error", new("pages", Page: duplicate.Last().Position),
                 "Resolve the repeated page reference and recheck the order."));
         foreach (var id in source.PendingItems)
-            issues.Add(new("pending_decision", "warning", new("review", ItemId: id), "Inspect this item with review authority."));
+            issues.Add(new("pending_decision", "warning", new("review", Page: source.ReviewPages.GetValueOrDefault(id),
+                ItemId: id), "Inspect this item with review authority."));
         foreach (var id in source.AmbiguousItems)
-            issues.Add(new("ambiguous_answer", "warning", new("review", ItemId: id),
+            issues.Add(new("ambiguous_answer", "warning", new("review", Page: source.ReviewPages.GetValueOrDefault(id), ItemId: id),
                 "Check the final answer against the original or request a clearer picture."));
         if (source.Pending > source.PendingItems.Length && source.AmbiguousItems.Length == 0)
             issues.Add(new("ambiguous_answer", "warning", new("review"), "Resolve the recorded uncertain judgments."));
