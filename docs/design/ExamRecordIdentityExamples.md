@@ -11,9 +11,9 @@ Each complete document in [Complete valid documents](#complete-valid-documents) 
 | Page | Order | Role | Printed content |
 | --- | --- | --- | --- |
 | p1 | 1 | `question` | Section A: printed item `5.` with one answer area. |
-| p2 | 2 | `question` | Section B: printed item `5.` with printed subparts `(1)` to `(4)`; printed item `6.` with printed subparts `(1)` and `(2)`. |
+| p2 | 2 | `question` | Section B: printed item `5.` with printed subparts `(1)` to `(4)`; printed item `6.` with printed subparts `(1)` and `(2)`, where printed subpart `6(1)` prints two independent answer blanks. |
 | p3 | 3 | `question` | Section B: continuation header `6.` continuing the statement of question 6; no new printed item. |
-| p4 | 4 | `answer_card` | Section B answer card, distant from the question pages: five answer areas for question 5, namely `(1)`, `(2)`, the upper answer area under `(3)`, the lower answer area under `(3)`, and `(4)`; two answer areas for question 6, namely `(1)` and `(2)`. |
+| p4 | 4 | `answer_card` | Section B answer card, distant from the question pages: five answer areas for question 5, namely `(1)`, `(2)`, the upper answer area under `(3)`, the lower answer area under `(3)`, and `(4)`; two answer areas for question 6, namely `(1)` and `(2)`, where the area under `(1)` is ruled into two separate boxes that share one printed instruction and one check mark. |
 
 **Paper P2** (second archived exam of the same learner, two pages): Section B question `3` prints the same two expressions as P1 Section B `5(1)` and `5(2)`; its question carries a verified link to the same catalog item `cat-math-quad-0042`.
 
@@ -36,11 +36,11 @@ Expected containers for P1 once the answer card is inspected (before any correct
 | `5(4)` answer | response position | B, `5(4)` | p4 verified crop `(4)` | `sid-b5-4-r1` | `qb5.4.r1` |
 | Section B `6.` | question | B, `6` | p2 and p3 (continuation) | `sid-b6` | `qb6` |
 | `6(1)` | subpart | B, `6(1)` | p2 | `sid-b6-1` | `qb6.1` |
-| `6(1)` answer | response position | B, `6(1)` | p4 verified crop `6(1)` | `sid-b6-1-r1` | `qb6.1.r1` |
+| `6(1)` answer | response position | B, `6(1)` | p4 coarse region `ev-coarse-p4-6-1` (the two ruled boxes under `(1)` are read as one area in the baseline) | `sid-b6-1-r1` | `qb6.1.r1` |
 | `6(2)` | subpart | B, `6(2)` | p2 | `sid-b6-2` | `qb6.2` |
 | `6(2)` answer | response position | B, `6(2)` | p4 verified crop `6(2)` | `sid-b6-2-r1` | `qb6.2.r1` |
 
-The lower answer area under `5(3)` becomes the fifth response position of question 5 only after the verified evidence of example R-2a; until then the position `sid-b5-3-r1` carries an unresolved alignment.
+The lower answer area under `5(3)` becomes the fifth response position of question 5 only after the verified evidence of example R-2a; until then the position `sid-b5-3-r1` carries an unresolved alignment. The two ruled boxes under `6(1)` likewise remain one response position `sid-b6-1-r1` until the verified crops of example R-3 establish two independent answer areas.
 
 ## D. Repeated numbering, continuations and distant answer cards
 
@@ -50,7 +50,7 @@ The lower answer area under `5(3)` becomes the fifth response position of questi
 | **D-1 negative** A reading whose only attribute is the printed number `5` and whose cited evidence is a whole-archive page list covering p1 and p2 | Printed number `5`; page-level evidence for both p1 and p2; no section, no printed path, no region | No unique match. No question is created or changed. `unresolvedAlignment` is recorded on both competing questions `sid-a5` and `sid-b5` with reason `repeated_number`, sources listing both page descriptors and candidates `qa5` and `qb5`. Scoring-membership, mark and score changes are blocked on both questions until a reading with section or region evidence arrives or an authorized correction resolves the scope. |
 | **D-2** Continuation: the printed header `6.` on p3 continues question 6 from p2 | Section B + printed path `6` + p2 and p3 + continuation of the same statement; no new printed number and no new printed subpart | One question `sid-b6`, never a second question. The statement facts cite the p2 and p3 evidence descriptors. Subparts `6(1)` and `6(2)` and their positions are unchanged. |
 | **D-2 negative** A reading of printed `6.` on p3 that omits the section and cites only a coarse page region | Printed number `6`, p3, coarse region | Not matched; unresolved alignment with reason `continuation` and sources listing the p3 coarse region, because the reading could be the continuation header or a new item. Nothing is created. |
-| **D-3** Distant answer card: labelled answer areas on p4, the fourth page and two pages after p2 in archive order, role `answer_card` | Section B + printed labels `(1)`, `(2)`, `(3)` and `(4)` under question 5 and `(1)`, `(2)` under question 6 + p4 verified crops | Positions bind to `sid-b5-1-r1` to `sid-b5-4-r1` and `sid-b6-1-r1`, `sid-b6-2-r1`. Page distance is not a matching attribute; p4 creates no question and no subpart. |
+| **D-3** Distant answer card: labelled answer areas on p4, the fourth page and two pages after p2 in archive order, role `answer_card` | Section B + printed labels `(1)`, `(2)`, `(3)` and `(4)` under question 5 and `(1)`, `(2)` under question 6 + p4 verified crops for the labelled areas of question 5 and of `6(2)`, and the coarse region `ev-coarse-p4-6-1` for `6(1)` | Positions bind to `sid-b5-1-r1` to `sid-b5-4-r1` and `sid-b6-1-r1`, `sid-b6-2-r1`. Page distance is not a matching attribute; p4 creates no question and no subpart. |
 | **D-4** Unlabelled answer area on p4 with no visible printed label, section or verified crop | Coarse region on p4 only | Unresolved alignment with reason `distant_answer_card`, sources listing the coarse region and candidates listing the competing containers (`qb5.4.r1`, `qb6.2.r1`). No position is created; membership changes on the candidates are blocked. |
 
 | Never a matching attribute | Why |
