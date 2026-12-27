@@ -660,7 +660,7 @@ Complete capture with all pages checked, complete answer-area and evaluation cov
         "recordedAt": "2026-06-12T09:12:00Z"
       },
       "maximumScore": {
-        "value": 4,
+        "value": 2,
         "origin": "transcription",
         "status": "verified",
         "evidence": [
@@ -702,7 +702,7 @@ Complete capture with all pages checked, complete answer-area and evaluation cov
             "recordedAt": "2026-06-12T09:12:00Z"
           },
           "maximumScore": {
-            "value": 2,
+            "value": 1,
             "origin": "transcription",
             "status": "verified",
             "evidence": [
@@ -828,7 +828,7 @@ Complete capture with all pages checked, complete answer-area and evaluation cov
             "recordedAt": "2026-06-12T09:12:00Z"
           },
           "maximumScore": {
-            "value": 2,
+            "value": 1,
             "origin": "transcription",
             "status": "verified",
             "evidence": [
@@ -1066,7 +1066,7 @@ Complete capture with all pages checked, complete answer-area and evaluation cov
 
 ## 2. Partial capture
 
-A 13-page declared inventory with only two pages checked. `guidance` is explicitly `null` (no guidance package applied). `help`, `attemptCount`, `performanceTime`, `independence`, `reviewOrigin` and `markOrigin` are omitted and therefore unknown, not defaults. The second response position is pending and has a missing answer region with a coarse locator. Coverage reports gaps over the declared inventory only.
+Pages 1 and 2 were inspected; pages 3–13 remain unchecked. The inspected pages show a printed outline of four questions and six answer positions, so the body declares question containers `q2`, `q3` and `q4` and response-position containers `q2.r1`, `q3.r1`, `q4.r1` and `q4.r2` with no captured facts (`response: {}`): they are declared from inspection but not captured. Only `q1` and its first response position carry captured facts; `q1.r2` is pending with a missing answer region and a coarse locator. The other three questions and four answer positions are declared but not captured and appear as unchecked gaps; anything on the unchecked pages beyond the declared inventory is undiscovered, unknown and not counted. `guidance` is explicitly `null` (no guidance package applied). `help`, `attemptCount`, `performanceTime`, `independence`, `reviewOrigin` and `markOrigin` are omitted and therefore unknown, not defaults. Every coverage total equals the declared containers (13 pages, 4 questions, 6 answer areas, 6 evaluation units) and reports gaps over the declared inventory only.
 
 ```json
 {
@@ -1512,6 +1512,37 @@ A 13-page declared inventory with only two pages checked. `guidance` is explicit
               }
             ]
           }
+        }
+      ]
+    },
+    {
+      "ref": "q2",
+      "responsePositions": [
+        {
+          "ref": "q2.r1",
+          "response": {}
+        }
+      ]
+    },
+    {
+      "ref": "q3",
+      "responsePositions": [
+        {
+          "ref": "q3.r1",
+          "response": {}
+        }
+      ]
+    },
+    {
+      "ref": "q4",
+      "responsePositions": [
+        {
+          "ref": "q4.r1",
+          "response": {}
+        },
+        {
+          "ref": "q4.r2",
+          "response": {}
         }
       ]
     }

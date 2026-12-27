@@ -11,7 +11,7 @@ The body never contains learner, caller or actor identity supplied by a client. 
 **Authority boundaries.**
 
 - [`ExamRecords.v1.schema.json`](ExamRecords.v1.schema.json) is the structural authority for the JSON body. This prose field dictionary is the semantic authority. Where the two differ, this document states the intended meaning and the schema must be corrected before release.
-- [E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable question and response-position identity, temporary references, alignment, precedence, lineage and the field-level authority matrix. This document defines only the container shape and the independence of those containers.
+- [E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable question and response-position identity, temporary references, alignment, precedence, lineage and the field-level authority matrix. This document defines only the container shape and the independence of those containers, and reserves their future extension points under [Reserved extension points for identity and lineage](#reserved-extension-points-for-identity-and-lineage-220).
 - [E05 (#223)](https://github.com/philfanzhou/Emenda/issues/223) owns the versioned rule catalog, validation findings, coverage computation and score reconciliation. This document records that findings reference a versioned catalog and that a document records the catalog version and digest applied at its last reconciliation. It does not define a numeric rule-ID registry or the reconciliation algorithm.
 - [E07 (#225)](https://github.com/philfanzhou/Emenda/issues/225) owns merge, lossless incremental edits and confirmation enforcement. [E08 (#226)](https://github.com/philfanzhou/Emenda/issues/226) owns revision-pinned reads. [E15 (#233)](https://github.com/philfanzhou/Emenda/issues/233) owns regression fixtures.
 
@@ -42,6 +42,8 @@ Use five distinct states consistently. A missing value never silently becomes a 
 
 A recorded zero score is not missing data. A blank answer line is an explicit response state, not null. An empty `missingEvidence` array is a checked assertion that no evidence is missing; omitting the member leaves that assertion unrecorded.
 
+A coverage denominator (`total`) is never a default or an estimate: it is derived from the declared containers in the body, and nothing is counted without a container.
+
 ## Top-level field dictionary
 
 | Member | Required | Type | Meaning |
@@ -50,7 +52,7 @@ A recorded zero score is not missing data. A blank answer line is an explicit re
 | `rules` | yes | object | `version` (1–128 characters) and `digest` (lower-case SHA-256 hex) of the rule catalog applied at the last reconciliation. |
 | `guidance` | no | object or `null` | When present as an object: `name`, `version` and `digest` of the guidance or skill package applied. Omitted means guidance provenance is unknown or not recorded; `null` means explicitly none was applied. |
 | `source` | yes | object | Record context, optional separate times and the evidence descriptor list. |
-| `coverage` | yes | object | Deterministic coverage summary over the declared inventory. |
+| `coverage` | yes | object | Deterministic coverage summary over the declared inventory: the containers declared in this body. |
 | `pages` | yes | array | Declared archive pages in archive order. At least one page. |
 | `questions` | yes | array | Questions, subparts, response positions, marking, reference answers, observations and scoring containers. May be empty when no question has been captured yet. |
 | `extensions` | no | object | Namespaced extension content; never interpreted by formatVersion 1 readers. Keys must be lowercase namespaced identifiers containing a dot, for example `vendor.example`. |
@@ -95,7 +97,16 @@ Evidence descriptors are referenced by facts through their `id`. They hold archi
 
 `coverage` records four independent slices: `pages`, `questions`, `answerAreas` and `evaluation`. Each slice has `total`, `covered` and `gaps`. A gap has a `kind` from `unchecked`, `checked_blank`, `unreadable`, `inaccessible`, `missing_region`, `unavailable`, `pending_review` or `unsupported`, plus a positive `count` and optional `note`.
 
-`basis` is `declared_inventory`: without an independent inventory, coverage describes the declared inventory only and never claims completeness beyond it. Coverage is computed under the applied rule catalog; which status maps to each slice and how coverage is reconciled belong to [E05 (#223)](https://github.com/philfanzhou/Emenda/issues/223). Full page inspection may coexist with partial answer-area coverage; the four slices are never collapsed into one percentage.
+**Declared inventory.** The declared inventory is the set of containers in the body itself:
+
+- `coverage.pages.total` equals the number of entries in `pages`.
+- `coverage.questions.total` equals the number of question containers in `questions`.
+- `coverage.answerAreas.total` equals the total number of response-position containers across questions and their subparts.
+- `coverage.evaluation.total` is derivable from the declared containers and never exceeds them. The exact evaluation denominator is defined by [E05 (#223)](https://github.com/philfanzhou/Emenda/issues/223); in formatVersion 1 the number must be consistent with the body and is never invented.
+
+An item known to exist but not yet captured must still be declared as a container: a question container with no captured facts, or a response position whose `response` object carries no captured members. Nothing may be counted in a denominator without a container. A declared inventory is not a claim that no other item exists: undiscovered items stay unknown, are not counted and must not be inferred.
+
+`total` is a denominator derived from the declared containers, never a default or an estimate. `basis` is `declared_inventory` in formatVersion 1: an independent inventory would have to be declared in the body before it could be used as a denominator, and that additive change is owned by E05 (#223). Until then every total equals its declared containers, and coverage describes the declared inventory only and never claims completeness beyond it. Coverage is computed under the applied rule catalog; which status maps to each slice and how coverage is reconciled belong to E05 (#223). Full page inspection may coexist with partial answer-area coverage; the four slices are never collapsed into one percentage.
 
 ### pages
 
@@ -145,9 +156,13 @@ A blank answer line with full original credit is represented by `state = "blank_
 - `originalMarking` arrays hold marks awarded on the original paper.
 - `reviewMarking` arrays hold later review marks independently of the original marking. A later review never deletes the original mark.
 - A **mark** has required `id` and `value` (fact number; zero and negative deductions are recorded values, never defaults), and optional `maximum` (fact number), `basis` (`recorded`, `direct`, `reconstructed`, `estimated`) and `notation` (verbatim symbol or notation such as `✓` or `-1`).
-- A **shared mark** has `id`, `value`, `maximum`, `basis`, `notation` and `appliesTo`: one or more response position refs within the owning question that share the mark. One shared mark across two blanks is counted once according to the reconciliation rules of E05, not duplicated per member.
+- A **shared mark** has required `id`, `value` and `appliesTo`, and optional `maximum`, `basis` and `notation`, like a mark: `appliesTo` is one or more response position refs within the owning question that share the mark. One shared mark across two blanks is counted once according to the reconciliation rules of E05, not duplicated per member.
 - A **score group** has `id`, `members` (response position or shared mark refs within the owning question) and optional `earned`, `maximum` and `basis`. How recorded control totals, direct positions and reconstructed groups reconcile is owned by E05.
 - An **observation** has `id`, `text` (fact string) and optional `kind` (`strength`, `gap`, `error`, `note`, `other`). It is preserved independently of marks and response text.
+
+#### Reserved extension points for identity and lineage (#220)
+
+[E02 (#220)](https://github.com/philfanzhou/Emenda/issues/220) owns stable identity, alignment, precedence and lineage. Every container in formatVersion 1 is closed (`additionalProperties: false`), so this section reserves where that data will live: E02 will add optional, additive members for stable identity, predecessor and lineage links, unresolved alignment and verified external links to the question, subpart, response-position, shared-mark and score-group containers. Such additive optional members are compatible inside formatVersion 1 and require a schema update in the same change that introduces them. Until E02 lands no such member exists in formatVersion 1 and no reader may infer one. Unknown members already present in a stored snapshot are still preserved verbatim, as [Compatibility and evolution](#compatibility-and-evolution) states.
 
 ## Fact provenance envelope
 
@@ -162,15 +177,15 @@ Every recorded fact is a JSON object carrying its value and provenance bound to 
 | `recordedBy` | yes | Service-supplied actor reference `{role, ref}`. `role` is `service`, `teacher`, `learner` or `agent`; `ref` is an opaque service-issued reference. Never accepted from a client payload. |
 | `recordedAt` | yes | ISO 8601 date-time supplied by the service. |
 | `note` | no | Short note up to 2,000 characters. Never replaces structured value or evidence. |
-| `supersedes` | conditional | Required when `origin` is `correction`. Object with `path` (RFC 6901 JSON Pointer beginning with `/` to the superseded fact in the preceding stored snapshot), `evidence` (non-empty refs justifying the supersession), optional `previousValue` and optional `note`. |
+| `supersedes` | conditional | Required when `origin` is `correction`. Object with `path` (RFC 6901 JSON Pointer beginning with `/` to the superseded fact in the preceding stored snapshot), `evidence` (non-empty refs justifying the supersession), optional `previousValue` (never `null`) and optional `note`. |
 
 ### Origins kept distinct
 
 | `origin` | Meaning | Typical example |
 | --- | --- | --- |
-| `original_evidence` | Fact supplied directly by archived evidence or an authoritative service-held source record without agent interpretation. | Archived page digest, recorded exam date, service persistence time. |
+| `original_evidence` | Fact supplied directly by archived evidence or an authoritative service-held source record without agent interpretation. | Recorded stage, review origin, mark origin and score status taken from the authoritative archive record; recorded mark basis. |
 | `transcription` | Reading or transcription of page content by a human or agent. | Response text, printed number, handwritten notation read from an image. |
-| `derivation` | Deterministic computation from other recorded facts under a rule catalog version. | Normalized text, derived coverage, section total reconciliation. |
+| `derivation` | Deterministic computation from other recorded facts under a rule catalog version. | Normalized text, reconstructed score-group earned and maximum values, section total reconciliation. |
 | `review` | Judgment produced by a review workflow or review scope. | Later review mark or reviewed uncertainty. |
 | `human_confirmation` | Explicit confirmation of a specific fact by an authorized human, bound to actor, time and evidence. | Teacher confirms an ambiguous handwritten answer reading. |
 | `correction` | Explicit superseding fact that replaces an earlier fact through `supersedes`. | Authorized correction of a mistranscribed final answer. |
