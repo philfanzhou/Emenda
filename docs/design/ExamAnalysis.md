@@ -136,3 +136,17 @@ For legacy papers, inventory existing records and match originals, comments and 
 ## Publication implementation v1
 
 The [private report routes](../Integration/ExamAnalysisProvider.md#private-portal-report-api-v1) use a repeatable read for preview and historical reads. Publication locks the archived exam and linked corrections, checks the current draft, predecessor and source digest, resolves the saved Markdown again and commits a single immutable snapshot with the pointer. A new publication requires a new draft revision. The current profile is `exam-analysis-v1`. It freezes page identity, media metadata, approved mark fields, scores and confirmed corrections. Original image attachment IDs resolve within that paper. Scope, confirmed status, original hashes and retained question image references are checked again on reads. A withdrawn source hides affected history. A changed score, answer or annotation leaves a stale indicator on the retained revision. The service requires completed review evidence even when there are zero confirmed mistakes.
+
+## Shared consistency checks
+
+The provider and portal preview share `ReportChecks`. Preview exposes ready and issues with severity, location and suggested recovery. Drafts can be retained for repair. Publication repeats the checks against locked current evidence. Invalid bounds or contradictory recorded and derived totals block publication. The check compares earned and possible totals independently only when both components of that dimension are recorded. Missing values generate warnings. Pending review prevents publication while preserving the draft. A completed zero-error result needs no fabricated correction.
+
+A report may include an optional structured estimate on a separate line.
+
+```markdown
+::recovery{item="11111111-1111-4111-8111-111111111111" part="4.2" loss=2 gain=1}
+```
+
+Use a confirmed item UUID on this exam and a positive numeric path from the marking scheme. Use a leading section number when numbering repeats. Supply positive decimal marks with up to two fractional digits. Each item may be credited once. A whole question overlaps all of its descendants. Paths 4.1 and 4.10 are siblings. Allocated losses must fit the recorded total loss and each gain must fit its allocation. Without a known total and maximum, describe a possible habit qualitatively. The rendered sentence explicitly distinguishes the conditional estimate from the recorded result. The author supplies the proposed allocation. A reviewer must verify it against the marking scheme. No text inference, score write or fixed chapter layout is involved.
+
+Use the [editorial review rubric](ExamAnalysisRubric.md) after the automatic checks. The learner projection omits private review warnings and item-level diagnostic metadata.

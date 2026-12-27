@@ -16,10 +16,12 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
     internal sealed record Node(string Kind, int Line, string? Text = null, string? Target = null,
         int? Level = null, Node[]? Children = null, object? Value = null);
 
-    internal sealed class Invalid(string code, int line, int column) : Exception(code)
+    internal sealed class Invalid(string code, int line, int column, int? page = null, Guid? itemId = null) : Exception(code)
     {
         public int Line { get; } = line;
         public int Column { get; } = column;
+        public int? Page { get; } = page;
+        public Guid? ItemId { get; } = itemId;
     }
 
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder { MaximumNestingDepth = 32 }
@@ -37,6 +39,7 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
     private sealed class Reader(ReportEvidence source, string body)
     {
         private readonly Dictionary<string, int> headings = new(StringComparer.Ordinal);
+        private readonly ReportChecks.Recovery recovery = new(source);
         private int count;
         private long evidenceCharacters;
 
@@ -152,6 +155,11 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
         {
             var line = token.Line + 1;
             var confirmed = source.Items.Where(i => i.Owner == source.Owner && i.Confirmed);
+            if (text.StartsWith("::recovery", StringComparison.Ordinal))
+            {
+                Count(token);
+                return recovery.Resolve(text, line, token.Column + 1);
+            }
             switch (text)
             {
                 case "::exam-info": return new("exam-info", line, Value: new { source.Title, source.Date, source.Owner.Subject });
@@ -175,13 +183,15 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
                 var original = source.Pages.ElementAtOrDefault(position - 1);
                 var kind = page.Groups[1].Value;
                 if (original == null || original.Owner != source.Owner || !original.Available ||
-                    (kind == "annotated-page" && !original.MarksAvailable)) throw Error(token, "missing_exam_page");
+                    (kind == "annotated-page" && !original.MarksAvailable))
+                    throw new Invalid("missing_exam_page", line, token.Column + 1, page: position);
                 return new(kind, line, Target: original.Id.ToString("D"), Value: position);
             }
             var mistake = Regex.Match(text, "\\A::mistake\\{id=\"([a-fA-F0-9-]{36})\"\\}\\z");
             if (mistake.Success && Guid.TryParseExact(mistake.Groups[1].Value, "D", out var id))
             {
-                var item = confirmed.SingleOrDefault(i => i.Id == id) ?? throw Error(token, "missing_confirmed_mistake");
+                var item = confirmed.SingleOrDefault(i => i.Id == id)
+                    ?? throw new Invalid("missing_confirmed_mistake", line, token.Column + 1, itemId: id);
                 return new("mistake", line, Target: id.ToString("D"), Value: Correction(item, token));
             }
             throw Error(token, "invalid_directive");

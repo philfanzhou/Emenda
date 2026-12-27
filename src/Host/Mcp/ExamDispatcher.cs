@@ -105,7 +105,7 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
         catch (ReportDocument.Invalid ex)
         {
             return Result(new { success = false, requestId = call.Request, errorCode = ex.Message, status = 422,
-                issues = new[] { ExamReportHandler.Issue(ex.Message, ex.Line, ex.Column) } });
+                issues = new[] { ExamReportHandler.Issue(ex.Message, ex.Line, ex.Column, page: ex.Page, itemId: ex.ItemId) } });
         }
         catch (ExtractionException ex) when (ex.Status != 403)
         {

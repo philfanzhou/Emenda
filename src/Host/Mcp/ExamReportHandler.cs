@@ -25,10 +25,11 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
     private sealed record Validate(int ExpectedRevision, string? Fingerprint = null);
     private sealed record Publish(int ExpectedRevision, int? ExpectedPublished, string Fingerprint);
 
-    internal static object Issue(string code, int? line = null, int? column = null, int? currentRevision = null) =>
+    internal static object Issue(string code, int? line = null, int? column = null, int? currentRevision = null,
+        int? page = null, Guid? itemId = null) =>
         new
         {
-            code, severity = "error", location = new { field = line.HasValue ? "body" : "report", line, column },
+            code, severity = "error", location = new { field = line.HasValue ? "body" : "report", line, column, page, itemId },
             currentRevision, recovery = code switch
             {
                 "report_revision_changed" or "report_patch_conflict" or "base_version_changed" =>
@@ -36,6 +37,10 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
                 "report_sources_changed" or "report_publication_changed" =>
                     "Reload the current inventory and validate the draft again before publishing.",
                 "report_review_incomplete" => "Inspect remaining review decisions for this paper.",
+                "duplicate_loss_credit" => "Keep one allocation per item and use disjoint numbered subparts.",
+                "invalid_recovery" or "recovery_exceeds_loss" or "recovery_bound_unknown" =>
+                    "Check the rubric, allocated losses and earned total before estimating a conditional gain.",
+                "score_out_of_bounds" or "verified_total_conflict" => "Reconcile the recorded score and section totals.",
                 "missing_exam_page" or "missing_confirmed_mistake" or "missing_or_invalid_asset" or
                     "report_evidence_removed" or "report_original_unavailable" =>
                     "Refresh the authorized page and confirmed-item inventory and repair the reference.",
@@ -107,8 +112,13 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
                 var saved = await drafts.SaveDraftAsync(access, new(edit.ExpectedRevision, call.Request,
                     edit.FormatVersion, body, edit.Reason), ct);
                 List<object> issues = [];
-                try { (await sources.ReadAsync(scope, false, ct)).Resolve(body, scope); }
-                catch (ReportDocument.Invalid e) { issues.Add(Issue(e.Message, e.Line, e.Column)); }
+                try
+                {
+                    var source = await sources.ReadAsync(scope, false, ct);
+                    issues.AddRange(ReportChecks.Assess(source).Issues);
+                    source.Resolve(body, scope);
+                }
+                catch (ReportDocument.Invalid e) { issues.Add(Issue(e.Message, e.Line, e.Column, page: e.Page, itemId: e.ItemId)); }
                 catch (ExtractionException e) when (e.Status == 409) { issues.Add(Issue(e.Code)); }
                 return new { revision = saved.Number, saved.Digest, saved.FormatVersion, issues };
             }
@@ -120,10 +130,8 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
                     throw new ExamReportStore.Conflict("report_revision_changed", preview.Revision);
                 if (input.Fingerprint != null && input.Fingerprint != preview.Fingerprint)
                     throw new ExamReportStore.Conflict("report_sources_changed", preview.Revision);
-                var snapshot = preview.Sources;
-                var ready = snapshot.Pending == 0 && (snapshot.ReviewedCount != null || snapshot.Corrections.Length > 0);
                 return new { preview.Revision, preview.Published, preview.Fingerprint, preview.Profile,
-                    ready, issues = ready ? Array.Empty<object>() : [Issue("report_review_incomplete")] };
+                    preview.Ready, preview.Issues };
             }
             case "publish_exam_report":
             {

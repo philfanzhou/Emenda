@@ -15,6 +15,11 @@ internal sealed class ReportSources(MistakeDbContext db)
     internal sealed record Snapshot(string? Title, DateOnly? Date, int Subject, ReportEvidence.Score Score, Guid ScoreToken,
         Original[] Originals, Correction[] Corrections, int? ReviewedCount, int Pending, string ReviewVersion)
     {
+        // Validation context is live editor data. Keep it out of published snapshots and content hashes.
+        internal ReportChecks.Finding[] ScoreFindings { get; init; } = [];
+        internal Guid[] PendingItems { get; init; } = [];
+        internal Guid[] AmbiguousItems { get; init; } = [];
+
         public string Fingerprint() => Hash(this);
 
         public object Visible() => new
@@ -106,11 +111,26 @@ internal sealed class ReportSources(MistakeDbContext db)
         var split = paper.A.HasValue || paper.MaxA.HasValue || paper.B.HasValue || paper.MaxB.HasValue;
         var score = new ReportEvidence.Score(split ? paper.A + paper.B : paper.Score,
             split ? paper.MaxA + paper.MaxB : paper.Max, paper.A, paper.MaxA, paper.B, paper.MaxB);
+        var pending = rows.Where(r => r.ReviewStatus is (int)ReviewStatus.PendingReview or (int)ReviewStatus.Unspecified)
+            .Select(r => r.Id).ToArray();
+        var uncertain = pending.Length == 0 ? [] : await db.Database.SqlQuery<Guid>($"""
+            SELECT DISTINCT q.item_id AS "Value"
+            FROM student_exam e JOIN extraction_job j ON e.analysis_job=j.id AND j.student_id=e.student_id
+            JOIN extraction_revision v ON v.job_id=j.id AND v.version=j.version
+            JOIN extraction_question q ON q.job_id=j.id AND q.active
+            JOIN LATERAL jsonb_array_elements(v.snapshot_json->'questions') AS a(question) ON
+                a.question->>'itemId'=q.item_id::text AND a.question->'question'->>'outcome'='unknown'
+            WHERE e.student_id={scope.Student} AND e.id={scope.Exam} AND e.subject={scope.Subject}
+                AND j.caller={"caller:" + scope.Caller} AND q.item_id=ANY({pending})
+            """).ToArrayAsync(ct);
         return new Snapshot(paper.Title, paper.Date, scope.Subject, score, paper.Token, originals, items, paper.Reviewed,
-            rows.Count(r => r.ReviewStatus is (int)ReviewStatus.PendingReview or (int)ReviewStatus.Unspecified)
-                + (paper.Uncertain ?? 0),
+            pending.Length + (paper.Uncertain ?? 0),
             Hash(new { paper.AnalysisVersion, paper.Incorrect, paper.Uncertain,
-                items = rows.Select(i => new { i.Id, i.ReviewStatus, i.UpdatedAt, i.ReviewedAt, i.Content }) }));
+                items = rows.Select(i => new { i.Id, i.ReviewStatus, i.UpdatedAt, i.ReviewedAt, i.Content }) }))
+        {
+            ScoreFindings = ReportChecks.Scores(score with { Earned = paper.Score, Maximum = paper.Max }),
+            PendingItems = pending, AmbiguousItems = uncertain
+        };
     }
 
     // Annotation validation permits extra fields for forward compatibility. Never copy them to a learner.

@@ -53,7 +53,8 @@ public static partial class ExtractionEndpoints
             }
             catch (ReportDocument.Invalid error)
             {
-                return Results.Json(new { success = false, errorCode = error.Message, error.Line, error.Column }, statusCode: 422);
+                return Results.Json(new { success = false, errorCode = error.Message, error.Line, error.Column,
+                    error.Page, error.ItemId }, statusCode: 422);
             }
             finally { db.CallerScope = caller; }
         });
