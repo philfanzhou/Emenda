@@ -18,6 +18,9 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
     internal sealed record Published(Entry Publication, ReportDocument Document, ReportSources.Snapshot Sources,
         string Profile, string Digest)
     {
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal string? Markdown { get; init; }
+
         internal object Visible() => new { Publication, Document, Sources = Sources.Visible(), Profile, Digest };
     }
 
@@ -50,7 +53,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
         ExamReportStore.RequireEditor(access);
         if (input.RequestKey == Guid.Empty || input.ExpectedRevision < 1 || input.ExpectedPublished is < 1 ||
             input.Fingerprint is not { Length: 64 }) throw new ExtractionException("invalid_publication");
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
         var scope = Scope(access);
         var source = await sources.ReadAsync(scope, true, ct);
         var draft = await drafts.ReadDraftAsync(access, null, ct) ?? throw new ExtractionException("report_not_found", 404);
@@ -67,7 +70,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
                 prior.Fingerprint != input.Fingerprint || prior.Actor != access.Actor || prior.Caller != scope.Caller ||
                 prior.Subject != scope.Subject) throw new Conflict("report_request_key_reused", draft.Number);
             if (!source.Retains(Decode(prior).Sources)) throw new ExtractionException("report_evidence_removed", 409);
-            await tx.CommitAsync(ct);
+            if (tx != null) await tx.CommitAsync(ct);
             return new(prior.Revision, prior.PublishedAt, prior.Fingerprint);
         }
         if (draft.Number != input.ExpectedRevision) throw new Conflict("report_revision_changed", draft.Number);
@@ -95,7 +98,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
         var time = await db.Database.SqlQuery<DateTime>($"""
             SELECT published_at AS "Value" FROM exam_publication WHERE report_id={draft.ReportId} AND revision={draft.Number}
             """).SingleAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return new(draft.Number, time, input.Fingerprint);
     }
 
@@ -114,7 +117,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
             ORDER BY p.revision DESC
             """);
 
-    internal async Task<Published> ReadAsync(Access access, int? revision, CancellationToken ct)
+    internal async Task<Published> ReadAsync(Access access, int? revision, CancellationToken ct, bool includeMarkdown = false)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var source = await sources.ReadAsync(Scope(access), false, ct);
@@ -122,9 +125,18 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
             ?? throw new ExtractionException("report_not_found", 404);
         var frozen = Decode(row);
         if (!source.Retains(frozen.Sources)) throw new ExtractionException("report_evidence_removed", 409);
+        string? body = null;
+        if (includeMarkdown)
+        {
+            body = await db.Database.SqlQuery<string>($"""
+                SELECT r.body AS "Value" FROM exam_report h JOIN exam_report_revision r ON h.id=r.report_id
+                WHERE h.student_id={access.Student} AND h.exam_id={access.Exam} AND r.subject={access.Subject}
+                  AND r.revision={row.Revision} AND r.digest={frozen.Digest}
+                """).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("report_unavailable", 409);
+        }
         await tx.CommitAsync(ct);
         return new(new(row.Revision, row.PublishedAt, row.Fingerprint != source.Fingerprint()),
-            frozen.Document, frozen.Sources, frozen.Profile, frozen.Digest);
+            frozen.Document, frozen.Sources, frozen.Profile, frozen.Digest) { Markdown = body };
     }
 
     internal async Task<List<Entry>> HistoryAsync(Access access, CancellationToken ct)

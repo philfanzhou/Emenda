@@ -115,3 +115,20 @@ Review has two independent gates. Ruoyu must sign the exact operation for the cu
 2. Use `review_exam_mistake` for exactly one selection. Supply `{"scope":"selected","expectedVersion":1,"decisionType":"confirm","pairs":[{"questionId":"<uuid>","itemId":"<uuid>","pictureSha256":"<digest>"}]}`. To return an item choose reject and supply reason (1–500 characters). Ambiguous answers, unresolved supplements and incomplete evidence stay pending.
 3. For explicit batch approval use `confirm_exam_mistakes` with the same structure, confirm only, and up to 100 distinct pairs. All selected mappings and image bytes must pass preflight. A chunk commits up to limit eligible decisions (default 10, range 1–20) and its receipt atomically. The result lists per-pair outcomes, completed item IDs, remaining pending count and whether the task closed. The last decision preserves the paper, counts and confirmed items.
 4. After interruption replay the identical request or check its receipt. Re-read the current version and remaining pairs. Send only outstanding approvals in a new request, excluding completed and ambiguous items. If a version, mapping or digest differs, inspect the replacement before requesting a new decision. Never carry approval to an unseen replacement. A missing picture blocks the chunk. Restore verified evidence before retrying.
+
+## Report actions
+
+Use the evidence owner as the gateway caller (`Emenda:Mcp:ExamCaller` must match `Emenda:ExamReports:EvidenceCaller`). The signed action is checked independently on every call. The report adapter and portal share the draft store and immutable publication service.
+
+| Action | Decoded payload | Result |
+| --- | --- | --- |
+| get_exam_report | Optional revision | Published Markdown, version, digest, freshness and published page and confirmed-item handles |
+| get_exam_report_draft | Optional revision | Authorized draft body, reason, revision, digest and current inventory handles |
+| save_exam_report | expectedRevision 0, formatVersion 1, body and reason | First private revision and findings |
+| update_exam_report | Positive expectedRevision, formatVersion 1, reason and either body or replace | New complete private revision and findings |
+| validate_exam_analysis | expectedRevision and optional fingerprint | Saved draft validation, current publication pointer, readiness, findings and source fingerprint |
+| publish_exam_report | expectedRevision, expectedPublished (null before the first publication) and fingerprint | Immutable published revision, timestamp and fingerprint |
+
+Use `{"replace":{"before":"old paragraph","after":"revised paragraph"}}` as the replacement member of an edit. The anchor must appear exactly once in the expected revision. Preserve the original line endings. For staged writes set baseVersion to the decimal expected revision as a string. A request receipt and the complete draft or publication commit atomically. See [transport recovery](#private-submission-transport).
+
+Drafts may have unresolved references. Correct findings using their code, severity, field, line, column and recovery guidance. Re-read the current draft after a conflict and explicitly reapply intended changes. Only publication makes the new version visible to learners. Publication checks the same domain rules even when the client omitted validation. Resource handles always require fresh permissions for the corresponding read.

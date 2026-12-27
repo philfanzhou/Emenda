@@ -4,6 +4,7 @@ using Emenda.Database;
 using Emenda.Database.Repositories;
 using Emenda.Domain.Services;
 using Emenda.Host.Mcp;
+using Emenda.Host.Services.Reports;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Images;
 using Emenda.Service.Intake;
@@ -63,7 +64,8 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         var service = Service();
         var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
         var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service),
-            new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config)]);
+            new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config),
+            new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config)]);
         var input = new CallToolRequestParams
         {
             Name = operation, Arguments = new Dictionary<string, JsonElement>
