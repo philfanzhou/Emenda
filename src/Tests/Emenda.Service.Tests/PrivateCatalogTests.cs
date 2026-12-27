@@ -63,6 +63,66 @@ public sealed class PrivateCatalogTests : IDisposable
             TransportMode = HttpTransportMode.StreamableHttp
         }, http), cancellationToken: ct);
 
+    private sealed class Example : IExamHandler
+    {
+        public IReadOnlyCollection<string> Operations => ["list_exams"];
+        public Task<object> ExecuteAsync(ExamDelegation call, JsonElement payload, CancellationToken ct) =>
+            Task.FromResult<object>(new { count = 0 });
+    }
+
+    [Fact]
+    public async Task OnlyExactSignedCallsReachRegisteredOperationsAsync()
+    {
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<IExamHandler>(services);
+            services.AddScoped<IExamHandler, Example>();
+        }));
+        var settings = host.Services.GetRequiredService<IConfiguration>();
+        foreach (var pair in factory.Services.GetRequiredService<IConfiguration>()
+            .GetSection(PortalStudentAssertion.ConfigurationSection + ":0").GetChildren()) settings[pair.Path] = pair.Value;
+        settings["Emenda:Mcp:ExamOperations"] = "true";
+        settings["Emenda:Mcp:ExamCaller"] = StandaloneWebApplicationFactory.CallerName;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var http = host.CreateClient();
+        using var discovery = Agent("tools/list");
+        foreach (var h in discovery.DefaultRequestHeaders) http.DefaultRequestHeaders.Add(h.Key, h.Value);
+        await using var catalog = await ConnectAsync(http, ct);
+        var tools = await catalog.ListToolsAsync(cancellationToken: ct);
+        Assert.Equal(5, tools.Count);
+        Assert.Contains(tools, t => t.Name == "list_exams");
+        var id = Guid.NewGuid();
+        var hash = ExamDelegation.Hash("{}"u8);
+        var delegation = $"v1.{Guid.NewGuid():D}.{Guid.NewGuid():D}.{Guid.Empty:D}.2.{id:D}.{Guid.NewGuid():D}.{hash}";
+        using var signed = Agent("list_exams", c =>
+        {
+            c["purpose"] = "mcp-exam:list_exams:" + delegation;
+            c["sub"] = Guid.NewGuid().ToString();
+        });
+        using var agent = host.CreateClient();
+        foreach (var h in signed.DefaultRequestHeaders) agent.DefaultRequestHeaders.Add(h.Key, h.Value);
+        agent.DefaultRequestHeaders.Add(ExamDelegation.Header, delegation);
+        await using var client = await ConnectAsync(agent, ct);
+        var args = new Dictionary<string, object?> { ["requestId"] = id, ["subject"] = 2, ["payload"] = "{}" };
+        Assert.False((await client.CallToolAsync("list_exams", args, cancellationToken: ct)).IsError is true);
+        Assert.True((await client.CallToolAsync("get_exam", args, cancellationToken: ct)).IsError);
+        args["payload"] = "{ }";
+        Assert.True((await client.CallToolAsync("list_exams", args, cancellationToken: ct)).IsError);
+        agent.DefaultRequestHeaders.Remove(ExamDelegation.Header);
+        agent.DefaultRequestHeaders.Add(ExamDelegation.Header, delegation.Replace(".2.", ".3."));
+        using var rejected = await agent.PostAsJsonAsync("/api/mcp", new { }, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+    }
+
+    [Fact]
+    public void ReassembledDataCannotInjectIdentityOrAmbiguousKeys()
+    {
+        Assert.Throws<Emenda.Service.Intake.ExtractionException>(() =>
+            ExamTransport.Parse("""{"entries":[{"ActorId":"me"}]}"""u8.ToArray()));
+        Assert.ThrowsAny<JsonException>(() => ExamTransport.Parse("""{"x":1,"x":2}"""u8.ToArray()));
+    }
+
     [Fact]
     public async Task PackagedFilesMatchScopedResourcesByteForByteAsync()
     {

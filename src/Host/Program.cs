@@ -46,6 +46,8 @@ var mcp = builder.Services.AddMcpServer()
     .WithTools<MistakeTools>();
 if (gatewayOnly)
 {
+    builder.Services.AddScoped<ExamDispatcher>();
+    builder.Services.AddHostedService<ExamUploadCleanup>();
     builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
     mcp.WithPrivateCatalog();
 }

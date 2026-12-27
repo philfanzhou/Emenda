@@ -71,3 +71,16 @@ Use `/api/exam-reports/{student:guid}/{exam:guid}/{subject:int}` and the suffix 
 | GET `/history` | Both | Authorized retained revisions in descending order with publication time and freshness. |
 
 Handle 403 for denied access, 404 for a missing paper or revision, 409 for stale versions, removed evidence or pending review, 413 for oversize input, 422 for diagnostics with line and column and 503 for unavailable storage. A revision conflict supplies currentRevision. Preserve unsaved text and fetch a new preview before requesting a new publication. Treat an absent version header on a success as incompatible.
+
+## Private submission transport
+
+Use gateway-only mode, `Emenda:Mcp:ExamOperations=true` and `Emenda:Mcp:ExamCaller` set to the trusted product caller. The default is off. Discovery advertises registered handlers only. Each invocation including retries requires a fresh gateway check and the signed purpose `mcp-exam:<operation>:<delegation>`. The delegation joins v1, grant, actor, exam (zero for listing), subject, request, invocation and lower-case SHA-256 of the UTF-8 payload with dots. It travels in `X-Emenda-Mcp-Delegation`. Use UUIDs in D format. The gateway supplies identities. A legacy read assertion can access only the original four tools.
+
+Send the same examId and requestId across the entire logical write. The payload is a JSON object encoded as a string (48,000 characters at most). Keep encoded arguments under 60,000 bytes and the complete message within 64 KiB. Small writes can send the domain object directly. For handlers with staging, encode the complete domain object as UTF-8 once. The examples below show decoded payloads.
+
+1. `{"stage":"begin","baseVersion":"1","length":30000,"sha256":"<whole>"}` allocates a session for up to 4 MiB. Use the operation's current version. Up to eight active sessions per paper are allowed.
+2. `{"stage":"part","part":0,"data":"<base64>","sha256":"<part>"}` sends 24,576 raw bytes except for the shorter final part. Use zero-based indices in any order. Hash raw bytes. Each digest is 64 lower-case hex characters.
+3. `{"stage":"commit","sha256":"<whole>"}` rechecks the version, complete digest, byte length and scope. The mutation, compact receipt and part deletion commit together.
+4. After a timeout, submit `{"stage":"receipt","sha256":"<whole>"}` with the original identity and operation, or repeat the identical write. A pending result permits resending identical parts. A committed result returns the original receipt. Never switch request IDs to work around an ambiguous result.
+
+Treat denied access as terminal. For 409 parts_missing resend absent parts. For request_conflict, part_conflict, digest_mismatch or base_version_changed inspect the original input and reload current state before preparing a new submission. A 429 means the active upload limit was reached. Unfinished sessions expire after 30 minutes and a five-minute sweep removes them while the adapter runs. An expired upload returns 410 before cleanup and 404 afterwards. Verify current state and scope before restarting. Completed receipts survive the sweep and remain scoped to the same caller, actor, grant, learner, exam, subject, operation, request and content digest until the exam is deleted.

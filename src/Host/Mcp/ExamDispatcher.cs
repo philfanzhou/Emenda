@@ -1,0 +1,81 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Emenda.Database;
+using Emenda.Service.Intake;
+using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol.Protocol;
+
+namespace Emenda.Host.Mcp;
+
+internal interface IExamHandler
+{
+    IReadOnlyCollection<string> Operations { get; }
+    Task<string?> BaseVersionAsync(ExamDelegation call, CancellationToken ct) => Task.FromResult<string?>(null);
+    Task<object> ExecuteAsync(ExamDelegation call, JsonElement payload, CancellationToken ct);
+}
+
+internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config, IEnumerable<IExamHandler> handlers)
+{
+    private static readonly Dictionary<string, JsonElement> Policies = Load();
+    private static Dictionary<string, JsonElement> Load()
+    {
+        using var stream = typeof(ExamDispatcher).Assembly.GetManifestResourceStream("Emenda.Mcp.Exam.v1")
+            ?? throw new InvalidOperationException("Missing private exam contract.");
+        using var descriptor = JsonDocument.Parse(stream);
+        return descriptor.RootElement.GetProperty("operations").EnumerateArray()
+            .ToDictionary(op => op.GetProperty("name").GetString()!, op => op.Clone(), StringComparer.Ordinal);
+    }
+
+    internal static bool Enabled(IConfiguration config, string caller) =>
+        config.GetValue<bool>("Emenda:Mcp:ExamOperations") && !string.IsNullOrWhiteSpace(caller) &&
+        caller == config["Emenda:Mcp:ExamCaller"];
+    internal static bool Known(string operation) => Policies.ContainsKey(operation);
+
+    internal void Describe(string caller, List<Tool> tools, JsonObject descriptor)
+    {
+        if (!Enabled(config, caller)) return;
+        foreach (var name in handlers.SelectMany(h => h.Operations).Order(StringComparer.Ordinal))
+        {
+            var policy = Policies[name];
+            tools.Add(new Tool { Name = name, InputSchema = policy.GetProperty("inputSchema") });
+            descriptor["operations"]!.AsArray().Add(JsonObject.Create(policy));
+        }
+    }
+
+    private static CallToolResult Result(object value) => new()
+    {
+        Content = [new TextContentBlock { Text = JsonSerializer.Serialize(value, JsonSerializerOptions.Web) }]
+    };
+
+    internal async Task<CallToolResult> InvokeAsync(ExamDelegation call, CallToolRequestParams input, CancellationToken ct)
+    {
+        try
+        {
+            if (call.Operation != input.Name || !Enabled(config, call.Caller) || call.Caller != db.CallerScope ||
+                !Policies.TryGetValue(call.Operation, out var policy) ||
+                handlers.SingleOrDefault(h => h.Operations.Contains(call.Operation)) is not { } handler)
+                throw new ExtractionException("invalid_delegation", 403);
+            var bytes = call.VerifyArguments(input.Arguments);
+            var payload = ExamTransport.Parse(bytes);
+            if (policy.GetProperty("effect").ValueEquals("write"))
+            {
+                var response = await new ExamTransport(db, config).WriteAsync(call, payload, bytes.Length, handler, ct);
+                return Result(response);
+            }
+            if (call.Exam != Guid.Empty && !await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM student_exam
+                WHERE student_id={call.Student} AND id={call.Exam} AND subject={call.Subject}
+                """).AnyAsync(ct)) throw new ExtractionException("exam_not_found", 404);
+            return Result(new { success = true, requestId = call.Request, data = await handler.ExecuteAsync(call, payload, ct) });
+        }
+        catch (ExtractionException ex) when (ex.Status != 403)
+        {
+            return Result(new { success = false, requestId = call.Request, errorCode = ex.Code, status = ex.Status });
+        }
+        catch (JsonException) { return Result(new { success = false, errorCode = "invalid_payload", status = 400 }); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = "Exam operation unavailable." }] };
+        }
+    }
+}

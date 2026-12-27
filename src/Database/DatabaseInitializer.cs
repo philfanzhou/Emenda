@@ -68,6 +68,7 @@ public static partial class DatabaseInitializer
         ExamReports.MigrationId,
         ExamPublications.MigrationId,
         ImageReconciliation.MigrationId,
+        ExamOperations.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -438,6 +439,7 @@ public static partial class DatabaseInitializer
         if (version >= 43) expectedTables.Add("student_exam_annotation");
         if (version >= 45) expectedTables.UnionWith(["exam_report", "exam_report_revision"]);
         if (version >= 47) expectedTables.Add("image_reconciliation");
+        if (version >= 48) expectedTables.UnionWith(["exam_operation", "exam_operation_part"]);
         if (version >= 46) expectedTables.Add("exam_publication");
         if (version >= 42) expectedTables.UnionWith(["archive_page_use", "archive_page_cursor"]);
         if (version >= 41) expectedTables.Add("student_worksheet");
@@ -481,6 +483,7 @@ public static partial class DatabaseInitializer
         if (version >= 34) expectedColumns.Add("extraction_deletion|final_removal|jsonb|Y");
         if (version >= 45) expectedColumns.UnionWith(ExamReports.Columns);
         if (version >= 47) expectedColumns.UnionWith(ImageReconciliation.Columns);
+        if (version >= 48) expectedColumns.UnionWith(ExamOperations.Columns);
         if (version >= 46) expectedColumns.UnionWith(ExamPublications.Columns);
         if (version >= 44) expectedColumns.UnionWith([
             "student_exam|score_a|numeric|Y", "student_exam|max_score_a|numeric|Y",
@@ -606,6 +609,11 @@ public static partial class DatabaseInitializer
         if (schema.Deletion) expectedIndexes.UnionWith(ExtractionDeletionSchema.Indexes);
         if (version >= 45) expectedIndexes.UnionWith(ExamReports.Indexes);
         if (version >= 47) expectedIndexes.Add("image_reconciliation_pkey|image_reconciliation|id|U");
+        if (version >= 48) expectedIndexes.UnionWith([
+            "exam_operation_pkey|exam_operation|caller,request_id|U",
+            "exam_operation_expiry_idx|exam_operation|expires_at|N",
+            "exam_operation_exam_idx|exam_operation|student_id,exam_id|N",
+            "exam_operation_part_pkey|exam_operation_part|caller,request_id,part_no|U"]);
         if (version >= 46) expectedIndexes.UnionWith([
             "exam_publication_pkey|exam_publication|report_id,revision|U",
             "exam_publication_request_idx|exam_publication|report_id,request_key|U"]);
@@ -680,6 +688,11 @@ public static partial class DatabaseInitializer
         if (schema.Deletion) expectedConstraints.Add("PK_extraction_deletion|p|job_id|-|-|-|V");
         if (version >= 45) expectedConstraints.UnionWith(ExamReports.Constraints);
         if (version >= 47) expectedConstraints.Add("image_reconciliation_pkey|p|id|-|-|-|V");
+        if (version >= 48) expectedConstraints.UnionWith([
+            "exam_operation_pkey|p|caller,request_id|-|-|-|V",
+            "exam_operation_part_pkey|p|caller,request_id,part_no|-|-|-|V",
+            "exam_operation_exam_fk|f|student_id,exam_id|student_exam|student_id,id|c|V",
+            "exam_operation_part_fk|f|caller,request_id|exam_operation|caller,request_id|c|V"]);
         if (version >= 46) expectedConstraints.UnionWith([
             "exam_publication_pkey|p|report_id,revision|-|-|-|V",
             "exam_publication_revision_fk|f|report_id,revision|exam_report_revision|report_id,revision|c|V"]);
