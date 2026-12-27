@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Emenda.Database;
+using Emenda.Database.Entities;
+using Emenda.Domain.Models;
 using Emenda.Host.Mcp;
 using Emenda.Host.Security;
 using Microsoft.Extensions.Configuration;
@@ -100,6 +103,30 @@ public sealed class PrivateCatalogTests : IDisposable
         Assert.True((await client.CallToolAsync("save_exam_score", cancellationToken: ct)).IsError);
         if (operation != null)
             Assert.True((await client.CallToolAsync("list_mistakes", cancellationToken: ct)).IsError);
+    }
+
+    [Fact]
+    public async Task SignedReadCannotSelectAnotherLearnersItemAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();
+        var item = new MistakeItemEntity
+        {
+            StudentId = "another-student", SourceCaller = StandaloneWebApplicationFactory.CallerName,
+            SourceUploadId = "test", Subject = 2, Grade = 5, ReviewStatus = (int)ReviewStatus.Confirmed,
+            Content = """{"statement":"fixture-only"}"""
+        };
+        db.MistakeItems.Add(item);
+        await db.SaveChangesAsync(ct);
+        var args = new Dictionary<string, object?> { ["id"] = item.Id };
+        using var http = Agent("get_mistake");
+        await using var client = await ConnectAsync(http, ct);
+        Assert.True((await client.CallToolAsync("get_mistake", args, cancellationToken: ct)).IsError);
+        using var owner = Agent("get_mistake", c => c["sub"] = item.StudentId);
+        await using var authorized = await ConnectAsync(owner, ct);
+        Assert.False((await authorized.CallToolAsync("get_mistake", args, cancellationToken: ct)).IsError is true);
     }
 
     [Fact]

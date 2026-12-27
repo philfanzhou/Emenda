@@ -24,7 +24,16 @@ internal static class PrivateCatalog
     {
         using var stream = typeof(PrivateCatalog).Assembly.GetManifestResourceStream("Emenda.Mcp.Provider.v1")
             ?? throw new InvalidOperationException("Missing provider descriptor.");
-        return JsonSerializer.Deserialize<JsonElement>(stream);
+        var descriptor = JsonSerializer.Deserialize<JsonElement>(stream);
+        var operations = descriptor.GetProperty("operations").EnumerateArray().ToArray();
+        if (descriptor.GetProperty("version").GetInt32() != 1 ||
+            !descriptor.GetProperty("provider").ValueEquals("emenda") ||
+            !Legacy.SetEquals(operations.Select(t => t.GetProperty("name").GetString()!)) ||
+            operations.Any(t => !t.GetProperty("effect").ValueEquals("read") ||
+                t.GetProperty("version").GetInt32() != 1 ||
+                !t.GetProperty("permission").ValueEquals(t.GetProperty("name").GetString())))
+            throw new InvalidOperationException("Unexpected read contract.");
+        return descriptor;
     }
 
     internal static bool IsOperation(string name) => name == "tools/list" || Legacy.Contains(name);
