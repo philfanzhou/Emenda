@@ -38,7 +38,7 @@ public static partial class ExtractionEndpoints
     private const int ExamScoreRequestBudgetBytes = 1024;
 
     // A missing component is unknown. Never turn a partially marked paper into a zero.
-    private record ExamScore(decimal? Score, decimal? MaxScore, decimal? ScoreA = null, decimal? MaxScoreA = null,
+    internal record ExamScore(decimal? Score, decimal? MaxScore, decimal? ScoreA = null, decimal? MaxScoreA = null,
         decimal? ScoreB = null, decimal? MaxScoreB = null, Guid? ScoreToken = null)
     {
         private bool Split => ScoreA.HasValue || ScoreB.HasValue || MaxScoreA.HasValue || MaxScoreB.HasValue;
@@ -73,11 +73,11 @@ public static partial class ExtractionEndpoints
             && ExamDate != DateOnly.MinValue && ValidScore;
     }
 
-    private sealed record Exam(Guid Id, string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
+    internal sealed record Exam(Guid Id, string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
         decimal? ScoreA, decimal? MaxScoreA, decimal? ScoreB, decimal? MaxScoreB, Guid ScoreToken,
         int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain);
 
-    private static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
+    internal static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
         SELECT id AS "Id", title AS "Title", subject AS "Subject", exam_date AS "ExamDate",
           score AS "Score", max_score AS "MaxScore", score_a AS "ScoreA", max_score_a AS "MaxScoreA",
           score_b AS "ScoreB", max_score_b AS "MaxScoreB", score_token AS "ScoreToken",
@@ -156,6 +156,15 @@ public static partial class ExtractionEndpoints
     private static async Task<IResult> UpdateExamAsync(MistakeDbContext db, string student, Guid id, ExamScore score,
         int? subject, CancellationToken ct)
     {
+        var token = await TryUpdateExamAsync(db, student, id, score, subject, ct);
+        if (token.HasValue) return Ok(new { id, scoreToken = token, score = score.Earned, maxScore = score.Possible });
+        var paper = await ExamAsync(db, student, id, ct);
+        return subject.HasValue && subject != paper.Subject ? Error("exam_not_found", 404) : Error("score_conflict", 409);
+    }
+
+    internal static async Task<Guid?> TryUpdateExamAsync(MistakeDbContext db, string student, Guid id, ExamScore score,
+        int? subject, CancellationToken ct)
+    {
         var details = score as ExamDetails;
         if (details is { Valid: false }) throw new ExtractionException("invalid_exam");
         if (!score.ValidScore) throw new ExtractionException("invalid_score");
@@ -172,9 +181,7 @@ public static partial class ExtractionEndpoints
               AND (score_token={score.ScoreToken} OR ({score.ScoreToken}::uuid IS NULL
                 AND score_a IS NULL AND max_score_a IS NULL AND score_b IS NULL AND max_score_b IS NULL))
             """, ct);
-        if (count == 1) return Ok(new { id, scoreToken = token, score = score.Earned, maxScore = score.Possible });
-        var paper = await ExamAsync(db, student, id, ct);
-        return subject.HasValue && subject != paper.Subject ? Error("exam_not_found", 404) : Error("score_conflict", 409);
+        return count == 1 ? token : null;
     }
 
     private static async Task<Exam> ExamAsync(MistakeDbContext db, string student, Guid id, CancellationToken ct) =>

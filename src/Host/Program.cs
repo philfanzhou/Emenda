@@ -48,6 +48,7 @@ builder.Services.AddHostedService<ExamUploadCleanup>();
 if (gatewayOnly)
 {
     builder.Services.AddScoped<ExamDispatcher>();
+    builder.Services.AddScoped<IExamHandler, ExamArchiveHandler>();
     builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
     mcp.WithPrivateCatalog();
 }
