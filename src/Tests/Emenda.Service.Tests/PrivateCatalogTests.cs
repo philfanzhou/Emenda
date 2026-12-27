@@ -72,6 +72,10 @@ public sealed class PrivateCatalogTests : IDisposable
         await using var catalog = await ConnectAsync(http, ct);
         var list = await catalog.ListResourcesAsync(new ListResourcesRequestParams(), ct);
         Assert.Equal(3, list.Resources.Count);
+        var root = Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills");
+        var local = Directory.EnumerateFiles(Path.Combine(root, TeachingBundle.Name), "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order(StringComparer.Ordinal);
+        Assert.Equal(local, list.Resources.Select(r => r.Name).Order(StringComparer.Ordinal));
         using var reader = Agent("resources/read");
         await using var client = await ConnectAsync(reader, ct);
         foreach (var entry in list.Resources)
