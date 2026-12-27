@@ -50,6 +50,7 @@ if (gatewayOnly)
     builder.Services.AddScoped<ExamDispatcher>();
     builder.Services.AddScoped<IExamHandler, ExamArchiveHandler>();
     builder.Services.AddScoped<IExamHandler, ExamCandidatesHandler>();
+    builder.Services.AddScoped<IExamHandler, ExamReviewHandler>();
     builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
     mcp.WithPrivateCatalog();
 }

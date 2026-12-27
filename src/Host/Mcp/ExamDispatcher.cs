@@ -28,6 +28,7 @@ internal static class ExamInput
 internal interface IExamHandler
 {
     IReadOnlyCollection<string> Operations { get; }
+    bool Authorized(ExamDelegation call) => true;
     Task<string?> BaseVersionAsync(ExamDelegation call, CancellationToken ct) => Task.FromResult<string?>(null);
     Task<object> ExecuteAsync(ExamDelegation call, JsonElement payload, CancellationToken ct);
 }
@@ -71,7 +72,8 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
         {
             if (call.Operation != input.Name || !Enabled(config, call.Caller) || call.Caller != db.CallerScope ||
                 !Policies.TryGetValue(call.Operation, out var policy) ||
-                handlers.SingleOrDefault(h => h.Operations.Contains(call.Operation)) is not { } handler)
+                handlers.SingleOrDefault(h => h.Operations.Contains(call.Operation)) is not { } handler ||
+                !handler.Authorized(call))
                 throw new ExtractionException("invalid_delegation", 403);
             var bytes = call.VerifyArguments(input.Arguments);
             var payload = ExamTransport.Parse(bytes);
@@ -85,6 +87,7 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
                 WHERE student_id={call.Student} AND id={call.Exam} AND subject={call.Subject}
                 """).AnyAsync(ct)) throw new ExtractionException("exam_not_found", 404);
             var data = await handler.ExecuteAsync(call, payload, ct);
+            if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
             if (data is ExamImage image)
             {
                 var result = Result(new { success = true, requestId = call.Request, data = image.Metadata });
