@@ -44,6 +44,10 @@ Use PostgreSQL text for the body. Keep optional evidence, validation and provena
 
 ## Markdown format v1
 
+The internal `ReportDocument.Parse` reader produces an inert versioned tree for web and print consumers. It accepts a caller-scoped evidence projection. Use a standalone paragraph for each directive, a canonical UUID for an item and `![description](attachment:<uuid>)` for approved PNG or JPEG images. Keep fenced teaching labels lowercase. Render text nodes with the destination's text escaping. No node contains a browser-fetchable asset URL. Only local heading anchors are allowed for Markdown links.
+
+The reader bounds input to 1 MiB, nesting to 32 levels, the tree to 20,000 nodes including expanded corrections and score rows, expanded evidence text to 4,194,304 UTF-16 code units, formulas to 4,096 characters and each approved image to 40 million decoded pixels. Formula commands are allowlisted in `ReportMath`. Use braced fractions, roots and units, inline dollars or double-dollar display math. Unsupported structures and references return a diagnostic code with one-based line and column. The draft store retains source text independently of parsing.
+
 Support headings, lists, tables, task lists, quotations, emphasis, scoped images and inline or display LaTeX. Use a safe math subset with KaTeX-compatible notation. Cover units, subscripts, superscripts, ionic charge, equilibrium arrows and multiline derivations. Recognize optional fenced blocks `important`, `mistake-reason`, `answer` and `suggestion`. A page break is a print hint. None of these imposes a chapter structure.
 
 The following is a synthetic authoring example. IDs are placeholders.
