@@ -65,7 +65,8 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
         var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service, new ExamTeaching()),
             new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config),
-            new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config)]);
+            new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config),
+            new ExamExportHandler(new(db, new(db, new(db), new(db)), new(db), new(db), service, Config), Config)]);
         var input = new CallToolRequestParams
         {
             Name = operation, Arguments = new Dictionary<string, JsonElement>

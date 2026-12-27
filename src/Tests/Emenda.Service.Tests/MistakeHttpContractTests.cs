@@ -85,7 +85,9 @@ public sealed class MistakeHttpContractTests
             security[0].EnumerateObject().Select(value => value.Name).Should().Contain("EmendaApiKey").And.NotContain("Bearer");
         }
         const string reports = "/api/exam-reports/{student:guid}/{exam:guid}/{subject:int}/";
-        var reportRoutes = new HashSet<string> { "GET draft", "PUT draft", "GET preview", "POST publish", "GET published", "GET history" };
+        var reportRoutes = new HashSet<string> { "GET draft", "PUT draft", "GET preview", "POST publish", "GET published", "GET history",
+            "GET exports/{binding:guid}/options", "POST exports/{binding:guid}", "GET exports/{binding:guid}/{id:guid}",
+            "DELETE exports/{binding:guid}/{id:guid}", "GET exports/{binding:guid}/{id:guid}/file" };
         foreach (var other in endpoints.Where(endpoint => !IsBusiness(endpoint.RoutePattern.RawText!)))
         {
             var path = other.RoutePattern.RawText!;
@@ -95,6 +97,7 @@ public sealed class MistakeHttpContractTests
                 var method = Assert.Single(other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
                 var suffix = path[reports.Length..];
                 Assert.True(reportRoutes.Remove(method + " " + suffix));
+                suffix = Regex.Replace(suffix, @"\{\w+:guid\}", _ => Guid.NewGuid().ToString());
                 using var request = new HttpRequestMessage(new HttpMethod(method),
                     $"/api/exam-reports/{Guid.NewGuid():D}/{Guid.NewGuid():D}/2/{suffix}");
                 using var denied = await client.SendAsync(request);

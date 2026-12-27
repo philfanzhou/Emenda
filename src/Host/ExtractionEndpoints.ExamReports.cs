@@ -71,5 +71,24 @@ public static partial class ExtractionEndpoints
             Ok((await service.ReadAsync(ReportAccess(http), revision, ct)).Visible()));
         group.MapGet("/history", async (HttpContext http, ExamPublicationService service, CancellationToken ct) =>
             Ok(await service.HistoryAsync(ReportAccess(http), ct)));
+
+        ExamExportService.Owner Owner(HttpContext http, Guid binding)
+        {
+            http.Response.Headers.CacheControl = "private, no-store";
+            return new(ReportAccess(http), http.RequestServices.GetRequiredService<MistakeDbContext>().CallerScope!,
+                "portal", binding);
+        }
+        const string root = "/exports/{binding:guid}";
+        group.MapGet(root + "/options", async (HttpContext http, Guid binding, ExamExportService service, CancellationToken ct) =>
+            Ok(await service.ChoicesAsync(Owner(http, binding), ct)));
+        group.MapPost(root, async (HttpContext http, Guid binding, ExamExportService.Request input,
+            ExamExportService service, CancellationToken ct) =>
+            Ok(await service.StartAsync(Owner(http, binding), input, ct)));
+        group.MapGet(root + "/{id:guid}", async (HttpContext http, Guid binding, Guid id, ExamExportService service, CancellationToken ct) =>
+            Ok(await service.GetAsync(Owner(http, binding), id, ct)));
+        group.MapDelete(root + "/{id:guid}", async (HttpContext http, Guid binding, Guid id, ExamExportService service, CancellationToken ct) =>
+            Ok(await service.CancelAsync(Owner(http, binding), id, ct)));
+        group.MapGet(root + "/{id:guid}/file", async (HttpContext http, Guid binding, Guid id, ExamExportService service, CancellationToken ct) =>
+            Results.File(await service.DownloadAsync(Owner(http, binding), id, null, ct), "application/pdf", "exam.pdf"));
     }
 }
