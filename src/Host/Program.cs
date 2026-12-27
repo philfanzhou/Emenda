@@ -44,7 +44,11 @@ builder.Services.AddHttpContextAccessor();
 var mcp = builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<MistakeTools>();
-if (gatewayOnly) mcp.WithPrivateCatalog();
+if (gatewayOnly)
+{
+    builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
+    mcp.WithPrivateCatalog();
+}
 // Admin console (OpenID Connect + caller management). Registers
 // the OIDC slice only when Emenda:Admin:Oidc is fully configured; a missing
 // configuration leaves the public API running and the console answers 503.

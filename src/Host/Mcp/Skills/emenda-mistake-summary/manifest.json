@@ -1,0 +1,18 @@
+{
+  "name": "emenda-mistake-summary",
+  "version": "1.0.0",
+  "minimumProviderVersion": 1,
+  "requiredCapabilities": [
+    "mistake_summary"
+  ],
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "bde1ddd17033f1488dcdb3ff450ed5f8e924d01c7ef9703aced43fda5b09e746"
+    },
+    {
+      "path": "references/comparison.md",
+      "sha256": "f86548c6a4e3f1b1af58344c1017ba9943413a29f55fd6d1869d0eb1c1ae2439"
+    }
+  ]
+}

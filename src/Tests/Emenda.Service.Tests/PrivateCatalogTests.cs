@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Emenda.Database;
 using Emenda.Database.Entities;
@@ -9,6 +10,7 @@ using Emenda.Host.Mcp;
 using Emenda.Host.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -60,6 +62,57 @@ public sealed class PrivateCatalogTests : IDisposable
             Endpoint = new Uri(http.BaseAddress!, "/api/mcp"),
             TransportMode = HttpTransportMode.StreamableHttp
         }, http), cancellationToken: ct);
+
+    [Fact]
+    public async Task PackagedFilesMatchScopedResourcesByteForByteAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var http = Agent("resources/list");
+        await using var catalog = await ConnectAsync(http, ct);
+        var list = await catalog.ListResourcesAsync(new ListResourcesRequestParams(), ct);
+        Assert.Equal(3, list.Resources.Count);
+        using var reader = Agent("resources/read");
+        await using var client = await ConnectAsync(reader, ct);
+        foreach (var entry in list.Resources)
+        {
+            var resource = await client.ReadResourceAsync(entry.Uri, cancellationToken: ct);
+            var file = Assert.IsType<TextResourceContents>(Assert.Single(resource.Contents));
+            var data = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills", entry.Name), ct);
+            Assert.Equal(data, Encoding.UTF8.GetBytes(file.Text));
+            Assert.EndsWith("?sha256=" + Convert.ToHexStringLower(SHA256.HashData(data)), file.Uri);
+        }
+        var uri = list.Resources[0].Uri;
+        await Assert.ThrowsAnyAsync<McpException>(() => catalog.ReadResourceAsync(uri, cancellationToken: ct).AsTask());
+        using var legacy = Agent(null);
+        await using var old = await ConnectAsync(legacy, ct);
+        await Assert.ThrowsAnyAsync<McpException>(() => old.ReadResourceAsync(uri, cancellationToken: ct).AsTask());
+    }
+
+    [Fact]
+    public async Task DamagedTeachingPackageDoesNotDisableExistingReadsAsync()
+    {
+        var config = factory.Services.GetRequiredService<IConfiguration>();
+        var trust = config.GetSection(PortalStudentAssertion.ConfigurationSection + ":0");
+        using var broken = factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services => services.AddSingleton(TeachingBundle.Load(_ => "{"u8.ToArray())));
+        });
+        var settings = broken.Services.GetRequiredService<IConfiguration>();
+        foreach (var pair in trust.GetChildren()) settings[pair.Path] = pair.Value;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var http = broken.CreateClient();
+        using var headers = Agent("resources/list");
+        foreach (var h in headers.DefaultRequestHeaders) http.DefaultRequestHeaders.Add(h.Key, h.Value);
+        await using var catalog = await ConnectAsync(http, ct);
+        Assert.Empty((await catalog.ListResourcesAsync(new ListResourcesRequestParams(), ct)).Resources);
+        using var read = broken.CreateClient();
+        using var legacy = Agent(null);
+        foreach (var h in legacy.DefaultRequestHeaders) read.DefaultRequestHeaders.Add(h.Key, h.Value);
+        await using var client = await ConnectAsync(read, ct);
+        Assert.False((await client.CallToolAsync("mistake_summary", cancellationToken: ct)).IsError is true);
+    }
 
     [Fact]
     public async Task CatalogMatchesApprovedV1AndCannotInvokeAsync()
