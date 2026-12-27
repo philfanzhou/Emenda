@@ -15,6 +15,33 @@ public sealed class ExamReportActionPostgresTests
     private const string Publish = "publish_exam_report";
 
     [Fact]
+    public async Task AVerifiedTotalMismatchBlocksPublicationEvenWithoutAPreview()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var f = new ExamMcpFixture(database);
+        await f.SeedAsync();
+        await using var db = database.CreateContext();
+        db.CallerScope = f.Call.Caller;
+        f.Config["Emenda:ExamReports:EvidenceCaller"] = f.Call.Caller;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE student_exam SET score=88,max_score=100,score_a=40,score_b=45,max_score_a=50,max_score_b=50,
+                result_total=10,result_incorrect=0,result_uncertain=0 WHERE id={f.Call.Exam}
+            """);
+        var saved = await f.Data(Save, new ExamReportHandler.Edit(0, 1, "draft", "# Think again\n\n::exam-score"));
+        Assert.Equal("verified_total_conflict", saved.GetProperty("issues")[0].GetProperty("code").GetString());
+        var draft = await f.Data(Draft, new { });
+        var rejected = await f.InvokeAsync(Publish, new { expectedRevision = 1, expectedPublished = (int?)null,
+            fingerprint = draft.GetProperty("fingerprint") });
+        Assert.Equal("verified_total_conflict", rejected.Body.GetProperty("errorCode").GetString());
+        var portal = new ExamPublicationService(db, new(db), new(db));
+        var teacher = new ExamReportStore.Access(f.Call.Student, f.Call.Exam, 2, "teacher", true);
+        var preview = await portal.PreviewAsync(teacher, default);
+        Assert.False(preview.Ready);
+        Assert.Equal("verified_total_conflict", preview.Issues[0].Code);
+        Assert.Empty(await portal.HistoryAsync(teacher, default));
+    }
+
+    [Fact]
     public async Task StagedDraftRoundTripsThroughThePortalAndOnlyExplicitPublicationIsVisible()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

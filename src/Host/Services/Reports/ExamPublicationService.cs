@@ -12,7 +12,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
 {
     internal sealed record Publish(int ExpectedRevision, int? ExpectedPublished, string Fingerprint, Guid RequestKey);
     internal sealed record Preview(int Revision, int? Published, string Fingerprint, ReportDocument Document,
-        ReportSources.Snapshot Sources, string Profile);
+        ReportSources.Snapshot Sources, string Profile, bool Ready, ReportChecks.Finding[] Issues);
     internal sealed record Receipt(int Revision, DateTime PublishedAt, string Fingerprint);
     internal sealed record Entry(int Revision, DateTime PublishedAt, bool Stale);
     internal sealed record Published(Entry Publication, ReportDocument Document, ReportSources.Snapshot Sources,
@@ -42,8 +42,9 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
         var draft = await drafts.ReadDraftAsync(access, null, ct) ?? throw new ExtractionException("report_not_found", 404);
         var scope = Scope(access);
         var source = await sources.ReadAsync(scope, false, ct);
+        var check = ReportChecks.Assess(source);
         var result = new Preview(draft.Number, await PointerAsync(draft.ReportId, ct), source.Fingerprint(),
-            source.Resolve(draft.Body, scope), source, Profile);
+            source.Resolve(draft.Body, scope), source, Profile, check.Ready, check.Issues);
         await tx.CommitAsync(ct);
         return result;
     }
@@ -78,8 +79,7 @@ internal sealed class ExamPublicationService(MistakeDbContext db, ExamReportStor
         if (previous != input.ExpectedPublished || previous == draft.Number)
             throw new Conflict("report_publication_changed", draft.Number);
         if (source.Fingerprint() != input.Fingerprint) throw new Conflict("report_sources_changed", draft.Number);
-        if (source.Pending != 0 || (source.ReviewedCount == null && source.Corrections.Length == 0))
-            throw new ExtractionException("report_review_incomplete", 409);
+        ReportChecks.RequirePublishable(source);
 
         var snapshot = new Frozen(source, source.Resolve(draft.Body, scope), Profile, draft.Digest);
         var json = JsonSerializer.Serialize(snapshot, Json);

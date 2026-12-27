@@ -150,3 +150,7 @@ The private resource directory serves the exam set only to the enabled exam call
 After publishing the Host, copy the complete selected folder under `Mcp/Skills/` for local use. Preserve LF, UTF-8 and names. Verify the manifest against the table, then verify each listed file. Reject extra paths and unsupported actions. Native and tool-only transports use the same gateway package reader and release digest. Update the gateway admission list in a separately reviewed change when releasing new versions. A local copy never supplies credentials or bypasses the gateway.
 
 For release verification run `TeachingBundleTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.
+
+## Validation findings
+
+Draft receipts, portal preview and `validate_exam_analysis` share the [consistency rules](../design/ExamAnalysis.md#shared-consistency-checks). Preview and validation expose ready and issues. Each issue has code, severity, location and recovery. For pending decisions, the MCP report adapter returns the first affected page when it can match the archived source. Inspect pending item IDs and pictures only with the separate review permission. Review the [editorial rubric](../design/ExamAnalysisRubric.md) before publishing.
