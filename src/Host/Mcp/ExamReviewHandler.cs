@@ -121,9 +121,23 @@ internal sealed class ExamReviewHandler(MistakeDbContext db, ExtractionService e
             if (view.Question.Subject != call.Subject || !active.TryGetValue(view.Question.Id, out var row) ||
                 row.ItemId != view.ItemId || !items.TryGetValue(view.ItemId!.Value, out var item))
                 throw new ExtractionException("item_binding_conflict", 409);
+            if (item.ReviewStatus == (int)ReviewStatus.PendingReview && !MatchesEvidence(item, view.Question))
+                throw new ExtractionException("evidence_changed", 409);
             entries.Add(new(view, item));
         }
         return entries;
+    }
+
+    private static bool MatchesEvidence(MistakeItemEntity item, ExtractionQuestionDraft question)
+    {
+        using var source = JsonDocument.Parse(item.SourceDetail ?? "{}");
+        using var content = JsonDocument.Parse(item.Content);
+        string? Field(string name) => content.RootElement.TryGetProperty(name, out var field) &&
+            field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        return source.RootElement.TryGetProperty("questionId", out var id) && id.ValueKind == JsonValueKind.String &&
+            id.TryGetGuid(out var key) && key == question.Id && Field("statement") == question.Statement &&
+            Field("studentAnswer") == question.StudentAnswer && Field("referenceAnswer") == question.ReferenceAnswer &&
+            Field("explanation") == question.Explanation && Field("evidence") == question.Evidence;
     }
 
     private static Entry Find(List<Entry> entries, Guid question, Guid item) =>

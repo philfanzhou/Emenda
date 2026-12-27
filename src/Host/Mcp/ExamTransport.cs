@@ -99,6 +99,8 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
                 throw new ExtractionException("request_conflict", 409);
             if (row.Receipt != null)
             {
+                Authorize(call);
+                if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
                 if (stage == "part") throw new ExtractionException("already_committed", 409);
                 return JsonSerializer.Deserialize<JsonElement>(row.Receipt);
             }

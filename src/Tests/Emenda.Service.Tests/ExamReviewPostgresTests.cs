@@ -73,6 +73,23 @@ public sealed class ExamReviewPostgresTests
     }
 
     [Fact]
+    public async Task AnEditedAnswerCannotInheritApprovalForTheOldEvidence()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var f = new ExamMcpFixture(database);
+        var pairs = await Seed(f);
+        await using var db = database.CreateContext();
+        const string replacement = "replacement answer";
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE mistake_item SET content=content || jsonb_build_object('studentAnswer',{replacement}::text)
+            WHERE id={pairs[1].ItemId}
+            """);
+        var result = await f.InvokeAsync(Batch, new Decision(1, "selected", "confirm", pairs));
+        Assert.Equal("evidence_changed", result.Body.GetProperty("errorCode").GetString());
+        Assert.Equal(2, await db.MistakeItems.CountAsync(i => i.ReviewStatus == (int)ReviewStatus.PendingReview));
+    }
+
+    [Fact]
     public async Task MissingLastPictureBlocksTheWholeBatchAndAnUnclearAnswerStaysPending()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

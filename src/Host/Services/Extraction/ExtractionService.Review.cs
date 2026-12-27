@@ -84,6 +84,7 @@ public sealed partial class ExtractionService
         if (job.Version < 1 || job.Status != "Succeeded" && (write || job.Status != "Archived"))
             throw new ExtractionException("review_unavailable", 409);
         await RequireIdleAsync(db, id, ct);
+        if (write) await RequireOrientedSupplementsAsync(db, id, ct);
         return (job, await CurrentSnapshotAsync(db, job, ct, includeSupplements: true));
     }
 }
