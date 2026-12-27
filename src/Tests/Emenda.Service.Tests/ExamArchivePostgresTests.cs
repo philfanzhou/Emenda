@@ -59,7 +59,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         await using var db = database.CreateContext();
         db.CallerScope = call.Caller;
         var service = Service();
-        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service)]);
+        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service), new ExamCandidatesHandler(db, service)]);
         var input = new CallToolRequestParams
         {
             Name = operation, Arguments = new Dictionary<string, JsonElement>

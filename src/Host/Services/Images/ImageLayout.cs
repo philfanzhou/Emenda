@@ -44,6 +44,11 @@ internal static class ImageLayout
     internal static async Task RegisterCropAsync(MistakeDbContext db, Guid job, string handle, CancellationToken ct)
     {
         var student = await db.ExtractionJobs.Where(j => j.Id == job).Select(j => j.StudentId).SingleAsync(ct);
+        await RegisterCropForStudentAsync(db, student, handle, ct);
+    }
+
+    internal static async Task RegisterCropForStudentAsync(MistakeDbContext db, string student, string handle, CancellationToken ct)
+    {
         var target = Mistake(student, handle);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO image_location(handle,target,source,digest,ready,retire,next_attempt)
