@@ -44,6 +44,27 @@ public sealed class ExamReviewPostgresTests
     }
 
     [Fact]
+    public async Task PauseReviewAndReconcileTheExistingReceiptWithoutRepeatingConfirmation()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var f = new ExamMcpFixture(database);
+        var pairs = await Seed(f);
+        var input = new Decision(1, "selected", "confirm", pairs, Limit: 1);
+        var request = Guid.NewGuid();
+        f.Config["Emenda:ExamPilot:Students:0"] = f.Call.Student;
+        f.Config["Emenda:ExamPilot:Draft"] = "true";
+        await f.InvokeAsync(Batch, input, request: request, denied: true);
+        f.Config["Emenda:ExamPilot:Review"] = "true";
+        var result = await f.Data(Batch, input, request);
+        f.Config["Emenda:ExamPilot:Review"] = "false";
+        await f.InvokeAsync(Single, input with { Pairs = [pairs[1]] }, denied: true);
+        Assert.True(JsonElement.DeepEquals(result, await f.Data(Batch, input, request)));
+        Assert.Single((await f.Data("list_exam_mistakes", new { })).GetProperty("items").EnumerateArray());
+        await using var db = database.CreateContext();
+        Assert.Equal(1, await db.ProcessLogs.CountAsync(l => l.Action == (int)ProcessAction.ReviewConfirmed));
+    }
+
+    [Fact]
     public async Task LostResponseReplaysTheCompletedSubsetAndLastDecisionArchives()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

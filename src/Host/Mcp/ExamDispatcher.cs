@@ -99,6 +99,7 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
         }
         catch (ExamReportStore.Conflict ex)
         {
+            ExamPilot.Count(ExamPilot.Outcome.Conflict);
             return Result(new { success = false, requestId = call.Request, errorCode = ex.Message, status = 409,
                 issues = new[] { ExamReportHandler.Issue(ex.Message, currentRevision: ex.CurrentRevision) } });
         }
@@ -107,8 +108,14 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
             return Result(new { success = false, requestId = call.Request, errorCode = ex.Message, status = 422,
                 issues = new[] { ExamReportHandler.Issue(ex.Message, ex.Line, ex.Column, page: ex.Page, itemId: ex.ItemId) } });
         }
-        catch (ExtractionException ex) when (ex.Status != 403)
+        catch (ExtractionException ex) when (ex.Status == 403)
         {
+            ExamPilot.Count(ExamPilot.Outcome.Denied);
+            return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = "Exam operation unavailable." }] };
+        }
+        catch (ExtractionException ex)
+        {
+            if (ex.Status == 409) ExamPilot.Count(ExamPilot.Outcome.Conflict);
             if (call.Operation.Contains("report", StringComparison.Ordinal) || call.Operation == "validate_exam_analysis")
                 return Result(new { success = false, requestId = call.Request, errorCode = ex.Code, status = ex.Status,
                     issues = new[] { ExamReportHandler.Issue(ex.Code) } });

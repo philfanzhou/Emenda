@@ -49,7 +49,13 @@ public static partial class ExtractionEndpoints
             }
             catch (ExamReportStore.Conflict error)
             {
+                ExamPilot.Count(ExamPilot.Outcome.Conflict);
                 return Results.Json(new { success = false, errorCode = error.Message, error.CurrentRevision }, statusCode: 409);
+            }
+            catch (ExtractionException error) when (error.Status is 403 or 409)
+            {
+                ExamPilot.Count(error.Status == 403 ? ExamPilot.Outcome.Denied : ExamPilot.Outcome.Conflict);
+                throw;
             }
             catch (ReportDocument.Invalid error)
             {

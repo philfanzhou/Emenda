@@ -47,10 +47,11 @@ internal sealed partial class ExamExportService
                     """, ct) != 1) throw new ExtractionException("export_unavailable", 409);
             }, ct);
             await CurrentAsync(ticket, claim.Fingerprint, ct);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            var completed = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE exam_export SET artifact={bytes},digest={Payload.HashBytes(bytes)},state='ready'
                 WHERE id={claim.Id} AND state='rendering' AND expires_at>clock_timestamp()
                 """, ct);
+            ExamPilot.Count(completed == 1 ? ExamPilot.Outcome.Ready : ExamPilot.Outcome.Incomplete);
             return true;
         }
         catch (OperationCanceledException) { failure = "render_timeout"; }
@@ -66,10 +67,11 @@ internal sealed partial class ExamExportService
         }
         catch (Exception) { failure = "renderer_unavailable"; }
         finally { db.CallerScope = prior; }
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var changed = await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE exam_export SET state='failed',failure={failure},artifact=NULL,digest=NULL
             WHERE id={claim.Id} AND state='rendering'
             """, CancellationToken.None);
+        ExamPilot.Count(changed == 0 || failure == "render_timeout" ? ExamPilot.Outcome.Incomplete : ExamPilot.Outcome.RenderFailed);
         return true;
     }
 }
