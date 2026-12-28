@@ -1,6 +1,6 @@
 {
   "name": "emenda-exam-analysis",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimumProviderVersion": 1,
   "requiredCapabilities": [
     "emenda_get_exam_analysis_context",
@@ -10,7 +10,7 @@
   "files": [
     {
       "path": "references/checklist.md",
-      "sha256": "0a41d584320500578ac3f13cce15c9d673dc4b02db45caa5054b57157c546242"
+      "sha256": "77d2c7419a52e0b29b1ba389a31b2f6ad266afd4e5d6f39db7417be3ab91aa1b"
     },
     {
       "path": "references/operations.md",
@@ -26,7 +26,7 @@
     },
     {
       "path": "SKILL.md",
-      "sha256": "77f99666c32b52ad0ac5c3f65938b22ba41e924c2297cc16a0a2a088dc867512"
+      "sha256": "f97fa83f043c0bc22e61b5a585d00cd426481ca1fef3c0a2f5ea8b661f2cd6ee"
     }
   ]
 }
