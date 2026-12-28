@@ -135,30 +135,50 @@ public sealed class PrivateCatalogTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PackagedFilesMatchScopedResourcesByteForByteAsync(bool exams)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PackagedFilesMatchScopedResourcesByteForByteAsync(bool exams, bool records)
     {
         var config = factory.Services.GetRequiredService<IConfiguration>();
         config["Emenda:Mcp:ExamOperations"] = exams.ToString();
+        config["Emenda:Mcp:ExamRecords"] = records.ToString();
         config["Emenda:Mcp:ExamCaller"] = StandaloneWebApplicationFactory.CallerName;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
         using var http = Agent("resources/list");
         await using var catalog = await ConnectAsync(http, ct);
         var list = await catalog.ListResourcesAsync(new ListResourcesRequestParams(), ct);
-        Assert.Equal(exams ? 21 : 3, list.Resources.Count);
         var root = Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills");
         var local = Directory.EnumerateFiles(exams ? root : Path.Combine(root, TeachingBundle.Name), "*", SearchOption.AllDirectories)
-            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order(StringComparer.Ordinal);
-        Assert.Equal(local, list.Resources.Select(r => r.Name).Order(StringComparer.Ordinal));
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+            .Where(path => records || !path.StartsWith(ExamTeaching.RecordGuide.Name + "/", StringComparison.Ordinal))
+            .ToDictionary(path => path, path => File.ReadAllBytes(Path.Combine(root, path)));
+        Assert.Equal(records ? 26 : exams ? 21 : 3, local.Count);
+        var expected = local.ToDictionary(item => $"skill://emenda/{item.Key}?sha256={ExamDelegation.Hash(item.Value)}",
+            item => item.Value);
+        if (exams)
+        {
+            foreach (var release in ExamTeaching.Retained)
+            {
+                var bundle = TeachingBundle.LoadEmbedded(release, retained: true);
+                Assert.True(bundle.Available);
+                foreach (var resource in bundle.List().Resources)
+                {
+                    var content = Assert.IsType<TextResourceContents>(Assert.Single(bundle.Read(resource.Uri).Contents));
+                    expected.TryAdd(resource.Uri, Encoding.UTF8.GetBytes(content.Text));
+                }
+            }
+        }
+        Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), list.Resources.Select(r => r.Uri).Order(StringComparer.Ordinal));
         using var reader = Agent("resources/read");
         await using var client = await ConnectAsync(reader, ct);
         foreach (var entry in list.Resources)
         {
             var resource = await client.ReadResourceAsync(entry.Uri, cancellationToken: ct);
             var file = Assert.IsType<TextResourceContents>(Assert.Single(resource.Contents));
-            var data = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills", entry.Name), ct);
+            var data = expected[entry.Uri];
+            Assert.StartsWith("skill://emenda/" + entry.Name + "?sha256=", entry.Uri);
             Assert.Equal(data, Encoding.UTF8.GetBytes(file.Text));
             Assert.EndsWith("?sha256=" + Convert.ToHexStringLower(SHA256.HashData(data)), file.Uri);
         }

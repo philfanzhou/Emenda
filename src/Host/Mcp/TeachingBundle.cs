@@ -18,14 +18,17 @@ internal sealed class TeachingBundle
         string[] RequiredCapabilities, Entry[] Files, string? Provenance = null);
     private sealed record FileData(string Path, string Text, string MimeType);
     private readonly Dictionary<string, FileData> files = new(StringComparer.Ordinal);
+    internal bool Available => files.Count != 0;
 
     private TeachingBundle() { }
 
-    internal static TeachingBundle LoadEmbedded(ExamTeaching.Release? release = null) => Load(path =>
+    internal static TeachingBundle LoadEmbedded(ExamTeaching.Release? release = null, bool retained = false) => Load(path =>
     {
         var assembly = typeof(TeachingBundle).Assembly;
-        var key = "Emenda.Host.Mcp.Skills." + (release?.Name ?? Name).Replace('-', '_') + "." + path.Replace('/', '.');
-        using var stream = assembly.GetManifestResourceStream(key);
+        var key = (release?.Name ?? Name).Replace('-', '_') + "." + path.Replace('/', '.');
+        // An older manifest can reuse unchanged references only if every original digest still matches.
+        using var stream = (retained ? assembly.GetManifestResourceStream("Emenda.Host.Mcp.LegacyTeaching." + key) : null)
+            ?? assembly.GetManifestResourceStream("Emenda.Host.Mcp.Skills." + key);
         if (stream == null || stream.Length > 65536) return null;
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
@@ -52,7 +55,7 @@ internal sealed class TeachingBundle
                 !Regex.IsMatch(manifest.Version, @"\A(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\z") ||
                 !manifest.RequiredCapabilities.SequenceEqual(release?.Required ?? ["mistake_summary"])) return new();
             if (release != null && (manifest.Provenance != "Emenda / synthetic examples" ||
-                manifest.Version != ExamTeaching.Version || Digest(raw) != release.Digest ||
+                manifest.Version != release.PackageVersion || Digest(raw) != release.Digest ||
                 release.Required.Any(c => !c.StartsWith("emenda_", StringComparison.Ordinal) ||
                     !ExamDispatcher.Known(c[7..])))) return new();
 
