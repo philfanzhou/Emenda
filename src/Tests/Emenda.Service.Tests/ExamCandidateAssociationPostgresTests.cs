@@ -59,7 +59,7 @@ public sealed partial class ExamCandidatesPostgresTests
     public async Task EitherOrderLinksOneSelectedPositionWithoutChangingItsSiblingsOrReview(bool candidateFirst)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
-        var f = new ExamMcpFixture(database);
+        var f = new ExamMcpFixture(database, configured: false);
         await f.SeedAsync();
         var candidate = ExamCandidatesTests.Candidate(f.Pages);
         var questions = new[] { candidate };
@@ -202,10 +202,22 @@ public sealed partial class ExamCandidatesPostgresTests
         db.CallerScope = f.Call.Caller;
         var selected = await db.ExtractionQuestions.SingleAsync(row => row.Id != neighbor.QuestionId);
         var access = new ExtractionAccess(f.Call.Caller, f.Call.Actor.ToString());
+        var stableId = await Capture(database, f);
+        var associated = await f.Data(Submit, new { expectedVersion = 1, fingerprint = await Fingerprint(f),
+            questions = new[] { q with { QuestionId = selected.Id } }, recordReference = new { stableId, revision = 1 } });
+        Assert.Equal("linked", associated.GetProperty("recordAssociation").GetProperty("state").GetString());
         await f.Service().RemoveMistakeAsync(access, selected.JobId, selected.Id,
             new(1, selected.ItemId!.Value, (int)ReviewStatus.PendingReview));
         await Conflict(2);
         Assert.Single(await db.MistakeItems.ToListAsync());
+        var record = (await f.InvokeAsync("get_exam_record", new { view = "questions" })).Body;
+        Assert.Equal("superseded", Assert.Single(record.GetProperty("linkDrift").EnumerateArray()).GetProperty("state").GetString());
+        Assert.Equal(2, record.GetProperty("revision").GetInt32());
+        var question = Assert.Single(record.GetProperty("slice").EnumerateArray());
+        Assert.Equal("4", question.GetProperty("subparts").EnumerateArray()
+            .Single(p => p.GetProperty("printedPath").GetProperty("value").ValueEquals("a"))
+            .GetProperty("responsePositions")[0].GetProperty("response").GetProperty("finalAnswer")
+            .GetProperty("value").GetString());
     }
 
     [Theory]
@@ -214,7 +226,7 @@ public sealed partial class ExamCandidatesPostgresTests
     public async Task ReviewedAndArchivedCandidateCannotBeRecreated(ReviewStatus status)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
-        var f = new ExamMcpFixture(database);
+        var f = new ExamMcpFixture(database, configured: false);
         await f.SeedAsync();
         var q = ExamCandidatesTests.Candidate(f.Pages);
         var stableId = await Capture(database, f);

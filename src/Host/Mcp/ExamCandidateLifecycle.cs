@@ -55,21 +55,26 @@ internal static class ExamCandidateLifecycle
                 ResolvePointer(result.Snapshot, link.Path) is not JsonObject target ||
                 Str(target.Parent?.Parent?["stableId"]) != link.Position ||
                 !JsonNode.DeepEquals(target, link.Fact)) continue;
-            target["origin"] = "correction";
-            target["status"] = link.Confirmed ? "verified" : "superseded";
-            target["recordedAt"] = DateTimeOffset.UtcNow.ToString("O");
-            target["recordedBy"] = new JsonObject { ["role"] = "service", ["ref"] = "exam-candidates" };
-            target["supersedes"] = new JsonObject
-            {
-                ["path"] = link.Path, ["previousValue"] = link.Fact["value"]!.DeepClone(),
-                ["evidence"] = link.Fact["evidence"]!.DeepClone()
-            };
-            if (link.Confirmed) target["value"]!["kind"] = "mistake";
+            Correct(target, link);
             changed = true;
         }
         if (!changed) return result;
         var validation = ExamRecordValidator.ValidateSnapshot(previous, result.Snapshot, context, retainHistoricalSources: true);
         return result with { Accepted = validation.Accepted, Changed = validation.Accepted,
             Outcome = validation.Outcome, Validation = validation, Findings = validation.Findings };
+    }
+
+    internal static void Correct(JsonObject target, Transition link)
+    {
+        target["origin"] = "correction";
+        target["status"] = link.Confirmed ? "verified" : "superseded";
+        target["recordedAt"] = DateTimeOffset.UtcNow.ToString("O");
+        target["recordedBy"] = new JsonObject { ["role"] = "service", ["ref"] = "exam-candidates" };
+        target["supersedes"] = new JsonObject
+        {
+            ["path"] = link.Path, ["previousValue"] = link.Fact["value"]!.DeepClone(),
+            ["evidence"] = link.Fact["evidence"]!.DeepClone()
+        };
+        if (link.Confirmed) target["value"]!["kind"] = "mistake";
     }
 }

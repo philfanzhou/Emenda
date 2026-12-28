@@ -137,7 +137,16 @@ internal sealed class ExamCandidateAssociation(JsonObject body, JsonObject posit
         var item = await TargetAsync(db, call, question, ct);
         if (item is null || item.Status is not ((int)ReviewStatus.PendingReview or (int)ReviewStatus.Confirmed))
             return false;
-        if (Links(position).Contains(item.Id)) return true;
+        if (Links(position).Contains(item.Id))
+        {
+            var confirmed = (await ExamCandidateLifecycle.InspectAsync(db, call, body, ct)).FirstOrDefault(link =>
+                link.Confirmed && link.Position == Str(position["stableId"]) &&
+                Str(link.Fact["value"]?["targetId"]) == item.Id.ToString("D"));
+            if (confirmed is null) return true;
+            ExamCandidateLifecycle.Correct(confirmed.Fact, confirmed);
+            await SaveAsync(db, call, ct);
+            return true;
+        }
         var activity = call.Exam.ToString("D");
         var target = item.Id.ToString("D");
         var version = result.Version.ToString(CultureInfo.InvariantCulture);
@@ -155,9 +164,14 @@ internal sealed class ExamCandidateAssociation(JsonObject body, JsonObject posit
             origin = "derivation", status = "verified", recordedBy = new { actor.Role, actor.Ref },
             recordedAt = DateTimeOffset.UtcNow
         }, JsonSerializerOptions.Web));
+        await SaveAsync(db, call, ct);
+        return true;
+    }
+
+    private async Task SaveAsync(MistakeDbContext db, ExamDelegation call, CancellationToken ct)
+    {
         var key = Payload.Identity($"exam-candidate-link:{call.Request:N}");
         await new ExamRecordStore(db).SaveAsync(ExamRecordWire.Access(call) with { RequestId = call.Request },
             new(revision, key, 1, body.ToJsonString(), call.Digest), ct);
-        return true;
     }
 }

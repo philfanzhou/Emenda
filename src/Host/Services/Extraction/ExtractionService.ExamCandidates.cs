@@ -108,7 +108,10 @@ public sealed partial class ExtractionService
                 await RequireIdleAsync(db, id, ct);
                 await EnsureKeyAvailableAsync(db, id, request, ct);
             }
-            else previous = await RequireRevisionReadyAsync(db, id, job, request, input.ExpectedVersion, null, ct);
+            // Delegated questions are already analyzed. A later batch or link-only retry
+            // needs the same concurrency checks as an automated revision, without a model.
+            else previous = await RequireRevisionReadyAsync(db, id, job, request, input.ExpectedVersion, null, ct,
+                requiresAnalysis: false);
         }
         var sources = Sources(job);
         if (sources.Count != pages.Length || sources.Where((s, i) => s.Sha256 != pages[i].Sha256 ||

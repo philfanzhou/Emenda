@@ -15,7 +15,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Emenda.Service.Tests;
 
-internal sealed class ExamMcpFixture(PostgresTestDatabase database)
+internal sealed class ExamMcpFixture(PostgresTestDatabase database, bool configured = true)
 {
     internal readonly ExamDelegation Call = new("portal", Guid.NewGuid().ToString(), Guid.NewGuid(), Guid.NewGuid(),
         Guid.NewGuid(), 2, "", Guid.NewGuid(), Guid.NewGuid(), "");
@@ -27,7 +27,8 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
 
     internal ExtractionService Service() => new(Options, new LayoutObjectStore(Options, database.Files),
         Moq.Mock.Of<IQuestionAnalysisClient>(), Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
-        Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
+        Microsoft.Extensions.Options.Options.Create(configured ? TestExtraction.Configured() : new ExtractionOptions()),
+        NullLogger<ExtractionService>.Instance);
 
     internal async Task SeedAsync()
     {
