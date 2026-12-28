@@ -374,13 +374,13 @@ internal static class ExamRecordScoreAnalyzer
             }
         }
 
-        // Every position mark and shared mark is a contribution. An explicit group that declares both
-        // earned and maximum owns the contributors of its members. A group that omits a declared value
-        // owns only member contributors of its own basis, so other-basis contributors stay in their own
-        // basis. Any contributor not owned by an explicit group is still grouped by its declared basis so
-        // recorded, direct, reconstructed, estimated and unknown values stay separate, never disappear and
-        // each shared mark is counted once.
-        if (!unscored)
+        // Every position mark and shared mark is a contribution, on scored and unscored documents alike.
+        // An explicit group that declares both earned and maximum owns the official-basis contributors of
+        // its members, while estimated and unknown member marks stay visible under their own basis and are
+        // never absorbed. A group that omits a declared value owns only member contributors of its own
+        // basis, so other-basis contributors stay in their own basis. Any contributor not owned by an
+        // explicit group is still grouped by its declared basis so recorded, direct, reconstructed,
+        // estimated and unknown values stay separate, never disappear and each shared mark is counted once.
         {
             var consumedMarks = new HashSet<string>(StringComparer.Ordinal);
             var unresolvedMixedMarks = new HashSet<string>(StringComparer.Ordinal);
@@ -393,10 +393,18 @@ internal static class ExamRecordScoreAnalyzer
                     if (positionByRef.TryGetValue(member, out var position))
                     {
                         foreach (var mark in position.Marks)
+                        {
+                            var markBasis = NormalizeBasis(mark.Basis);
+                            if (markBasis is BasisEstimated or BasisUnknown && markBasis != group.EffectiveBasis)
+                                continue; // estimated and unknown marks stay visible under their own basis
                             consumedMarks.Add(mark.Pointer);
+                        }
                     }
                     else if (sharedById.TryGetValue(member, out var shared))
                     {
+                        var markBasis = NormalizeBasis(shared.Basis);
+                        if (markBasis is BasisEstimated or BasisUnknown && markBasis != group.EffectiveBasis)
+                            continue; // estimated and unknown marks stay visible under their own basis
                         consumedMarks.Add(shared.Pointer);
                     }
                 }
@@ -505,27 +513,31 @@ internal static class ExamRecordScoreAnalyzer
         }
 
         // Official question total: recorded, direct and reconstructed groups (explicit or implicit) count once
-        // by disjoint membership; estimated and unknown bases never become the official score, and derived
-        // residuals are informational.
+        // by disjoint membership; estimated and unknown bases never become the official score, derived
+        // residuals are informational and an unscored paper or question keeps every contribution visible
+        // without counting any of them.
         var counted = new List<GroupState>();
         var coveredPositions = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var basis in BasisOrder)
+        if (!unscored)
         {
-            foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal && group.EffectiveBasis == basis
-                         && group.CountsTowardQuestionTotal && (group.ChosenEarned.HasValue || group.ChosenMaximum.HasValue)))
+            foreach (var basis in BasisOrder)
             {
-                var countedPositions = group.BasisPositions ?? group.MemberPositions;
-                if (countedPositions.Count > 0 && countedPositions.Any(coveredPositions.Contains))
+                foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal && group.EffectiveBasis == basis
+                             && group.CountsTowardQuestionTotal && (group.ChosenEarned.HasValue || group.ChosenMaximum.HasValue)))
                 {
-                    group.CountsTowardQuestionTotal = false;
-                    continue;
+                    var countedPositions = group.BasisPositions ?? group.MemberPositions;
+                    if (countedPositions.Count > 0 && countedPositions.Any(coveredPositions.Contains))
+                    {
+                        group.CountsTowardQuestionTotal = false;
+                        continue;
+                    }
+                    counted.Add(group);
+                    foreach (var positionRef in countedPositions)
+                        coveredPositions.Add(positionRef);
                 }
-                counted.Add(group);
-                foreach (var positionRef in countedPositions)
-                    coveredPositions.Add(positionRef);
             }
         }
-        // Any group not reached by the basis pass (estimated/unknown, residual or overlapping) never counts.
+        // Any group not reached by the basis pass (estimated/unknown, residual, overlapping or unscored) never counts.
         foreach (var group in groupStates.Where(group => !counted.Contains(group)))
             group.CountsTowardQuestionTotal = false;
 

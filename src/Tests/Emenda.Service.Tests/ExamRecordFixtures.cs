@@ -1184,6 +1184,84 @@ internal static class ExamRecordFixtures
         return document;
     }
 
+    internal static JsonObject EstimatedMemberInFullyDeclaredGroupDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var recorded = Position("p1", "sid-p1", withMark: false);
+        recorded["originalMarking"] = new JsonArray(Mark("m1", 2, 5, "recorded"));
+        var estimated = Position("p2", "sid-p2", withMark: false);
+        estimated["originalMarking"] = new JsonArray(Mark("m2", 1, 2, "estimated"));
+        question["responsePositions"] = new JsonArray(recorded, estimated);
+        question["scoreGroups"] = new JsonArray(Group("g-recorded", new[] { "p1", "p2" }, 3, 7, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject UnknownMemberInRecordedControlDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var recorded = Position("p1", "sid-p1", withMark: false);
+        recorded["originalMarking"] = new JsonArray(Mark("m1", 2, 5, "recorded"));
+        var unknown = Position("p2", "sid-p2", withMark: false);
+        var unknownMark = Mark("m2", 1, 2);
+        unknownMark.Remove("basis");
+        unknown["originalMarking"] = new JsonArray(unknownMark);
+        question["responsePositions"] = new JsonArray(recorded, unknown);
+        question["scoreGroups"] = new JsonArray(Group("g-control", new[] { "p1", "p2" }, 3, 7, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject UnscoredPaperWithMarksDocument()
+    {
+        var document = Clean();
+        document["source"]!.AsObject()["recordContext"]!.AsObject()["scoreStatus"] =
+            TextFact("unscored", "original_evidence");
+        var question = QuestionOf(document);
+        var recorded = Position("p1", "sid-p1", withMark: false);
+        recorded["originalMarking"] = new JsonArray(Mark("m1", 3, 5, "recorded"));
+        var direct = Position("p2", "sid-p2", withMark: false);
+        direct["originalMarking"] = new JsonArray(Mark("m2", 1, 2, "direct"));
+        var estimated = Position("p3", "sid-p3", withMark: false);
+        estimated["originalMarking"] = new JsonArray(Mark("m3", 4, 4, "estimated"));
+        question["responsePositions"] = new JsonArray(recorded, direct, estimated);
+        question["scoreGroups"] = new JsonArray(Group("g-rec", new[] { "p1" }, 3, 5, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(3, 3), Slice(3, 3));
+        return document;
+    }
+
+    internal static JsonObject OverlappingBasisGroupsDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var scored = Position("q1.r1", "sid-q1-r1", withMark: false);
+        scored["originalMarking"] = new JsonArray(Mark("m1", 2, 5, "recorded"));
+        var controlMember = Position("p2", "sid-p2", withMark: false);
+        question["responsePositions"] = new JsonArray(scored, controlMember);
+        question["scoreGroups"] = new JsonArray(
+            Group("g-rec", new[] { "q1.r1", "p2" }, 2, 5, "recorded"),
+            Group("g-dir", new[] { "q1.r1" }, 2, 5, "direct"),
+            Group("g-recon", new[] { "q1.r1" }, 2, 5, "reconstructed"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject ControlWithMismatchingDirectSumDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        first["originalMarking"] = new JsonArray(Mark("m1", 3, 5, "direct"));
+        var second = Position("p2", "sid-p2", withMark: false);
+        second["originalMarking"] = new JsonArray(Mark("m2", 1, 2, "direct"));
+        question["responsePositions"] = new JsonArray(first, second);
+        question["scoreGroups"] = new JsonArray(Group("g-control", new[] { "p1", "p2" }, 2, 5, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
     internal static JsonObject ControlWithAllMembersDirectlyScoredDocument()
     {
         var document = Clean();
