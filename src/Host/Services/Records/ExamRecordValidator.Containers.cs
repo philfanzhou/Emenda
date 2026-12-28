@@ -292,7 +292,9 @@ public static partial class ExamRecordValidator
 
         foreach (var container in containers)
         {
-            if (ExamRecordJson.Obj(container.Node["lineage"]) is not null)
+            if (ExamRecordJson.Obj(container.Node["lineage"]) is not null &&
+                !(container.StableId is { } id && baseline.ByStableId.TryGetValue(id, out var prior) &&
+                  JsonNode.DeepEquals(prior.Node["lineage"], container.Node["lineage"])))
                 ValidateLineage(container, evidence.Ids, baseline.EvidenceIds, evidence.ById, baseline.StableIds, proposedStableIds, hits);
         }
 
@@ -1167,7 +1169,10 @@ public static partial class ExamRecordValidator
         {
             var node = group.Node;
             var pointer = group.Pointer;
-            var groupKey = group.ScopeRef ?? pointer;
+            // Replays may use the read-base local ID without spelling out its stable ID.
+            var priorId = group.LocalId is null ? null :
+                baselineScope?.ScoreGroups.FirstOrDefault(g => g.LocalId == group.LocalId)?.StableId;
+            var groupKey = group.StableId ?? priorId ?? group.LocalId ?? pointer;
             var memberRefs = new List<string>();
             var distinct = new HashSet<string>(StringComparer.Ordinal);
             if (ExamRecordJson.Arr(node["members"]) is { } members)
