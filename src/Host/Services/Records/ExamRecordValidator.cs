@@ -889,7 +889,9 @@ public static partial class ExamRecordValidator
 
         if (isExternalLink)
         {
-            if (status != "verified")
+            var retired = status == "superseded" && role == "service" && origin == "correction" &&
+                ExamRecordJson.Str(fact["value"]?["kind"]) is "candidate" or "mistake";
+            if (status != "verified" && !retired)
                 hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnverifiedExternalLink, factPointer, Details: Details(("status", status))));
             if (ExamRecordJson.Obj(fact["value"]) is { } target)
             {

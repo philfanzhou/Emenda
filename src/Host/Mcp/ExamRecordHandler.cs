@@ -62,6 +62,15 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
                 recordState = "available", query.View, snapshot.Revision, slice = slice.Items
             });
             if (slice.NextCursor != null) response["nextCursor"] = slice.NextCursor;
+            if (view == ExamRecordView.Questions)
+            {
+                // The pinned slice stays byte-for-byte historical. A separate marker prevents
+                // clients from treating an old candidate association as live review authority.
+                var changes = await ExamCandidateLifecycle.InspectAsync(db, call, response["slice"]!, ct);
+                if (changes.Count > 0)
+                    response["linkDrift"] = JsonSerializer.SerializeToNode(changes.Select(link =>
+                        new { pointer = "/slice" + link.Path, state = "superseded" }));
+            }
             if (view == ExamRecordView.Pages)
             {
                 var ids = slice.Items.Select(p => p.GetProperty("pageId").GetString()).ToHashSet();

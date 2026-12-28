@@ -44,6 +44,7 @@ internal sealed record ExamRecordProposal(ExamRecordChange Change, ExamRecordMer
         };
         var result = ExamRecordMerge.Apply(scope, actor, input.Delta, DateTimeOffset.UtcNow, context,
             new(input.BaselineDigest), new(baseline.Digest), ExamRecordWire.Guidance);
+        result = await ExamCandidateLifecycle.ReconcileAsync(db, call, scope.BaseBody, result, context, ct);
         return new(input, result);
     }
 

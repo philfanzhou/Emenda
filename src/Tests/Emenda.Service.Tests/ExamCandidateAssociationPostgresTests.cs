@@ -4,7 +4,6 @@ using Emenda.Database.Repositories;
 using Emenda.Domain.Models;
 using Emenda.Domain.Services;
 using Emenda.Host.Mcp;
-using Emenda.Host.Services.ExamRecords;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Records;
 using Emenda.Service.Intake;
@@ -40,17 +39,11 @@ public sealed partial class ExamCandidatesPostgresTests
             questions = new[] { new { @ref = "q", paperSection = Read("A"), printedNumber = Read("1"),
                 subparts = new[] { Part("a", answer), Part("b", "correct") } } }
         }, JsonSerializerOptions.Web)!.AsObject();
-        var result = ExamRecordMerge.Apply(new()
-        {
-            ActivityId = f.Call.Exam.ToString(), BaseRevision = 0, BaseBody = new(),
-            CurrentPages = baseline.Pages.Select(p => new ExamRecordPage(p.PageId.ToString(), p.Order, p.Digest, p.SourceVersion)).ToArray()
-        }, ExamRecordActor.Agent("exam"), change, DateTimeOffset.UtcNow);
-        Assert.True(result.Accepted, JsonSerializer.Serialize(result.Findings));
-        var document = result.Snapshot!;
-        var body = document.ToJsonString();
-        await new ExamRecordStore(db).SaveAsync(ExamRecordWire.Access(f.Call with { Operation = "save_exam_record" }),
-            new(0, Guid.NewGuid(), 1, body, ExamRecordValidation.Hash(body)));
-        return Selected(document)["stableId"]!.GetValue<string>();
+        var result = (await f.InvokeAsync("save_exam_record", new { requestKey = Guid.NewGuid(),
+            expectedRevision = 0, formatVersion = 1, baselineDigest = baseline.Digest, delta = change })).Body;
+        Assert.True(result.TryGetProperty("outcome", out var outcome) && outcome.ValueEquals("committed"), result.GetRawText());
+        var saved = await new ExamRecordStore(db).ReadAsync(ExamRecordWire.Access(f.Call), null);
+        return Selected(JsonNode.Parse(saved!.Body)!)["stableId"]!.GetValue<string>();
     }
 
     private static JsonObject Selected(JsonNode document) =>
@@ -80,11 +73,29 @@ public sealed partial class ExamCandidatesPostgresTests
         var input = new { expectedVersion = candidateFirst ? 1 : 0, fingerprint = await Fingerprint(f), questions,
             recordReference = new { stableId, revision = 1 } };
         var request = Guid.NewGuid();
+        // Simulate an interruption after both writes and before the enclosing receipt commits.
+        await using (var interrupted = database.CreateContext())
+        {
+            interrupted.CallerScope = f.Call.Caller;
+            await using var tx = await interrupted.Database.BeginTransactionAsync();
+            await new ExamCandidatesHandler(interrupted, f.Service()).ExecuteAsync(
+                f.Call with { Operation = Submit, Request = request, Digest = Payload.HashJson(input) },
+                JsonSerializer.SerializeToElement(input, JsonSerializerOptions.Web), default);
+            Assert.Equal(2, (await new ExamRecordStore(interrupted).ReadAsync(ExamRecordWire.Access(f.Call), null))!.Revision);
+            await tx.RollbackAsync();
+        }
         var receipt = await f.Data(Submit, input, request);
         Assert.Equal("linked", receipt.GetProperty("recordAssociation").GetProperty("state").GetString());
         Assert.Single(receipt.GetProperty("recordAssociation").EnumerateObject());
         Assert.Equal(candidateFirst ? 0 : 1, receipt.GetProperty("submitted").GetInt32());
         Assert.True(JsonElement.DeepEquals(receipt, await f.Data(Submit, input, request)));
+        if (candidateFirst)
+        {
+            var repeated = await f.Data(Submit, new { expectedVersion = 1, fingerprint = await Fingerprint(f), questions,
+                recordReference = new { stableId, revision = 2 } });
+            Assert.Equal("linked", repeated.GetProperty("recordAssociation").GetProperty("state").GetString());
+            Assert.Equal(0, repeated.GetProperty("submitted").GetInt32());
+        }
         var digest = Payload.HashJson(input);
         await f.InvokeAsync(Submit, new { stage = "receipt", sha256 = digest }, request: request, denied: true);
         f.Config["Emenda:Mcp:ExamRecordWrites"] = "false";
@@ -102,7 +113,8 @@ public sealed partial class ExamCandidatesPostgresTests
         var after = JsonNode.Parse(current.Body);
         var selected = Selected(after!);
         var link = Assert.Single(selected["externalLinks"]!.AsArray());
-        Assert.Equal(candidate.QuestionId, link!["value"]!["targetId"]!.GetValue<Guid>());
+        Assert.NotEqual(candidate.QuestionId, item.Id);
+        Assert.Equal(item.Id, link!["value"]!["targetId"]!.GetValue<Guid>());
         Assert.Equal("verified", link["status"]!.GetValue<string>());
         Assert.Equal("service", link["recordedBy"]!["role"]!.GetValue<string>());
         selected.Remove("externalLinks");
@@ -119,6 +131,11 @@ public sealed partial class ExamCandidatesPostgresTests
         var stableId = await Capture(database, f, "different");
         var fingerprint = await Fingerprint(f);
         object Input(object? recordReference) => new { expectedVersion = 0, fingerprint, questions, recordReference };
+        f.Config["Emenda:ExamPilot:Students:0"] = f.Call.Student;
+        f.Config["Emenda:ExamPilot:Prepare"] = "true";
+        f.Config["Emenda:ExamPilot:Records"] = "false";
+        await f.InvokeAsync(Submit, Input(new { stableId, revision = 1 }), denied: true);
+        f.Config["Emenda:ExamPilot:Records"] = "true";
         var rejected = await f.Data(Submit, Input(new { stableId = "foreign", revision = 1 }));
         Assert.Equal("record_reference_rejected", rejected.GetProperty("recordAssociation").GetProperty("code").GetString());
         foreach (var invalid in new object?[] { null, "wrong", new { stableId, revision = 2 },
@@ -217,6 +234,36 @@ public sealed partial class ExamCandidatesPostgresTests
             questions = new[] { q with { QuestionId = Guid.NewGuid() } } });
         Assert.False(resubmit.Body.GetProperty("success").GetBoolean());
         Assert.Equal((int)status, (await db.MistakeItems.AsNoTracking().SingleAsync()).ReviewStatus);
-        Assert.Equal(2, (await new ExamRecordStore(db).ReadAsync(ExamRecordWire.Access(f.Call), null))!.Revision);
+        var store = new ExamRecordStore(db);
+        var accessScope = ExamRecordWire.Access(f.Call);
+        var snapshot = await store.ReadAsync(accessScope, null);
+        Assert.Equal(2, snapshot!.Revision);
+        var read = (await f.InvokeAsync("get_exam_record", new { view = "questions" })).Body;
+        Assert.Equal("superseded", Assert.Single(read.GetProperty("linkDrift").EnumerateArray()).GetProperty("state").GetString());
+        Assert.Equal(2, (await store.ReadAsync(accessScope, null))!.Revision);
+        var question = JsonNode.Parse(snapshot.Body)!["questions"]![0]!;
+        var part = question["subparts"]!.AsArray().Single(p => p!["printedPath"]!["value"]!.ToString() == "a")!;
+        var delta = new { questions = new[] { new
+        {
+            @ref = "q", stableId = question["stableId"]!.ToString(), subparts = new[] { new
+            {
+                @ref = "a", stableId = part["stableId"]!.ToString(),
+                responsePositions = new[] { new { @ref = "pos-a", stableId } }
+            } }
+        } } };
+        var update = new { requestKey = Guid.NewGuid(), expectedRevision = 2, formatVersion = 1,
+            baselineDigest = (await ExamRecordBaseline.ReadAsync(db, f.Call, default)).Digest, delta };
+        var request = Guid.NewGuid();
+        var saved = (await f.InvokeAsync("save_exam_record", update, request: request)).Body;
+        Assert.True(saved.TryGetProperty("outcome", out var outcome) && outcome.ValueEquals("committed"), saved.GetRawText());
+        Assert.True(JsonElement.DeepEquals(saved, (await f.InvokeAsync("save_exam_record", update, request: request)).Body));
+        var latest = await store.ReadAsync(accessScope, null);
+        Assert.Equal(3, latest!.Revision);
+        var link = Selected(JsonNode.Parse(latest.Body)!)["externalLinks"]![0]!;
+        Assert.Equal("candidate", link["supersedes"]!["previousValue"]!["kind"]!.ToString());
+        Assert.Equal("correction", link["origin"]!.ToString());
+        Assert.Equal(status == ReviewStatus.Confirmed ? "verified" : "superseded", link["status"]!.ToString());
+        Assert.Equal(status == ReviewStatus.Confirmed ? "mistake" : "candidate", link["value"]!["kind"]!.ToString());
+        Assert.Equal(snapshot.Body, (await store.ReadAsync(accessScope, 2))!.Body);
     }
 }

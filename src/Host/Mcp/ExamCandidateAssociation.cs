@@ -2,12 +2,14 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Emenda.Database;
+using Emenda.Domain.Models;
 using Emenda.Host.Services.ExamRecords;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Records;
 using Emenda.Host.Services.Reports;
 using Emenda.Service.Intake;
 using Emenda.Service.Records;
+using Microsoft.EntityFrameworkCore;
 using static Emenda.Host.Services.Records.ExamRecordJson;
 
 namespace Emenda.Host.Mcp;
@@ -43,35 +45,57 @@ internal sealed class ExamCandidateAssociation(JsonObject body, JsonObject posit
         if (snapshot?.Revision != revision) return null;
         var document = JsonNode.Parse(snapshot.Body)!.AsObject();
         var baseline = await ExamRecordBaseline.ReadAsync(db, call, ct);
-        return Resolve(document, stableId, revision, baseline.Pages, candidate);
+        var item = await TargetAsync(db, call, candidate.QuestionId, ct);
+        return Resolve(document, stableId, revision, baseline.Pages, candidate, item?.Id);
     }
 
+    private sealed record Target(Guid Id, int Status);
+
+    // The submitted question UUID is never a mistake item identity. Resolve the binding
+    // through the current authorized job and verify the actual business item.
+    private static Task<Target?> TargetAsync(MistakeDbContext db, ExamDelegation call, Guid questionId,
+        CancellationToken ct) => db.Database.SqlQuery<Target>($"""
+            SELECT item.id AS "Id", item.review_status AS "Status"
+            FROM student_exam exam
+            JOIN extraction_question q ON q.job_id=exam.analysis_job AND q.active
+            JOIN mistake_item item ON item.id=q.item_id AND item.student_id=exam.student_id
+                AND item.source_exam_id=exam.id AND item.subject=exam.subject
+            WHERE exam.student_id={call.Student} AND exam.id={call.Exam} AND exam.subject={call.Subject}
+                AND q.id={questionId}
+            """).SingleOrDefaultAsync(ct);
+
     internal static ExamCandidateAssociation? Resolve(JsonObject document, string stableId, int revision,
-        ExamRecordBaseline.Page[] pages, ExtractionService.ExamCandidate candidate)
+        ExamRecordBaseline.Page[] pages, ExtractionService.ExamCandidate candidate, Guid? itemId = null)
     {
-        var matches = Positions(document).Where(p => Str(p["stableId"]) == stableId).Take(2).ToArray();
+        var positions = Positions(document).ToArray();
+        var matches = positions.Where(p => Str(p["stableId"]) == stableId).Take(2).ToArray();
         if (matches.Length != 1) return null;
         var selected = matches[0];
         var previous = Links(selected).ToArray();
-        if (previous.Any(link => link != candidate.QuestionId) ||
-            Positions(document).Any(p => p != selected && Links(p).Contains(candidate.QuestionId))) return null;
+        if (previous.Any(link => link != itemId) ||
+            itemId.HasValue && positions.Any(p => p != selected && Links(p).Contains(itemId.Value))) return null;
         var answer = selected["response"]?["finalAnswer"];
         var cited = (Arr(answer?["evidence"]) ?? []).Select(Str).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        var descriptors = (Arr(document["source"]?["evidence"]) ?? []).OfType<JsonObject>()
-            .Where(e => cited.Contains(Str(e["id"])!)).ToArray();
+        var descriptors = (Arr(document["source"]?["evidence"]) ?? []).OfType<JsonObject>().ToArray();
         var current = descriptors.Where(e => pages.Any(page =>
             page.PageId.ToString("D") == Str(e["pageId"]) && page.SourceVersion == Str(e["sourceVersion"]) &&
             page.Digest == Str(e["sourceDigest"]))).ToArray();
-        if (descriptors.Length > 0 && current.Length == 0) return null;
-        var ids = current.Where(e => candidate.Regions.Any(region => Supports(e, region)))
-            .Select(e => Str(e["id"])!).Distinct().ToArray();
+        if (cited.Count > 0 && !current.Any(e => cited.Contains(Str(e["id"])!))) return null;
+        var support = current.Where(e => candidate.Regions.Any(region => Supports(e, region)))
+            .Select(e => Str(e["id"])!).ToHashSet(StringComparer.Ordinal);
+        var ids = cited.Where(support.Contains).Order(StringComparer.Ordinal).ToArray();
+        var ambiguous = positions.Any(p => p != selected &&
+            FactString(p["response"]?["finalAnswer"]) == candidate.StudentAnswer &&
+            (Arr(p["response"]?["finalAnswer"]?["evidence"]) ?? []).Any(id => support.Contains(Str(id)!)));
         // Never substitute a different position or treat a pending reading as a confirmation.
-        if (candidate.StudentAnswer == null || FactString(answer) != candidate.StudentAnswer ||
+        if (ambiguous || candidate.StudentAnswer == null || FactString(answer) != candidate.StudentAnswer ||
             FactStatus(answer) is not ("unverified" or "verified") ||
             Ancestors(selected).Any(a => a["unresolvedAlignment"] != null))
             ids = [];
         return new(document, selected, revision, ids);
     }
+
+    internal bool HasUniqueEvidence => evidence.Length > 0;
 
     private static IEnumerable<JsonObject> Positions(JsonObject document)
     {
@@ -90,7 +114,7 @@ internal sealed class ExamCandidateAssociation(JsonObject body, JsonObject posit
     private static IEnumerable<Guid> Links(JsonObject response)
     {
         foreach (var fact in (Arr(response["externalLinks"]) ?? []).OfType<JsonObject>())
-            if (Str(fact["value"]?["kind"]) == "candidate" &&
+            if (FactStatus(fact) == "verified" && Str(fact["value"]?["kind"]) is "candidate" or "mistake" &&
                 Guid.TryParse(Str(fact["value"]?["targetId"]), out var id)) yield return id;
     }
 
@@ -109,12 +133,16 @@ internal sealed class ExamCandidateAssociation(JsonObject body, JsonObject posit
     internal async Task<bool> LinkAsync(MistakeDbContext db, ExamDelegation call,
         ExtractionService.CandidateResult result, CancellationToken ct)
     {
-        if (result.QuestionId is not Guid candidate || evidence.Length == 0) return false;
-        if (Links(position).Contains(candidate)) return true;
+        if (result.QuestionId is not Guid question || !HasUniqueEvidence) return false;
+        var item = await TargetAsync(db, call, question, ct);
+        if (item is null || item.Status is not ((int)ReviewStatus.PendingReview or (int)ReviewStatus.Confirmed))
+            return false;
+        if (Links(position).Contains(item.Id)) return true;
         var activity = call.Exam.ToString("D");
-        var target = candidate.ToString("D");
+        var target = item.Id.ToString("D");
         var version = result.Version.ToString(CultureInfo.InvariantCulture);
-        const ExamRecordExternalLinkKind kind = ExamRecordExternalLinkKind.Candidate;
+        var kind = item.Status == (int)ReviewStatus.Confirmed
+            ? ExamRecordExternalLinkKind.Mistake : ExamRecordExternalLinkKind.Candidate;
         var actor = ExamRecordActor.Service("exam-candidates");
         var decision = ExamRecordExternalLinkPolicy.Evaluate(
             new(actor, kind, target, version, "verified", Evidence: evidence),
@@ -128,7 +156,7 @@ internal sealed class ExamCandidateAssociation(JsonObject body, JsonObject posit
             recordedAt = DateTimeOffset.UtcNow
         }, JsonSerializerOptions.Web));
         var key = Payload.Identity($"exam-candidate-link:{call.Request:N}");
-        await new ExamRecordStore(db).SaveAsync(ExamRecordWire.Access(call),
+        await new ExamRecordStore(db).SaveAsync(ExamRecordWire.Access(call) with { RequestId = call.Request },
             new(revision, key, 1, body.ToJsonString(), call.Digest), ct);
         return true;
     }
