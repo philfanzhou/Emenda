@@ -25,6 +25,9 @@ public sealed class ExamRecordScoringPostgresTests
             return (JsonObject)await handler.ExecuteAsync(request, ExamTransport.Parse(bytes), default);
         }
 
+        initial["evidence"]![0]!["locator"] = JsonNode.Parse("""
+            {"kind":"coarse_region","region":{"x":0.1,"y":0.1,"width":0.4,"height":0.2}}
+            """);
         var first = await Invoke("save_exam_record", new
         {
             expectedRevision = 0, formatVersion = 1, baselineDigest = baseline.Digest,
@@ -35,7 +38,7 @@ public sealed class ExamRecordScoringPostgresTests
         {
             scoringRules = new[]
             {
-                new { id = "units", each = 2, evidence = new[] { "ev" },
+                new { id = "units", each = 2, instruction = "2 points each", evidence = new[] { "ev" },
                     targets = new[] { new { question = "q1", checks = new[] { "p1" } } } }
             }
         };

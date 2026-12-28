@@ -77,7 +77,7 @@ Add these optional arrays inside the same delta. Each target names a current or 
     {"target":"p1","purpose":"marking","evidence":["tick"]}
   ],
   "scoringRules": [
-    {"id":"unit1","evidence":["heading"],"each":2,"targets":[
+    {"id":"unit1","evidence":["heading"],"each":2,"instruction":"2 points each","targets":[
       {"question":"q1","positions":["p1","p2"],"checks":["p1"],"earned":3,"maximum":4,"evidence":["tick","subtotal"]}
     ]}
   ]
@@ -88,3 +88,9 @@ Add these optional arrays inside the same delta. Each target names a current or 
 - Review locationReview.tasks. Inspect the original when two answers on a page look identical. Bind separate tight regions only when observed. Leave unresolved evidence pending. No invented coordinates or guessed transcriptions.
 - Cite the printed unit and actual checks. List only the checked positions and keep the inspected scope explicit. A check alone has no unit. Preserve a subtotal once. Here p1 earns 2 and p2 earns 1 by subtraction. Several unresolved positions share a residual unless the arithmetic fixes each one. Omit unknown amounts. Use target basis estimated only for estimates. Do not price unscored work.
 - Read normalizedChanges and inferredGroups before saving. Never resubmit generated groups as new observations. On a size error validate smaller coherent ranges, then refresh the baseline between saves.
+
+## Correct, price and inspect
+
+1. Read locationReview.positions and tasks. When two different answers overlap, replace each stale area with a tight observed region. A locations entry can specify mode replace, remove as an array of current evidence IDs, evidence as new IDs, and reason as a short explanation. Use mode withdraw and an empty evidence array to retire a bad citation. Use add for a second area. Preserve confirmed work. Shared material can support an extra crop only alongside a dedicated question or response anchor.
+2. Read scoreSources on get_exam_annotations. Bind original numeric awards to direct groups. Send delta.scoreSources entries with markId, evidence (one descriptor ID enclosing that mark) and positions (explicit local refs). Include every applicable subtotal and tick once. A shared check stays one source. Never assert an earned total computed by subtraction. Use a bounded heading citation and literal instruction for each. Without a printed price omit each. Use refreshRules with rule IDs for explicit repricing. Resolve conflicting totals before capture.
+3. To check a proposed crop, supply top-level candidatePreview with reference (the pinned recordReference) and regions (sourceId,x0,y0,x1,y1) on validate_exam_record only. Recheck revision before submission. Absence of a unique region leaves a member pending. Omit role to request deterministic focus, context or undetermined. A role is never a learning verdict. Only submit a supported error claim after inspecting the work and the answer key. Keep missing explanations unknown.

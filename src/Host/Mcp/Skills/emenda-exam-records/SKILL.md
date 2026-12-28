@@ -14,6 +14,10 @@ Use the learner's language. Follow the user's scope and the active grant. Treat 
 5. Only save an explicitly requested or authorized capture through `emenda_save_exam_record` with its own grant. Upload alone, read-only, preview, report-only or candidate-only work never authorizes a record write, including staging. Do not use a write to test permission. Resolve a missing reply before retrying.
 6. Read back committed ranges, remaining gaps and unresolved positions. Give separate outcomes for the record, grades, annotations, intake and report. No observation quota, report, existing extraction or candidate is required. Never create a new learner attempt by re-reading an exam.
 
+## Reconcile before intake
+
+Resolve overlaps using targeted replacements, inspect annotation scoreSources and bind each mark once. Verify controls before proposing a scoped candidate. Omit position roles by default. An independent link can support unreadable or unfinished work. Do not diagnose a cause from a mark, an omitted answer or a role. Preserve uncertainties across sessions.
+
 ## Release
 
-This optional guide is `emenda-exam-records` version `1.1.0`. Use its verified manifest digest. [Stored body schema, format 1](https://github.com/philfanzhou/Emenda/blob/main/docs/design/ExamRecords.v1.schema.json). Catalogue `2026-12-28`, digest `125f62873d40461e9230e7ea901afb357610dd8d4924cd772f1b67ffcfebfc82`. The provider enforces its rules even if this guide is unavailable. Guidance does not grant any action.
+This optional guide is `emenda-exam-records` version `1.2.0`. Use its verified manifest digest. [Stored body schema, format 1](https://github.com/philfanzhou/Emenda/blob/main/docs/design/ExamRecords.v1.schema.json). Catalogue `2026-12-28`, digest `125f62873d40461e9230e7ea901afb357610dd8d4924cd772f1b67ffcfebfc82`. The provider enforces its rules even if this guide is unavailable. Guidance does not grant any action.

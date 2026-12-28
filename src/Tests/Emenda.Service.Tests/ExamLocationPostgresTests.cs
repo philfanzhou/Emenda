@@ -79,5 +79,23 @@ public sealed class ExamLocationPostgresTests
         Assert.Equal(2, historical["locationReview"]!["flagged"]!.GetValue<int>());
         var retry = await Commit(2, areas);
         Assert.False(retry["receipt"]!["changed"]!.GetValue<bool>());
+        var edit = new JsonObject
+        {
+            ["locations"] = JsonNode.Parse("""
+                [{"target":"p1","purpose":"response","mode":"replace","reason":"Remove overlap","remove":["first"],"evidence":["tight"]}]
+                """),
+            ["evidence"] = new JsonArray(Region("tight", .2m))
+        };
+        var revised = await Commit(2, edit);
+        Assert.Equal("committed", revised["outcome"]!.ToString());
+        Assert.Equal("rejected", (await Preview(3, edit))["outcome"]!.ToString());
+        var current = await Invoke("get", new { view = "questions", revision = 3 });
+        Assert.DoesNotContain("first", current["locations"]!.ToJsonString());
+        Assert.Contains("first", slice["locations"]!.ToJsonString());
+        edit["locations"]![0]!["mode"] = "withdraw";
+        edit["locations"]![0]!["remove"] = new JsonArray("tight");
+        edit["locations"]![0]!["evidence"] = new JsonArray();
+        edit.Remove("evidence");
+        Assert.Equal("committed", (await Commit(3, edit))["outcome"]!.ToString());
     }
 }

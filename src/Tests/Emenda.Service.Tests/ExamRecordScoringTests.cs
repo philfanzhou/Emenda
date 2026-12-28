@@ -23,6 +23,69 @@ public sealed class ExamRecordScoringTests
         return result;
     }
 
+    [Fact]
+    public void ReplacingUnitRecomputesGeneratedGroupsWithoutMutatingEarlierSnapshot()
+    {
+        var target = new { question = "q", checks = new[] { "a" } };
+        var prior = Accepted(Rules(target), Baseline()).Snapshot!;
+        var change = Rules(target);
+        change["refreshRules"] = new JsonArray("two");
+        change["scoringRules"]![0]!["each"] = 1;
+        Assert.False(Plan(change, prior).Accepted);
+        change["scoringRules"]![0]!["instruction"] = "每空1分";
+        var updated = Accepted(change, prior).Snapshot!;
+        Assert.Equal(1m, ExamRecordJson.FactNumber(Assert.Single(Groups(updated))!["earned"]));
+        Assert.Equal(2m, ExamRecordJson.FactNumber(Assert.Single(Groups(prior))!["earned"]));
+    }
+
+    [Fact]
+    public void MarkedSubtotalControlsResidualAndOutlawsDoubleAssignment()
+    {
+        var prior = Baseline();
+        var marks = new Dictionary<(string, string), ScoreSource>
+        {
+            [(Fx.P1, "subtotal")] = new("subtotal", "page", "本页 4/6", 4, 6, .2m, .2m),
+            [(Fx.P1, "zero")] = new("zero", "award", "0/2", 0, 2, .2m, .2m)
+        };
+        var delta = Rules(new { question = "q", positions = new[] { "a", "b" } });
+        delta["scoreSources"] = JsonNode.Parse("""
+            [{"evidence":"header","markId":"subtotal","positions":["a","b","c"]},
+             {"evidence":"header","markId":"zero","positions":["c"]}]
+            """);
+        var c = Question(prior)["responsePositions"]!.AsArray().Single(p => ExamRecordJson.Str(p!["ref"]) == "c")!;
+        c["originalMarking"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "zero", ["basis"] = Fx.Fact("direct", "header"),
+            ["value"] = Fx.Fact(0, "header"), ["maximum"] = Fx.Fact(2, "header")
+        });
+        ExamRecordMergeResult Run() => ExamRecordMerge.Apply(new ExamRecordScope
+        {
+            ActivityId = Fx.Activity, BaseRevision = 1, BaseBody = prior, CurrentPages = Fx.CurrentPages()
+        }, ExamRecordActor.Agent("reader"), delta, DateTimeOffset.UnixEpoch, new() { Marks = marks });
+        var valid = Run();
+        Assert.True(valid.Accepted, JsonSerializer.Serialize(valid.Findings));
+        Assert.Equal(2, Groups(valid.Snapshot!).Count);
+        delta["scoringRules"]![0]!["targets"]![0]!["earned"] = 3;
+        Assert.Contains("control_total_conflict", JsonSerializer.Serialize(Run().Findings));
+        delta["scoreSources"]!.AsArray().Add(JsonNode.Parse("""
+            {"evidence":"header","markId":"zero","positions":["b"]}
+            """));
+        Assert.Contains("mark_already_assigned", JsonSerializer.Serialize(Run().Findings));
+    }
+
+    [Fact]
+    public void ParseWholeAnnotationsAndRequireExplicitUnit()
+    {
+        var marks = new[] { "½/1", "本页 8/12", "暂评 8/12", "D 占 4/5", "5.28×12/44" }
+            .Select((text, i) => new { id = i.ToString(), type = "text", text, x = .1, y = .5 });
+        var sources = ScoreSource.Read(JsonSerializer.SerializeToElement(new { marks })).ToArray();
+        Assert.Equal(new[] { "award", "page", "estimate" }, sources.Select(o => o.Kind));
+        Assert.Equal(.5m, sources[0].Earned);
+        var delta = Rules(new { question = "q", checks = new[] { "a" } });
+        delta["scoringRules"]![0]!["instruction"] = "本题共6分";
+        Assert.False(Plan(delta, Baseline()).Accepted);
+    }
+
     private static object Read(object value, string page = "header") =>
         new { origin = "transcription", value, evidence = new[] { page } };
 
@@ -34,7 +97,7 @@ public sealed class ExamRecordScoringTests
         };
         return Accepted(JsonSerializer.SerializeToNode(new
         {
-            evidence = new[] { Fx.PageEvidence("header", Fx.P1, Fx.DigestP1), Fx.PageEvidence("next", Fx.P2, Fx.DigestP2) },
+            evidence = new[] { Fx.CoarseEvidence("header", Fx.P1, new(.1, .1, .4, .4), Fx.DigestP1), Fx.PageEvidence("next", Fx.P2, Fx.DigestP2) },
             questions = new object[]
             {
                 new { @ref = "q", printedNumber = Read("1"), paperSection = Read("A"),
@@ -48,7 +111,7 @@ public sealed class ExamRecordScoringTests
 
     private static JsonObject Rules(params object[] targets) => JsonSerializer.SerializeToNode(new
     {
-        scoringRules = new[] { new { id = "two", each = 2, evidence = new[] { "header" }, targets } }
+        scoringRules = new[] { new { id = "two", each = 2, instruction = "2 points each", evidence = new[] { "header" }, targets } }
     })!.AsObject();
 
     private static JsonObject Question(JsonObject body, string id = "q") =>
