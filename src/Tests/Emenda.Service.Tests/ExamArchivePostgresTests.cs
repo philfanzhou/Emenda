@@ -64,6 +64,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         var service = Service();
         var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
         var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service, new ExamTeaching()),
+            new ExamRecordHandler(db, Config),
             new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config),
             new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config),
             new ExamExportHandler(new(db, new(db, new(db), new(db)), new(db), new(db), service, Config), Config)]);
@@ -96,7 +97,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
     }
 }
 
-public sealed class ExamArchivePostgresTests
+public sealed partial class ExamArchivePostgresTests
 {
     [Fact]
     public async Task ContextAndConcurrentEditsStayOnOneAuthorizedArchive()
