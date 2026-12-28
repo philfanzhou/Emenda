@@ -9,7 +9,7 @@ release image plus a GitHub Release.
 
 | Workflow | Triggers | What it does |
 |---|---|---|
-| [`ci.yml`](../../.github/workflows/ci.yml) | `push` to `main`, `pull_request` to `main`, `workflow_call`, `workflow_dispatch` | Restores and builds `src/Emenda.sln` in Release, runs the Domain tests, runs the Service tests that do not require PostgreSQL (`FullyQualifiedName!~PostgresTests`), and builds the container image without pushing it. |
+| [`ci.yml`](../../.github/workflows/ci.yml) | `push` to `main`, `pull_request` to `main`, `workflow_call`, `workflow_dispatch` | Runs two parallel backend jobs: one restores and builds `src/Emenda.sln` in Release and runs the Domain tests, the PostgreSQL backup/restore drills, and the filtered Service PostgreSQL and remote MCP steps; the other builds and runs the Service tests that do not require PostgreSQL (`FullyQualifiedName!~PostgresTests`). Also builds the container image without pushing it. |
 | [`release.yml`](../../.github/workflows/release.yml) | Tags `v*.*.*` | Validates the semantic version, re-verifies through `ci.yml`, publishes a multi-platform (amd64/arm64) GHCR image with SBOM and provenance attestation, and creates a GitHub Release with generated notes. Merges to `main` never build or publish an image. |
 | [`codeql.yml`](../../.github/workflows/codeql.yml) | Push/PR to `main`, weekly schedule, manual | CodeQL analysis for `actions` and `csharp`. |
 | [`dependency-review.yml`](../../.github/workflows/dependency-review.yml) | `pull_request` to `main` | Fails a pull request that introduces a high-or-higher severity dependency change. |
