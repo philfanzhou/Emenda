@@ -249,7 +249,7 @@ internal static class ExamRecordValidation
             grant = access.Grant,
             operation = access.Operation,
             requestKey,
-            baseVersion,
+            baseVersion = access.RequestId is Guid id ? $"{id:D}/{baseVersion}" : baseVersion,
             digest
         }));
 

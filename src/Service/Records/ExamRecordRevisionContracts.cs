@@ -10,7 +10,8 @@ public sealed record ExamRecordAccess(
     int Subject,
     string Actor,
     Guid Grant,
-    string Operation);
+    string Operation,
+    Guid? RequestId = null);
 
 public enum ExamRecordView
 {
