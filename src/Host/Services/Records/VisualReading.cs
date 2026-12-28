@@ -20,7 +20,7 @@ internal static class VisualReading
         RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
     internal static Result Decide(string? state, string? answer, string? work, string? note,
-        IEnumerable<string> purposes, bool contestedInsertion = false)
+        IEnumerable<string> purposes, bool contestedInsertion, bool detachedResponse)
     {
         var seen = purposes.ToHashSet(StringComparer.Ordinal);
         var checks = new SortedSet<string>(StringComparer.Ordinal);
@@ -46,6 +46,8 @@ internal static class VisualReading
             return Pending("missing_insertion_base");
         if (answer is { Length: > 0 } && !string.IsNullOrWhiteSpace(note) && answer.Trim() == note.Trim())
             return Pending("margin_note_is_not_answer");
+        if (effective == "answered" && detachedResponse)
+            return Pending("classify_outside_writing");
         if (shared && effective == "blank_answer_line") return Pending("shared_area_not_blank_line");
         if ((Has("marker") && !written && !calculation && !Has("answerArea")) ||
             ((shared || Has("marker")) && (effective == "no_final_answer" &&

@@ -100,6 +100,18 @@ public sealed class CandidateScopeTests
     }
 
     [Fact]
+    public void OffLineWritingRequiresAnExplicitDisposition()
+    {
+        document["extensions"] = JsonNode.Parse("""
+            {"emenda.locations":{"p1":{"answerArea":["other"],"response":["a"]}}}
+            """);
+        string State() => Resolve([new { stableId = "p1" }])!.Scope!["positions"]![0]!["state"]!.ToString();
+        Assert.Equal("pending", State());
+        First["response"]!["state"]!["value"] = "answer_outside_box";
+        Assert.Equal("linked", State());
+    }
+
+    [Fact]
     public void InsertionsSupplementTheBodyButCannotReplaceIt()
     {
         document["extensions"] = JsonNode.Parse("""

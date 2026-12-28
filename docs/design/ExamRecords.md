@@ -307,4 +307,6 @@ Use the existing positions, response facts, source descriptors and revisioned lo
 | Question in a margin beside an empty line | answerArea, marginNote | Keep the response blank and the marginalia separate, even at full credit. |
 | Detached calculations without a conclusion | scratch, working | Bind every attributable piece to the same position. Record process, not finalAnswer. Uncertain attribution remains pending. |
 
+When the response is entirely detached from its bounded answer area, inspect the connection before claiming an answer. Use answer_outside_box for a clearly attributable answer, marginNote for a comment or pending for doubt. A detached ordinary answer or an identical insertion claimed by two positions blocks automatic association.
+
 Read locationReview.policy, positions[].reading and tasks on preview or readback. Reading is a conservative projection of the supplied facts, never a pixel verification. The service preserves source facts, prior revisions and mark attribution. Geometry, suggested role and learning judgment remain separate. Replace or withdraw stale regions before retrying a candidate. The gateway runs the paired VisualReading policy on other authorized returned images.

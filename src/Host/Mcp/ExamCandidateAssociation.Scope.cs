@@ -202,8 +202,14 @@ internal sealed partial class ExamCandidateAssociation
             var kinds = VisualReading.Purposes.Where(k => ExamRecordLocations.Citations(document, position, k).Any());
             if (Ancestors(position).Any(a => ExamRecordLocations.Citations(document, a, "sharedArea").Any()))
                 kinds = kinds.Append("sharedArea");
+            string[] Bounded(string purpose) => ExamRecordLocations.Citations(document, position, purpose)
+                .Where(id => current.ContainsKey(id) && !wholePages.Contains(id)).ToArray();
+            var lines = Bounded("answerArea");
+            var bodies = Bounded("response");
+            var detached = lines.Length > 0 && bodies.Length > 0 &&
+                !bodies.Any(b => lines.Any(l => Competes(b, l, false)));
             return VisualReading.Decide(FactString(response?["state"]), FactString(response?["finalAnswer"]),
-                FactString(response?["process"]), FactString(response?["marginNote"]), kinds, Insertions(position).Any(contestedInsertions.Contains));
+                FactString(response?["process"]), FactString(response?["marginNote"]), kinds, Insertions(position).Any(contestedInsertions.Contains), detached);
         }
 
         internal (string Role, string Basis) Focus(JsonObject position)
