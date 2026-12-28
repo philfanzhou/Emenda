@@ -843,14 +843,19 @@ public static partial class ExamRecordValidator
                 var supersedesEvidence = StringArray(supersedes["evidence"]);
                 if (path is null || !path.StartsWith('/') || path.Length > 512 || supersedesEvidence.Count == 0)
                     hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.CorrectionRequiresSupersedes, supersedesPointer, Details: Details(("reason", "incomplete_supersedes"), ("path", path), ("evidenceCount", supersedesEvidence.Count))));
-                if (path is not null && path.StartsWith('/') && baseline.Document is not null)
+                // A retained correction still points at the revision where it first took effect.
+                // Only a newly authored correction refers to the immediately preceding body.
+                if (path is not null && path.StartsWith('/') && baseline.Document is not null &&
+                    !JsonNode.DeepEquals(fact, ExamRecordJson.ResolvePointer(baseline.Document, factPointer)))
                 {
                     var resolved = ExamRecordJson.ResolvePointer(baseline.Document, path);
                     if (resolved is null)
                     {
                         hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidCorrection, supersedesPointer + "/path", Details: Details(("reason", "path_missing_in_base"), ("path", path))));
                     }
-                    else if (supersedes.TryGetPropertyValue("previousValue", out var previousValue) && previousValue is not null && !JsonNode.DeepEquals(previousValue, resolved))
+                    else if (supersedes.TryGetPropertyValue("previousValue", out var previousValue) && previousValue is not null &&
+                             !JsonNode.DeepEquals(previousValue, resolved) &&
+                             !JsonNode.DeepEquals(previousValue, (resolved as JsonObject)?["value"]))
                     {
                         hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidCorrection, supersedesPointer + "/previousValue", Details: Details(("reason", "previous_value_mismatch"), ("path", path))));
                     }

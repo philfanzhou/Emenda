@@ -1,0 +1,140 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Emenda.Host.Services.ExamRecords;
+using static Emenda.Host.Services.Records.ExamRecordJson;
+using Codes = Emenda.Host.Services.Records.ExamRecordRuleCodes;
+
+namespace Emenda.Host.Services.Records;
+
+internal sealed record ExamRecordSourceVersions(string Pages, string? Annotations = null, string? Grade = null, string? Extraction = null);
+
+internal sealed record ExamRecordMergeResult(
+    bool Accepted, bool Changed, string Outcome, JsonObject? Snapshot, JsonObject? NormalizedChanges,
+    IReadOnlyList<ExamRecordFinding> Findings, ExamRecordMatchResult? Match, ExamRecordValidationResult? Validation);
+
+/// <summary>Pure, scoped reconciliation shared by preflight and save. The caller binds authorization and rechecks material under lock.</summary>
+internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordActor actor, DateTimeOffset now)
+{
+    private readonly string _timestamp = now.ToUniversalTime().ToString("O");
+    private readonly List<ExamRecordFinding> _issues = [];
+    private readonly HashSet<string> _fresh = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _paths = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsonObject> _stored = new(StringComparer.Ordinal);
+    private ExamRecordMatchResult? _match;
+
+    internal static ExamRecordMergeResult Apply(
+        ExamRecordScope scope, ExamRecordActor actor, JsonObject delta, DateTimeOffset now,
+        ExamRecordValidationContext? context = null, ExamRecordSourceVersions? expected = null,
+        ExamRecordSourceVersions? current = null, JsonObject? guidance = null)
+    {
+        var merge = new ExamRecordMerge(scope, actor, now);
+        if (expected != null)
+        {
+            void Compare(string name, string? before, string? after)
+            {
+                if (before != after)
+                    merge.Fail(name == "annotations" ? Codes.StaleAnnotation : Codes.StaleEvidence, "/baselineDigest",
+                        new Dictionary<string, object?> { ["refresh"] = name });
+            }
+            Compare("pages", expected.Pages, current?.Pages);
+            Compare("annotations", expected.Annotations, current?.Annotations);
+            Compare("grade", expected.Grade, current?.Grade);
+            Compare("extraction", expected.Extraction, current?.Extraction);
+        }
+        if (scope.BaseRevision > 0 && Int(scope.BaseBody["formatVersion"]) != 1)
+            merge.Fail(Codes.UnsupportedFormatVersion, "/formatVersion");
+        if (scope.CurrentPages is not { Count: > 0 })
+            merge.Fail(Codes.StaleEvidence, "/baselineDigest");
+        if (merge._issues.Count > 0) return merge.Reject();
+        try
+        {
+            return merge.Plan(delta.DeepClone().AsObject(), context ?? ExamRecordValidationContext.Empty, guidance);
+        }
+        catch (OverflowException)
+        {
+            merge.Fail(Codes.InvalidRange, "/delta");
+            return merge.Reject();
+        }
+    }
+
+    private void Fail(string code, string pointer, IReadOnlyDictionary<string, object?>? details = null) =>
+        _issues.Add(ExamRecordFinding.FromRule(code, pointer, details: details));
+
+    private ExamRecordMergeResult Reject() =>
+        new(false, false, ExamRecordOutcome.Rejected, null, null, _issues, _match, null);
+
+    private ExamRecordMergeResult Plan(JsonObject delta, ExamRecordValidationContext context, JsonObject? guidance)
+    {
+        var body = scope.BaseRevision == 0 ? EmptyBody() : scope.BaseBody.DeepClone().AsObject();
+        var source = body["source"]!.AsObject();
+        var evidence = source["evidence"]!.AsArray();
+        var checks = ExamRecordValidator.ValidateChange(body, delta, context);
+        if (!checks.Accepted)
+        {
+            _issues.AddRange(checks.Findings);
+            return Reject();
+        }
+        InspectInput(delta, "/delta");
+        if (_issues.Count > 0) return Reject();
+        NormalizeEvidence(delta, evidence);
+        if (_issues.Count > 0) return Reject();
+
+        _match = new ExamRecordMatcher().Match(scope with { BaseBody = body }, new ExamRecordSubmission
+        {
+            Actor = actor, Questions = Arr(delta["questions"]) ?? [], Evidence = Arr(delta["evidence"]) ?? []
+        });
+        foreach (var outcome in _match.Outcomes.Where(o => o.Outcome == ExamRecordMatchOutcome.Rejected))
+        {
+            var code = ExamRecordWireNames.ReasonCode(outcome.Rejection ?? ExamRecordRejectionCode.InvalidRequest);
+            Fail(ExamRecordRuleCatalogue.Find(ExamRecordRuleCatalogue.IdPrefix + code)?.Code ?? Codes.InvalidAlignment,
+                "/delta/questions", new Dictionary<string, object?> { ["ref"] = outcome.Reference, ["reason"] = code });
+        }
+        if (_match.Outcomes.Any(o => o.Outcome == ExamRecordMatchOutcome.Unresolved) && _match.Alignments.Count == 0)
+            Fail(Codes.InvalidAlignment, "/delta/questions");
+        if (_issues.Count > 0) return Reject();
+        if (delta["evidence"] is JsonArray descriptors)
+            foreach (var descriptor in descriptors) evidence.Add(descriptor!.DeepClone());
+        if (delta["recordContext"] is JsonObject contextDelta)
+            MergeFields(source["recordContext"]!.AsObject(), contextDelta, "/source/recordContext", null);
+        var normalized = ApplyContainers(body["questions"]!.AsArray(), Arr(delta["questions"]) ?? [], _match);
+        if (_issues.Count > 0) return Reject();
+        var changed = scope.BaseRevision == 0 || !JsonNode.DeepEquals(scope.BaseBody, body);
+        if (changed)
+        {
+            body["rules"] = new JsonObject { ["version"] = ExamRecordRuleCatalogue.Version, ["digest"] = ExamRecordRuleCatalogue.Digest };
+            if (guidance is not null) body["guidance"] = guidance.DeepClone();
+            body["coverage"] = JsonSerializer.SerializeToNode(ExamRecordValidator.ComputeCoverage(body, context));
+        }
+        var result = ExamRecordValidator.Validate(scope.BaseRevision == 0 ? null : scope.BaseBody, body, context);
+        if (!result.Accepted)
+        {
+            _issues.AddRange(result.Findings);
+            return Reject();
+        }
+        var diff = new JsonObject
+        {
+            ["recordContextFields"] = JsonSerializer.SerializeToNode(Obj(delta["recordContext"])?.Select(x => x.Key).Order(StringComparer.Ordinal) ?? Enumerable.Empty<string>()),
+            ["evidenceIds"] = JsonSerializer.SerializeToNode(_fresh.Order(StringComparer.Ordinal)),
+            ["questions"] = normalized
+        };
+        return new(true, changed, result.Outcome, body, diff, result.Findings, _match, result);
+    }
+
+    private JsonObject EmptyBody()
+    {
+        var pages = new JsonArray();
+        foreach (var page in scope.CurrentPages!.OrderBy(p => p.Order))
+        {
+            var item = new JsonObject { ["pageId"] = page.PageId, ["order"] = page.Order, ["digest"] = page.Digest };
+            if (page.Role is "question" or "answer_card" or "mixed" or "other") item["role"] = page.Role;
+            if (page.SourceVersion is not null) item["sourceVersion"] = page.SourceVersion;
+            pages.Add(item);
+        }
+        return new JsonObject
+        {
+            ["formatVersion"] = 1, ["pages"] = pages, ["questions"] = new JsonArray(),
+            ["source"] = new JsonObject { ["recordContext"] = new JsonObject(), ["evidence"] = new JsonArray() }
+        };
+    }
+}
