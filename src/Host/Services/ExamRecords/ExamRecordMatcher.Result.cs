@@ -78,7 +78,7 @@ public sealed partial class ExamRecordMatcher
 
     private ExamRecordLineageRecord? BaseLineage(BaseContainer container)
     {
-        if (container.Node["lineage"]?["predecessors"] is not JsonArray predecessors) return null;
+        if (container.Node["lineage"] is not JsonObject lineage || lineage["predecessors"] is not JsonArray predecessors) return null;
         var links = new List<ExamRecordPredecessorLink>();
         foreach (var link in predecessors.OfType<JsonObject>())
         {

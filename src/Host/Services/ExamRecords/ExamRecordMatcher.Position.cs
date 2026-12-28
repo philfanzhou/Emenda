@@ -34,7 +34,7 @@ public sealed partial class ExamRecordMatcher
             ownerPositions = _base.Positions.Where(p => string.Equals(p.OwnerSubpart?.StableId, ownerSubpartStableId, StringComparison.Ordinal)).ToList();
         else if (ownerQuestionStableId is not null)
             ownerPositions = _base.Positions.Where(p =>
-                string.Equals(p.OwnerQuestion?.StableId, ownerQuestionStableId, StringComparison.Ordinal) && p.OwnerSubpart is null).ToList();
+                string.Equals(p.OwnerQuestion?.StableId, ownerQuestionStableId, StringComparison.Ordinal)).ToList();
         else
             ownerPositions = _base.Positions.ToList();
 
@@ -78,6 +78,8 @@ public sealed partial class ExamRecordMatcher
             if (ownerQuestionStableId is null)
                 return UnresolvedPending(res, node, ExamRecordAlignmentReason.CompetingBoundaries, citations.Ids,
                     "an unowned position reading cannot establish a new container");
+            var cropConflict = CropConflictResolution(res, node, descriptors);
+            if (cropConflict is not null) return cropConflict;
             res.Kind = ResolutionKind.Created;
             return res;
         }
@@ -102,6 +104,19 @@ public sealed partial class ExamRecordMatcher
 
         if (HasVerifiedCrop(descriptors))
         {
+            if (ownerQuestionStableId is not null && ownerSubpartStableId is null)
+            {
+                var overlapping = ownerPositions.Where(candidate => OverlapsAny(candidate, descriptors)).ToList();
+                if (overlapping.Count == 0)
+                {
+                    var cropConflict = CropConflictResolution(res, node, descriptors);
+                    if (cropConflict is not null) return cropConflict;
+                    res.Kind = ResolutionKind.Created;
+                    return res;
+                }
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, overlapping,
+                    SourcesFor(node, overlapping), "a second answer area requires an authorized verified split");
+            }
             if (ownerQuestionStableId is not null && ownerPositions.Count == 0)
             {
                 res.Kind = ResolutionKind.Created;
@@ -273,6 +288,48 @@ public sealed partial class ExamRecordMatcher
         if (claimCrops.Count == 0) return false;
         var candidateCrops = EvidenceDescriptorsOf(candidate).Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
         return claimCrops.Any(claimCrop => candidateCrops.Any(candidateCrop => SameCrop(claimCrop, candidateCrop)));
+    }
+
+    private Resolution? CropConflictResolution(Resolution res, SubmittedNode node, IReadOnlyList<EvidenceDescriptorInfo> descriptors)
+    {
+        if (!HasVerifiedCrop(descriptors)) return null;
+        var conflicts = _base.Positions
+            .Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate))
+            .OrderBy(candidate => candidate.StableId ?? "", StringComparer.Ordinal)
+            .ToList();
+        if (conflicts.Count == 0) return null;
+        return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, conflicts,
+            SourcesFor(node, conflicts),
+            "a new position cannot cite a verified crop that already belongs to an existing position of the same region");
+    }
+
+    private bool ScopeEvidenceConsistent(IReadOnlyList<EvidenceDescriptorInfo> claim, IEnumerable<BaseContainer> scope)
+    {
+        if (claim.Count == 0) return true;
+        var scopeDescriptors = new List<EvidenceDescriptorInfo>();
+        foreach (var container in scope)
+            scopeDescriptors.AddRange(EvidenceDescriptorsOf(container));
+        if (scopeDescriptors.Count == 0) return false;
+        return claim.All(claimDescriptor =>
+            scopeDescriptors.Any(candidateDescriptor => EvidenceConsistent(claimDescriptor, candidateDescriptor)));
+    }
+
+    private IEnumerable<BaseContainer> QuestionScopeContainers(BaseContainer question)
+    {
+        yield return question;
+        foreach (var subpart in _base.Subparts)
+            if (ReferenceEquals(subpart.OwnerQuestion, question)) yield return subpart;
+        foreach (var position in _base.Positions)
+            if (ReferenceEquals(position.OwnerQuestion, question)) yield return position;
+        foreach (var membership in _base.SharedMarks.Concat(_base.ScoreGroups))
+            if (ReferenceEquals(membership.OwnerQuestion, question)) yield return membership;
+    }
+
+    private IEnumerable<BaseContainer> SubpartScopeContainers(BaseContainer subpart)
+    {
+        yield return subpart;
+        foreach (var position in _base.Positions)
+            if (ReferenceEquals(position.OwnerSubpart, subpart)) yield return position;
     }
 
     private static bool SameCrop(EvidenceDescriptorInfo left, EvidenceDescriptorInfo right)

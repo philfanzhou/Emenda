@@ -1198,9 +1198,9 @@ public sealed class ExamRecordMatcherTests
         var questions = Questions(new JsonObject
         {
             ["ref"] = "probe-q",
-            ["paperSection"] = Fx.PendingFact("B", Fx.EvP1),
-            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP1),
-            ["subparts"] = new JsonArray(SubpartReading("probe-s", "5(4)", Fx.EvP1,
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["subparts"] = new JsonArray(SubpartReading("probe-s", "5(4)", Fx.EvP2,
                 PositionReading("probe-pos", "(4)", Fx.EvP1))),
         });
         var result = new ExamRecordMatcher().Match(scope,
@@ -1282,8 +1282,8 @@ public sealed class ExamRecordMatcherTests
         var questions = Questions(new JsonObject
         {
             ["ref"] = "probe-section",
-            ["paperSection"] = Fx.PendingFact("A", Fx.EvP4),
-            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP4),
+            ["paperSection"] = Fx.PendingFact("A", Fx.EvP1),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP1),
             ["responsePositions"] = new JsonArray(new JsonObject
             {
                 ["ref"] = "probe-section-pos",
@@ -1331,5 +1331,388 @@ public sealed class ExamRecordMatcherTests
         Assert.Equal(ExamRecordMatchOutcome.Created, outcome.Outcome);
         Assert.NotEqual("sid-b5-4-r1", outcome.StableId);
         Assert.DoesNotContain(result.Outcomes, entry => entry.StableId == "sid-b5-4-r1");
+    }
+
+    [Fact]
+    public void DirectPositionsOnResolvedQuestionWithStoredCropsMatchTheSubpartOwnedPositions()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var questions = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["responsePositions"] = new JsonArray(
+                PositionReading("d1", "(1)", Fx.EvCropB5_1),
+                PositionReading("d2", "(2)", Fx.EvCropB5_2),
+                PositionReading("d3", "(3)", Fx.EvCropB5_3),
+                PositionReading("d4", "(4)", Fx.EvCropB5_4)),
+        });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
+
+        Assert.Equal(ExamRecordMatchOutcome.Matched, result.Outcome("q5")!.Outcome);
+        Assert.Equal("sid-b5", result.Outcome("q5")!.StableId);
+        foreach (var (reference, stableId) in new[]
+        {
+            ("d1", "sid-b5-1-r1"), ("d2", "sid-b5-2-r1"), ("d3", "sid-b5-3-r1"), ("d4", "sid-b5-4-r1"),
+        })
+        {
+            var outcome = result.Outcome(reference)!;
+            Assert.Equal(ExamRecordMatchOutcome.Matched, outcome.Outcome);
+            Assert.Equal(stableId, outcome.StableId);
+        }
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Empty(result.Alignments);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void SingleDirectPositionOnResolvedQuestionMatchesTheStoredCropPosition()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var questions = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["responsePositions"] = new JsonArray(PositionReading("d4", "(4)", Fx.EvCropB5_4)),
+        });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
+
+        Assert.Equal("sid-b5", result.Outcome("q5")!.StableId);
+        var outcome = result.Outcome("d4")!;
+        Assert.Equal(ExamRecordMatchOutcome.Matched, outcome.Outcome);
+        Assert.Equal("sid-b5-4-r1", outcome.StableId);
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Empty(result.Alignments);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void DirectPositionWithALabelSharedAcrossSubpartsStaysUnresolvedOnBothCandidates()
+    {
+        var body = Fx.Clone(Fx.BaseBody());
+        var second = Fx.FindContainer(body, "sid-b5-2-r1")!;
+        second["printedLabel"] = Fx.Fact("(1)", Fx.EvCropB5_2);
+        var scope = Fx.Scope(body);
+        var coarse = Fx.CoarseEvidence("ev-ambiguous-direct", Fx.P4, new Fx.MatcherRegion(0.05, 0.60, 0.40, 0.14), Fx.DigestP4);
+        var questions = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["responsePositions"] = new JsonArray(new JsonObject
+            {
+                ["ref"] = "ambiguous",
+                ["printedLabel"] = Fx.PendingFact("(1)", "ev-ambiguous-direct"),
+                ["response"] = new JsonObject { ["state"] = Fx.PendingFact("answered", "ev-ambiguous-direct") },
+            }),
+        });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions, coarse));
+
+        var outcome = result.Outcome("ambiguous")!;
+        Assert.Equal(ExamRecordMatchOutcome.Unresolved, outcome.Outcome);
+        Assert.Equal(ExamRecordAlignmentReason.CompetingBoundaries, outcome.UnresolvedReason);
+        Assert.Null(outcome.StableId);
+        var alignments = result.Alignments.Where(item => item.SubmittedRef == "ambiguous").ToList();
+        Assert.Equal(2, alignments.Count);
+        Assert.Equal(new[] { "sid-b5-1-r1", "sid-b5-2-r1" },
+            alignments.Select(item => item.ContainerStableId!).OrderBy(id => id, StringComparer.Ordinal).ToArray());
+        Assert.All(alignments, alignment => Assert.Equal(2, alignment.Candidates.Count));
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void SameDirectPositionReadingMatchesUnderAResolvedQuestionAndAnAnonymousShell()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        JsonObject Position() => new()
+        {
+            ["ref"] = "pos",
+            ["printedLabel"] = Fx.PendingFact("(4)", Fx.EvCropB5_4),
+            ["response"] = new JsonObject { ["state"] = Fx.PendingFact("answered", Fx.EvCropB5_4) },
+        };
+        var directQuestions = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["responsePositions"] = new JsonArray(Position()),
+        });
+        var shellQuestions = Questions(new JsonObject
+        {
+            ["ref"] = "shell",
+            ["responsePositions"] = new JsonArray(Position()),
+        });
+        var direct = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), directQuestions));
+        var shell = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), shellQuestions));
+
+        foreach (var result in new[] { direct, shell })
+        {
+            var outcome = result.Outcome("pos")!;
+            Assert.Equal(ExamRecordMatchOutcome.Matched, outcome.Outcome);
+            Assert.Equal("sid-b5-4-r1", outcome.StableId);
+            Assert.DoesNotContain(result.Containers, container => container.Created);
+            Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+        }
+    }
+
+    [Fact]
+    public void NewDirectPositionCannotCiteAVerifiedCropOfAnExistingPosition()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var questions = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["responsePositions"] = new JsonArray(PositionReading("new-label", "(5)", Fx.EvCropB5_4)),
+        });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
+
+        var outcome = result.Outcome("new-label")!;
+        Assert.Equal(ExamRecordMatchOutcome.Unresolved, outcome.Outcome);
+        Assert.Equal(ExamRecordAlignmentReason.CompetingBoundaries, outcome.UnresolvedReason);
+        Assert.Null(outcome.StableId);
+        var alignment = Assert.Single(result.Alignments, item => item.SubmittedRef == "new-label");
+        Assert.Equal("sid-b5-4-r1", alignment.ContainerStableId);
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void GenuinelyNewDirectPositionWithNoConsistentCandidateIsCreated()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var freshCrop = Fx.CropEvidence("ev-new-direct", Fx.P4, new Fx.MatcherRegion(0.05, 0.92, 0.40, 0.04),
+            Fx.GuidFor("region:new-direct"), Fx.Sha("crop:new-direct"), Fx.DigestP4);
+        JsonObject QuestionWithPosition(JsonObject position) => new()
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["responsePositions"] = new JsonArray(position),
+        };
+
+        var labelled = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-new-direct"))
+            .Match(scope, Fx.Submission(ExamRecordActor.Agent("agent:reader-05"),
+                Questions(QuestionWithPosition(PositionReading("new-pos", "(5)", "ev-new-direct"))), freshCrop));
+        var labelledOutcome = labelled.Outcome("new-pos")!;
+        Assert.Equal(ExamRecordMatchOutcome.Created, labelledOutcome.Outcome);
+        Assert.Equal("sid-new-direct", labelledOutcome.StableId);
+        Assert.Contains(labelled.Containers, container =>
+            container.StableId == "sid-new-direct" && container.Created && container.OwnerQuestionStableId == "sid-b5" &&
+            container.OwnerSubpartStableId is null);
+        Assert.Empty(labelled.Alignments);
+        Assert.Equal(8, labelled.EffectiveAnswerAreaTotal);
+
+        var unlabelled = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-new-area"))
+            .Match(scope, Fx.Submission(ExamRecordActor.Agent("agent:reader-05"),
+                Questions(QuestionWithPosition(new JsonObject
+                {
+                    ["ref"] = "new-area",
+                    ["response"] = new JsonObject { ["state"] = Fx.PendingFact("answered", "ev-new-direct") },
+                })), freshCrop));
+        var unlabelledOutcome = unlabelled.Outcome("new-area")!;
+        Assert.Equal(ExamRecordMatchOutcome.Created, unlabelledOutcome.Outcome);
+        Assert.Equal("sid-new-area", unlabelledOutcome.StableId);
+        Assert.Contains(unlabelled.Containers, container =>
+            container.StableId == "sid-new-area" && container.Created && container.OwnerQuestionStableId == "sid-b5");
+        Assert.Empty(unlabelled.Alignments);
+        Assert.Equal(8, unlabelled.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void QuestionWithEvidenceOnAnUnrelatedPageDoesNotMatchTheQuestion()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var questions = Questions(new JsonObject
+        {
+            ["ref"] = "read-b5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP1),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP1),
+        });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
+
+        var outcome = result.Outcome("read-b5")!;
+        Assert.Equal(ExamRecordMatchOutcome.Unresolved, outcome.Outcome);
+        Assert.Equal(ExamRecordAlignmentReason.CompetingBoundaries, outcome.UnresolvedReason);
+        Assert.Null(outcome.StableId);
+        var alignment = Assert.Single(result.Alignments, item => item.SubmittedRef == "read-b5");
+        Assert.Equal("sid-b5", alignment.ContainerStableId);
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void SubpartWithEvidenceOnAnUnrelatedPageDoesNotMatchTheSubpart()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var questions = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["subparts"] = new JsonArray(SubpartReading("s54", "5(4)", Fx.EvP1)),
+        });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
+
+        Assert.Equal("sid-b5", result.Outcome("q5")!.StableId);
+        var outcome = result.Outcome("s54")!;
+        Assert.Equal(ExamRecordMatchOutcome.Unresolved, outcome.Outcome);
+        Assert.Equal(ExamRecordAlignmentReason.CompetingBoundaries, outcome.UnresolvedReason);
+        Assert.Null(outcome.StableId);
+        var alignment = Assert.Single(result.Alignments, item => item.SubmittedRef == "s54");
+        Assert.Equal("sid-b5-4", alignment.ContainerStableId);
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void MalformedLineageValuesAreRejectedInsteadOfThrowing()
+    {
+        var scope = Fx.Scope(Fx.BaseBody());
+        var questions = Questions(
+            new JsonObject
+            {
+                ["ref"] = "null-lineage",
+                ["lineage"] = null,
+            },
+            new JsonObject
+            {
+                ["ref"] = "bad-lineage-shell",
+                ["responsePositions"] = new JsonArray(new JsonObject
+                {
+                    ["ref"] = "array-lineage",
+                    ["lineage"] = new JsonArray(),
+                    ["response"] = new JsonObject { ["state"] = Fx.PendingFact("answered", Fx.EvP4) },
+                }),
+            });
+        var result = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
+
+        var nullOutcome = result.Outcome("null-lineage")!;
+        Assert.Equal(ExamRecordMatchOutcome.Rejected, nullOutcome.Outcome);
+        Assert.Equal(ExamRecordRejectionCode.StaleLineage, nullOutcome.Rejection);
+        var arrayOutcome = result.Outcome("array-lineage")!;
+        Assert.Equal(ExamRecordMatchOutcome.Rejected, arrayOutcome.Outcome);
+        Assert.Equal(ExamRecordRejectionCode.StaleLineage, arrayOutcome.Rejection);
+        Assert.DoesNotContain(result.Containers, container => container.Created);
+        Assert.Equal(7, result.EffectiveAnswerAreaTotal);
+    }
+
+    [Fact]
+    public void DeclaredButUncapturedQuestionSubpartAndPositionAreCapturedWithoutCreation()
+    {
+        var body = Fx.Clone(Fx.BaseBody());
+        ((JsonArray)body["questions"]!).Add(new JsonObject
+        {
+            ["ref"] = "qb7",
+            ["stableId"] = "sid-b7",
+        });
+        var questionB5 = Fx.FindContainer(body, "sid-b5")!;
+        ((JsonArray)questionB5["subparts"]!).Add(new JsonObject
+        {
+            ["ref"] = "qb5.5",
+            ["stableId"] = "sid-b5-5",
+            ["printedPath"] = Fx.Fact("5(5)", Fx.EvP2),
+        });
+        const string declaredCropId = "ev-crop-declared";
+        var declaredRegion = new Fx.MatcherRegion(0.05, 0.90, 0.40, 0.03);
+        ((JsonArray)body["source"]!["evidence"]!).Add(Fx.CropEvidence(declaredCropId, Fx.P4, declaredRegion,
+            Fx.GuidFor("region:declared"), Fx.Sha("crop:declared"), Fx.DigestP4));
+        var subpart52 = Fx.FindContainer(body, "sid-b5-2")!;
+        ((JsonArray)subpart52["responsePositions"]!).Add(new JsonObject
+        {
+            ["ref"] = "qb5.2.r2",
+            ["stableId"] = "sid-b5-2-r2",
+            ["printedLabel"] = Fx.Fact("(2b)", declaredCropId),
+            ["response"] = new JsonObject(),
+        });
+        var scope = Fx.Scope(body);
+
+        var questionCapture = Questions(new JsonObject
+        {
+            ["ref"] = "qb7",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("7", Fx.EvP2),
+        });
+        var questionResult = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questionCapture));
+        var capturedQuestion = questionResult.Outcome("qb7")!;
+        Assert.Equal(ExamRecordMatchOutcome.Matched, capturedQuestion.Outcome);
+        Assert.Equal("sid-b7", capturedQuestion.StableId);
+        Assert.Contains(questionResult.Containers, container =>
+            container.StableId == "sid-b7" && container.Matched && container.DeclaredButUncaptured);
+        Assert.DoesNotContain(questionResult.Containers, container => container.Created);
+        Assert.Equal(8, questionResult.EffectiveAnswerAreaTotal);
+
+        var subpartCapture = Questions(new JsonObject
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["subparts"] = new JsonArray(SubpartReading("s55", "5(5)", Fx.EvP2)),
+        });
+        var subpartResult = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), subpartCapture));
+        Assert.Equal("sid-b5", subpartResult.Outcome("q5")!.StableId);
+        var capturedSubpart = subpartResult.Outcome("s55")!;
+        Assert.Equal(ExamRecordMatchOutcome.Matched, capturedSubpart.Outcome);
+        Assert.Equal("sid-b5-5", capturedSubpart.StableId);
+        Assert.DoesNotContain(subpartResult.Containers, container => container.Created);
+        Assert.Equal(8, subpartResult.EffectiveAnswerAreaTotal);
+
+        JsonObject PositionCapture(string reference, string? labelEvidence, string responseEvidence)
+        {
+            var position = new JsonObject { ["ref"] = reference };
+            if (labelEvidence is not null) position["printedLabel"] = Fx.PendingFact("(2b)", labelEvidence);
+            position["response"] = new JsonObject { ["state"] = Fx.PendingFact("answered", responseEvidence) };
+            return position;
+        }
+        JsonObject QuestionWithPosition(JsonObject position) => new()
+        {
+            ["ref"] = "q5",
+            ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
+            ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
+            ["subparts"] = new JsonArray(SubpartReading("s52", "5(2)", Fx.EvP2, position)),
+        };
+
+        var labelResult = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"),
+                Questions(QuestionWithPosition(PositionCapture("pos", declaredCropId, declaredCropId)))));
+        Assert.Equal(ExamRecordMatchOutcome.Matched, labelResult.Outcome("pos")!.Outcome);
+        Assert.Equal("sid-b5-2-r2", labelResult.Outcome("pos")!.StableId);
+        Assert.DoesNotContain(labelResult.Containers, container => container.Created);
+        Assert.Equal(8, labelResult.EffectiveAnswerAreaTotal);
+
+        var cropResult = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"),
+                Questions(QuestionWithPosition(PositionCapture("pos", null, declaredCropId)))));
+        Assert.Equal(ExamRecordMatchOutcome.Matched, cropResult.Outcome("pos")!.Outcome);
+        Assert.Equal("sid-b5-2-r2", cropResult.Outcome("pos")!.StableId);
+        Assert.DoesNotContain(cropResult.Containers, container => container.Created);
+        Assert.Equal(8, cropResult.EffectiveAnswerAreaTotal);
+
+        const string freshDeclaredCropId = "ev-fresh-declared";
+        var freshDeclaredCrop = Fx.CropEvidence(freshDeclaredCropId, Fx.P4, declaredRegion,
+            Fx.GuidFor("region:fresh-declared"), Fx.Sha("crop:fresh-declared"), Fx.DigestP4);
+        var freshResult = new ExamRecordMatcher().Match(scope,
+            Fx.Submission(ExamRecordActor.Agent("agent:reader-05"),
+                Questions(QuestionWithPosition(PositionCapture("pos", null, freshDeclaredCropId))),
+                freshDeclaredCrop));
+        Assert.Equal(ExamRecordMatchOutcome.Matched, freshResult.Outcome("pos")!.Outcome);
+        Assert.Equal("sid-b5-2-r2", freshResult.Outcome("pos")!.StableId);
+        Assert.DoesNotContain(freshResult.Containers, container => container.Created);
+        Assert.Equal(8, freshResult.EffectiveAnswerAreaTotal);
     }
 }

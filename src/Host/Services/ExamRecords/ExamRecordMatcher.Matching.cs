@@ -249,6 +249,10 @@ public sealed partial class ExamRecordMatcher
                 string.Equals(q.PrintedNumber, number, StringComparison.Ordinal)).ToList();
             if (candidates.Count == 1)
             {
+                if (!ScopeEvidenceConsistent(citations.Descriptors, QuestionScopeContainers(candidates[0])))
+                    return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, candidates,
+                        SourcesFor(node, candidates),
+                        "the claim's paper section, printed number, page and evidence region must all agree with the question");
                 res.Kind = ResolutionKind.Matched;
                 res.Existing = candidates[0];
                 res.StableId = candidates[0].StableId;
@@ -327,6 +331,10 @@ public sealed partial class ExamRecordMatcher
             string.Equals(s.PrintedPath, path, StringComparison.Ordinal)).ToList();
         if (candidates.Count == 1)
         {
+            if (!ScopeEvidenceConsistent(citations.Descriptors, SubpartScopeContainers(candidates[0])))
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, candidates,
+                    SourcesFor(node, candidates),
+                    "the claim's printed path, page and evidence region must all agree with the subpart");
             res.Kind = ResolutionKind.Matched;
             res.Existing = candidates[0];
             res.StableId = candidates[0].StableId;

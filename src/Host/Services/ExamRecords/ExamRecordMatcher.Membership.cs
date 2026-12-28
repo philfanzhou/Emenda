@@ -260,7 +260,7 @@ public sealed partial class ExamRecordMatcher
             detail = "the member reference does not resolve in the base revision or this submission";
             return false;
         }
-        if (!TryDescribeMember(resolved, out var memberKind, out var owner)) 
+        if (!TryDescribeMember(resolved, out var memberKind, out var owner))
         {
             rejection = ExamRecordRejectionCode.ExpiredReference;
             detail = "the member reference no longer resolves in the base revision";

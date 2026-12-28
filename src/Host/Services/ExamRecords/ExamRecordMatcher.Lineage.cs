@@ -9,7 +9,7 @@ public sealed partial class ExamRecordMatcher
     private static List<SubmittedPredecessorLink> ReadLineageLinks(JsonObject node)
     {
         var links = new List<SubmittedPredecessorLink>();
-        if (node["lineage"]?["predecessors"] is not JsonArray predecessors) return links;
+        if (node["lineage"] is not JsonObject lineage || lineage["predecessors"] is not JsonArray predecessors) return links;
         foreach (var link in predecessors.OfType<JsonObject>())
         {
             var kind = ExamRecordJson.StringMember(link, "kind") ?? "";
@@ -28,7 +28,20 @@ public sealed partial class ExamRecordMatcher
         var splitGroups = new Dictionary<string, LineageGroup>(StringComparer.Ordinal);
         foreach (var node in _allNodes)
         {
-            if (node.Node["lineage"] is not JsonObject) continue;
+            if (!node.Node.ContainsKey("lineage")) continue;
+            if (node.Node["lineage"] is not JsonObject)
+            {
+                var malformed = new LineageGroup
+                {
+                    PredecessorStableId = "",
+                    Valid = false,
+                    Rejection = ExamRecordRejectionCode.StaleLineage,
+                    Detail = "lineage must be an object carrying split or merge predecessor links with evidence",
+                };
+                malformed.Nodes.Add(node);
+                _lineageGroups[node] = malformed;
+                continue;
+            }
             var links = ReadLineageLinks(node.Node);
             LineageGroup? invalid = null;
             if (links.Count == 0 || links.Any(link => link.Kind is not ("split" or "merge") ||

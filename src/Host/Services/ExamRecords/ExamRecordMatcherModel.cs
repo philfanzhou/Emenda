@@ -445,7 +445,7 @@ internal static class ExamRecordBaseReader
         foreach (var stableId in scope.RetiredStableIds) index.Retired.Add(stableId);
         foreach (var container in index.All)
         {
-            if (container.Node["lineage"]?["predecessors"] is JsonArray predecessors)
+            if (container.Node["lineage"] is JsonObject lineage && lineage["predecessors"] is JsonArray predecessors)
                 foreach (var link in predecessors.OfType<JsonObject>())
                     if (ExamRecordJson.StringMember(link, "stableId") is { Length: > 0 } predecessor)
                         index.Retired.Add(predecessor);
