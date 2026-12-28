@@ -90,11 +90,11 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     public async Task<List<MistakeItemModel>> GetBySourceUploadIdAsync(string sourceUploadId)
     {
-        var entities = await _dbContext.MistakeItems
+        var entities = await _dbContext.MistakeItems.AsNoTracking()
             .Where(m => m.SourceUploadId == sourceUploadId)
+            .OrderBy(m => m.CreatedAt)
             .ToListAsync();
-        // Sort on client side to ensure consistent ordering
-        return entities.OrderBy(m => m.CreatedAt).Select(MapToModel).ToList();
+        return entities.Select(MapToModel).ToList();
     }
 
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
