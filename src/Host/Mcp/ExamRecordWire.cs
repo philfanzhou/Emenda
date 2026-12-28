@@ -9,7 +9,9 @@ namespace Emenda.Host.Mcp;
 internal static class ExamRecordWire
 {
     internal const string Contract = "ruoyu.study/exam-record/v1";
-    internal static JsonObject? Guidance => null;
+    internal static JsonObject? Guidance => ExamTeaching.AvailableGuide is { } offer
+        ? new JsonObject { ["name"] = offer.Name, ["version"] = offer.PackageVersion, ["digest"] = offer.Digest }
+        : null;
     internal static bool IsRecord(string name) =>
         name is "get_exam_record" or "validate_exam_record" or "save_exam_record";
 
