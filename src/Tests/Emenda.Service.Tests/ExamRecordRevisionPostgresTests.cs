@@ -349,6 +349,11 @@ public sealed class ExamRecordRevisionPostgresTests(ITestOutputHelper output)
             (await store.ReceiptAsync(access with { Grant = OtherGrantId }, key, first.RequestDigest)).State);
         Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
 
+        // A body containing U+0000 is rejected as invalid input before it can reach jsonb.
+        await RejectAsync("invalid_record", 400, () => store.SaveAsync(access,
+            Write(Guid.NewGuid(), 1, "{\"formatVersion\":1,\"note\":\"\\u0000\"}")));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+
         // Request keys are scoped to learner and exam: the same key on another paper is a fresh write.
         var otherExam = await SeedExamAsync(db, Student);
         var otherPaper = await store.SaveAsync(Access(otherExam), Write(key, 0, body));
@@ -442,6 +447,60 @@ public sealed class ExamRecordRevisionPostgresTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task CrossCallerStagedKeysCannotCollideWithACommittedRequestKey()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var store = new ExamRecordStore(db);
+        var exam = await SeedExamAsync(db, Student);
+        var firstCaller = Access(exam);
+        var otherCaller = firstCaller with { Caller = "other" };
+        var body = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 0);
+        var different = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 1);
+        Assert.NotEqual(body, different);
+        var key = Guid.NewGuid();
+        var first = await store.SaveAsync(firstCaller, Write(key, 0, body));
+        Assert.Equal(1, first.Revision);
+
+        // A different caller cannot stage the committed request key, even with different content.
+        var differentBytes = Encoding.UTF8.GetBytes(different);
+        var differentDigest = PaperRecordDocuments.Digest(different);
+        await RejectAsync("request_conflict", 409, () => store.BeginAsync(otherCaller,
+            new ExamRecordStagingBegin(1, key, 1, differentBytes.Length, differentDigest)));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+        Assert.Equal(1, await OperationCountAsync(db, exam));
+        Assert.Equal(0, await PartCountAsync(db, exam));
+        await RejectAsync("request_conflict", 409, () =>
+            store.SaveAsync(otherCaller, Write(key, 1, different, differentDigest)));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+
+        // Two callers may both stage the same fresh key; the second commit conflicts instead of
+        // hitting the request key unique index after the first commit wins.
+        var sharedExam = await SeedExamAsync(db, Student);
+        var firstAccess = Access(sharedExam);
+        var secondAccess = firstAccess with { Caller = "other" };
+        var sharedKey = Guid.NewGuid();
+        var firstBytes = Encoding.UTF8.GetBytes(body);
+        var secondBytes = Encoding.UTF8.GetBytes(different);
+        var firstDigest = PaperRecordDocuments.Digest(body);
+        var secondDigest = PaperRecordDocuments.Digest(different);
+        Assert.Equal("pending", (await store.BeginAsync(firstAccess,
+            new ExamRecordStagingBegin(0, sharedKey, 1, firstBytes.Length, firstDigest))).State);
+        Assert.Equal("pending", (await store.BeginAsync(secondAccess,
+            new ExamRecordStagingBegin(0, sharedKey, 1, secondBytes.Length, secondDigest))).State);
+        foreach (var part in Parts(sharedKey, firstBytes))
+            Assert.True((await store.PutPartAsync(firstAccess, part)).Received);
+        foreach (var part in Parts(sharedKey, secondBytes))
+            Assert.True((await store.PutPartAsync(secondAccess, part)).Received);
+        var committed = await store.CommitAsync(firstAccess, sharedKey, firstDigest);
+        Assert.True(committed.Changed);
+        Assert.Equal(1, committed.Revision);
+        await RejectAsync("request_conflict", 409, () => store.CommitAsync(secondAccess, sharedKey, secondDigest));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, sharedExam));
+        AssertJson(body, await StoredBodyAsync(db, Student, sharedExam, 1));
+    }
+
+    [Fact]
     public async Task StagedWritesNeverCommitPartialChunksAndCleanupSeparatesReceipts()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -484,6 +543,7 @@ public sealed class ExamRecordRevisionPostgresTests(ITestOutputHelper output)
             { Data = badData, PartDigest = badDigest }));
         await RejectAsync("invalid_part", 400, () => store.PutPartAsync(access, parts[0] with { PartDigest = Hex('0') }));
         await RejectAsync("invalid_part", 400, () => store.PutPartAsync(access, parts[0] with { Part = 999 }));
+        await RejectAsync("invalid_part", 400, () => store.PutPartAsync(access, parts[0] with { Data = null! }));
         Assert.Equal(0, await RevisionCountAsync(db, Student, exam));
         Assert.Equal(2, await PartCountAsync(db, exam));
         Assert.Equal(ExamRecordReceiptState.Pending, (await store.ReceiptAsync(access, key, digest)).State);

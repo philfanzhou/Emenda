@@ -87,7 +87,7 @@ Keep separate times distinct. All are service-recorded metadata, not substitutes
 | `recordContext.performanceTime` | fact duration with precision | Actual work time. |
 | `times.markingTime` | date-time | When the paper was marked. |
 | `times.analysisTime` | date-time | When analysis or reconciliation was performed. |
-| `times.persistenceTime` | date-time | When the snapshot was persisted. The service sets this from the storage row creation time; a client never supplies it. |
+| `times.persistenceTime` | date-time | When the snapshot was persisted. The snapshot assembler records this member in the body; the storage boundary stores the body verbatim without rewriting it and records the row creation time in `created_at` from the database clock, and the assembled value must equal that row creation time. A client never supplies it. |
 
 #### source.evidence
 

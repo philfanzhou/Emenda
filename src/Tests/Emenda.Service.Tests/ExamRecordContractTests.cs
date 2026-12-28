@@ -59,6 +59,8 @@ public sealed class ExamRecordContractTests
             new(0, Guid.NewGuid(), 1, "{\"formatVersion\":\"1\"}", Hex()))).Code);
         Assert.Equal("incompatible_format", Invalid(() => ExamRecordValidation.ValidateWrite(
             new(0, Guid.NewGuid(), 1, "{\"formatVersion\":2}", Hex()))).Code);
+        Assert.Equal("invalid_record", Invalid(() => ExamRecordValidation.ValidateWrite(
+            new(0, Guid.NewGuid(), 1, "{\"formatVersion\":1,\"note\":\"\\u0000\"}", Hex()))).Code);
 
         var tooLarge = Invalid(() => ExamRecordValidation.ValidateWrite(
             new(0, Guid.NewGuid(), 1, new string(' ', ExamRecordLimits.MaxBodyBytes + 1), Hex())));
@@ -87,6 +89,7 @@ public sealed class ExamRecordContractTests
         Assert.Equal("invalid_part", Invalid(() => ExamRecordValidation.ValidatePart(part with { Part = -1 })).Code);
         Assert.Equal("invalid_part", Invalid(() => ExamRecordValidation.ValidatePart(part with { PartDigest = "xyz" })).Code);
         Assert.Equal("invalid_part", Invalid(() => ExamRecordValidation.DecodePart("not base64!" )).Code);
+        Assert.Equal("invalid_part", Invalid(() => ExamRecordValidation.DecodePart(null!)).Code);
 
         Assert.Equal(bytes, ExamRecordValidation.DecodePart("AQID"));
         Assert.Equal(bytes, ExamRecordValidation.DecodePart(Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')));
@@ -172,10 +175,21 @@ public sealed class ExamRecordContractTests
         Assert.Equal("invalid_cursor",
             Invalid(() => ExamRecordValidation.DecodeCursor(access, ExamRecordView.Questions, 3, tampered)).Code);
 
+        var tamperedOffset = Convert.ToBase64String(Encoding.UTF8.GetBytes(
+                JsonSerializer.Serialize(new
+                {
+                    v = 1, k = 1, r = 3, o = 41,
+                    s = ExamRecordValidation.CursorScope(access, ExamRecordView.Questions, 3, 40)
+                })))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Assert.Equal("invalid_cursor",
+            Invalid(() => ExamRecordValidation.DecodeCursor(access, ExamRecordView.Questions, 3, tamperedOffset)).Code);
+
         var negative = Convert.ToBase64String(Encoding.UTF8.GetBytes(
                 JsonSerializer.Serialize(new
                 {
-                    v = 1, k = 1, r = 3, o = -1, s = ExamRecordValidation.CursorScope(access, ExamRecordView.Questions, 3)
+                    v = 1, k = 1, r = 3, o = -1,
+                    s = ExamRecordValidation.CursorScope(access, ExamRecordView.Questions, 3, -1)
                 })))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.Equal("invalid_cursor",

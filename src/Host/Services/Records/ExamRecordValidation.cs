@@ -85,11 +85,32 @@ internal static class ExamRecordValidation
                 throw new ExamRecordException("invalid_record");
             if (value != 1) throw new ExamRecordException("incompatible_format", 422);
             if (value != formatVersion) throw new ExamRecordException("invalid_record");
+            if (ContainsNullCharacter(root)) throw new ExamRecordException("invalid_record");
+        }
+    }
+
+    private static bool ContainsNullCharacter(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                return element.GetString()!.Contains('\0');
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                    if (ContainsNullCharacter(item)) return true;
+                return false;
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                    if (property.Name.Contains('\0') || ContainsNullCharacter(property.Value)) return true;
+                return false;
+            default:
+                return false;
         }
     }
 
     internal static byte[] DecodePart(string data)
     {
+        if (data is null) throw new ExamRecordException("invalid_part");
         try
         {
             var base64 = data.Replace('-', '+').Replace('_', '/');
@@ -138,7 +159,7 @@ internal static class ExamRecordValidation
             digest
         }));
 
-    internal static string CursorScope(ExamRecordAccess access, ExamRecordView view, int revision) =>
+    internal static string CursorScope(ExamRecordAccess access, ExamRecordView view, int revision, int offset) =>
         Hash(JsonSerializer.SerializeToUtf8Bytes(new
         {
             version = 1,
@@ -150,7 +171,8 @@ internal static class ExamRecordValidation
             grant = access.Grant,
             operation = access.Operation,
             view = (int)view,
-            revision
+            revision,
+            offset
         }));
 
     internal static string EncodeCursor(ExamRecordAccess access, ExamRecordView view, int revision, int offset)
@@ -161,7 +183,7 @@ internal static class ExamRecordValidation
             k = (int)view,
             r = revision,
             o = offset,
-            s = CursorScope(access, view, revision)
+            s = CursorScope(access, view, revision, offset)
         });
         return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
@@ -185,7 +207,7 @@ internal static class ExamRecordValidation
                 !root.TryGetProperty("r", out var r) || !r.TryGetInt32(out var pinned) || pinned != revision ||
                 !root.TryGetProperty("o", out var o) || !o.TryGetInt32(out var offset) || offset < 0 ||
                 !root.TryGetProperty("s", out var s) || s.ValueKind != JsonValueKind.String ||
-                !string.Equals(s.GetString(), CursorScope(access, view, revision), StringComparison.Ordinal))
+                !string.Equals(s.GetString(), CursorScope(access, view, revision, offset), StringComparison.Ordinal))
                 throw new ExamRecordException("invalid_cursor");
             return offset;
         }

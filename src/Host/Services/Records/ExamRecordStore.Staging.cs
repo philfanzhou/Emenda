@@ -8,6 +8,12 @@ internal sealed partial class ExamRecordStore
 {
     private sealed record PartRow(int Number, byte[] Content);
 
+    private Task<bool> RequestKeyCommittedAsync(ExamRecordAccess access, Guid requestKey, CancellationToken ct) =>
+        db.Database.SqlQuery<Guid>($"""
+            SELECT request_key AS "Value" FROM paper_record_revision
+            WHERE student_id={access.Student} AND exam_id={access.Exam} AND request_key={requestKey}
+            """).AnyAsync(ct);
+
     internal async Task<ExamRecordStagingSession> BeginAsync(ExamRecordAccess access, ExamRecordStagingBegin begin,
         CancellationToken ct = default)
     {
@@ -41,6 +47,8 @@ internal sealed partial class ExamRecordStore
                 ExamRecordValidation.ToOffset(existing.ExpiresAt), ExamRecordLimits.MaxBodyBytes,
                 ExamRecordLimits.PartSize);
         }
+        if (await RequestKeyCommittedAsync(access, begin.RequestKey, ct))
+            throw new ExamRecordException("request_conflict", 409);
         var latest = await LatestRevisionNumberAsync(access, ct);
         if (begin.ExpectedRevision != latest) throw new ExamRecordException("revision_conflict", 409, latest);
         var pending = await db.Database.SqlQuery<int>($"""
@@ -120,6 +128,8 @@ internal sealed partial class ExamRecordStore
             if (transaction is not null) await transaction.CommitAsync(ct);
             return original;
         }
+        if (await RequestKeyCommittedAsync(access, requestKey, ct))
+            throw new ExamRecordException("request_conflict", 409);
         if (row.Expired) throw new ExamRecordException("session_expired", 410);
         if (!string.Equals(row.Digest, requestDigest, StringComparison.Ordinal))
             throw new ExamRecordException("digest_mismatch", 409);
