@@ -274,14 +274,14 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
         Assert.Equal(0, await ScalarIntAsync(db, $"""SELECT count(*)::int AS "Value" FROM exam_operation"""));
         Assert.Equal(baseline, await RecordsAsync(db, Student, exam));
 
-        // Removing a permitted source leaves the snapshot unchanged: the body keeps the declared page
+        // Removing permitted sources leaves the snapshot unchanged: every archive page except the first is removed, and the body keeps the declared page
         // descriptor and digest and is never rewritten or orphaned.
         var removedPage = pages[1];
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             DELETE FROM worksheet_page WHERE student_id={Student} AND id = ANY({pages[1..]});
             UPDATE student_exam SET pages=ARRAY[{pages[0]}] WHERE student_id={Student} AND id={exam};
             """);
-        Assert.Equal(pages.Length - 1, await ScalarIntAsync(db, $"""
+        Assert.Equal(1, await ScalarIntAsync(db, $"""
             SELECT count(*)::int AS "Value" FROM worksheet_page WHERE student_id={Student}
             """));
         Assert.Equal(baseline, await RecordsAsync(db, Student, exam));
