@@ -14,15 +14,15 @@ public sealed partial class ExtractionService
 
     /// <summary>
     /// Emenda: the preconditions every revision request shares before it may publish: the job is idle,
-    /// the request key is unused, extraction is enabled, the expected version is current, no supplement awaits
+    /// the request key is unused, required analysis is enabled, the expected version is current, no supplement awaits
     /// orientation and the job has succeeded. Returns the job's current snapshot.
     /// </summary>
     private async Task<ExtractionSnapshot> RequireRevisionReadyAsync(MistakeDbContext db, Guid id, ExtractionJobEntity job,
-        Guid requestKey, int expectedVersion, Guid? executing, CancellationToken ct)
+        Guid requestKey, int expectedVersion, Guid? executing, CancellationToken ct, bool requiresAnalysis = true)
     {
         await RequireIdleAsync(db, id, ct, executing);
         await EnsureKeyAvailableAsync(db, id, requestKey, ct);
-        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
+        if (requiresAnalysis && !options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         if (job.Version != expectedVersion) throw new ExtractionException("version_conflict", 409);
         await RequireOrientedSupplementsAsync(db, id, ct);
         if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);

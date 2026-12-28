@@ -23,8 +23,20 @@ internal sealed class ExamCandidatesHandler(MistakeDbContext db, ExtractionServi
             var request = payload.Read<ExtractionService.CandidateRequest>();
             if (request.Fingerprint != await BaseVersionAsync(call, ct))
                 throw new ExtractionException("base_version_changed", 409);
-            return await extraction.SubmitExamCandidatesAsync(db, new(call.Caller, call.Actor.ToString()),
+            ExamCandidateAssociation? association = null;
+            if (request.RecordReference.ValueKind != JsonValueKind.Undefined)
+            {
+                association = await ExamCandidateAssociation.ResolveAsync(db, call, request, ct);
+                if (association is null)
+                    return new { version = request.ExpectedVersion, submitted = 0, pending = 0,
+                        recordAssociation = new { state = "rejected", code = "record_reference_rejected" } };
+            }
+            var outcome = await extraction.SubmitExamCandidatesAsync(db, new(call.Caller, call.Actor.ToString()),
                 call.Student, call.Exam, call.Subject, call.Request, request, ct);
+            if (association is null) return outcome;
+            var linked = await association.LinkAsync(db, call, outcome, ct);
+            return new { outcome.Version, outcome.Submitted, outcome.Pending,
+                recordAssociation = new { state = linked ? "linked" : "pending" } };
         }
         var cursor = payload.Read<Query>().Cursor;
         var query = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == call.Student &&

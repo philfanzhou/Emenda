@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Service.Tests;
 
-public sealed class ExamCandidatesPostgresTests
+public sealed partial class ExamCandidatesPostgresTests
 {
     [Fact]
     public async Task InterruptedPublicationLeavesOnlyReclaimablePicturesAndTheRetryPublishesOnePendingItem()
