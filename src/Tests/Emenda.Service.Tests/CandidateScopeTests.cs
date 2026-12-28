@@ -75,6 +75,59 @@ public sealed class CandidateScopeTests
         Assert.False(Resolve([], candidate with { Regions = [extra] })!.HasUniqueEvidence);
     }
 
+    [Fact]
+    public void SharedLabelAndDetachedNotesAreNotAnswerAnchors()
+    {
+        document["extensions"] = JsonNode.Parse("""
+            {"emenda.locations":{"q":{"sharedArea":["page"]},"p1":{"marker":["a"]}}}
+            """);
+        First["response"]!["state"]!["value"] = "no_final_answer";
+        First["response"]!["process"] = First["response"]!["finalAnswer"]!.DeepClone();
+        First["response"]!["process"]!["value"] = "（2）";
+        First["response"]!.AsObject().Remove("finalAnswer");
+        string State() => Resolve([new { stableId = "p1" }])!.Scope!["positions"]![0]!["state"]!.ToString();
+        Assert.Equal("pending", State());
+        var locations = document["extensions"]!["emenda.locations"]!;
+        locations["p1"] = JsonNode.Parse("""{"working":["a"]}""");
+        Assert.Equal("pending", State());
+        First["response"]!["process"]!["value"] = "仅见手写（2），未见后续算式或结论";
+        Assert.Equal("pending", State());
+        First["response"]!["process"]!["value"] = "6 / 2";
+        locations["p1"] = JsonNode.Parse("""{"scratch":["a"]}""");
+        Assert.Equal("linked", State());
+        locations["p1"] = JsonNode.Parse("""{"marginNote":["a"]}""");
+        Assert.Equal("pending", State());
+    }
+
+    [Fact]
+    public void OffLineWritingRequiresAnExplicitDisposition()
+    {
+        document["extensions"] = JsonNode.Parse("""
+            {"emenda.locations":{"p1":{"answerArea":["other"],"response":["a"]}}}
+            """);
+        string State() => Resolve([new { stableId = "p1" }])!.Scope!["positions"]![0]!["state"]!.ToString();
+        Assert.Equal("pending", State());
+        First["response"]!["state"]!["value"] = "answer_outside_box";
+        Assert.Equal("linked", State());
+    }
+
+    [Fact]
+    public void InsertionsSupplementTheBodyButCannotReplaceIt()
+    {
+        document["extensions"] = JsonNode.Parse("""
+            {"emenda.locations":{"p1":{"response":["a"],"insertion":["other"]}}}
+            """);
+        First["response"]!["finalAnswer"]!["evidence"] = new JsonArray("page");
+        string State() => Resolve([new { stableId = "p1" }])!.Scope!["positions"]![0]!["state"]!.ToString();
+        Assert.Equal("linked", State());
+        var bindings = document["extensions"]!["emenda.locations"]!.AsObject();
+        bindings["p2"] = JsonNode.Parse("""{"insertion":["other"]}""");
+        Assert.Equal("pending", State());
+        bindings.Remove("p2");
+        bindings["p1"]!.AsObject().Remove("response");
+        Assert.Equal("pending", State());
+    }
+
     private JsonObject First => document["questions"]![0]!["responsePositions"]![0]!.AsObject();
 
     private static object Position(string stableId, string role = "error") => new { stableId, role };

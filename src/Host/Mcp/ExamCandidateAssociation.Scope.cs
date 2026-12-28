@@ -63,12 +63,13 @@ internal sealed partial class ExamCandidateAssociation
         var all = questions.SelectMany(Positions).ToArray();
         if (roles.Keys.Any(key => selected.Count(p => Str(p["stableId"]) == key) != 1 ||
                                   all.Count(p => Str(p["stableId"]) == key) != 1)) return null;
+        var source = new EvidenceIndex(document, pages, candidate);
         if (modern)
         {
             foreach (var key in roles.Keys.ToArray())
             {
                 if (roles[key] is "error" or "partial" or "pending") return null;
-                var suggestion = ExamFocus.Suggest(selected.Single(p => Str(p["stableId"]) == key));
+                var suggestion = source.Focus(selected.Single(p => Str(p["stableId"]) == key));
                 if (roles[key] == "auto") roles[key] = suggestion.Role;
                 else if (roles[key] != suggestion.Role && !explanations.ContainsKey(key)) return null;
             }
@@ -85,7 +86,6 @@ internal sealed partial class ExamCandidateAssociation
                 Str(p["stableId"]) is not { } key || !roles.TryGetValue(key, out var role) ||
                 Str(p["role"]) is not "pending" && role != Str(p["role"])))) return null;
 
-        var source = new EvidenceIndex(document, pages, candidate);
         if (source.Retired(question["statement"] ?? question["printedNumber"]) ||
             roles.Keys.Any(key => source.Retired(ResponseFact(selected.Single(p => Str(p["stableId"]) == key)))))
             return null;
@@ -128,7 +128,7 @@ internal sealed partial class ExamCandidateAssociation
             };
             if (modern)
             {
-                member["roleBasis"] = explanations.TryGetValue(key, out var text) ? "explained" : ExamFocus.Suggest(position).Basis;
+                member["roleBasis"] = explanations.TryGetValue(key, out var text) ? "explained" : source.Focus(position).Basis;
                 if (text != null) member["roleReason"] = text;
             }
             if (reason != null) member["reason"] = reason;
@@ -156,6 +156,7 @@ internal sealed partial class ExamCandidateAssociation
     {
         private readonly Dictionary<string, ExtractionRegion> current = new(StringComparer.Ordinal);
         private readonly HashSet<string> wholePages = new(StringComparer.Ordinal);
+        private readonly HashSet<ExtractionRegion> contestedInsertions;
         private readonly JsonObject document;
         private readonly ExtractionService.ExamCandidate? candidate;
 
@@ -184,23 +185,54 @@ internal sealed partial class ExamCandidateAssociation
                         current[id] = new(pageId, (double)x, (double)y, (double)(x + width), (double)(y + height));
                 }
             }
+            contestedInsertions = (Arr(document["questions"]) ?? []).OfType<JsonObject>().SelectMany(Positions)
+                .SelectMany(p => Insertions(p).Distinct()).GroupBy(r => r).Where(g => g.Count() > 1)
+                .Select(g => g.Key).ToHashSet();
         }
+
+        private IEnumerable<ExtractionRegion> Insertions(JsonObject position) =>
+            ExamRecordLocations.Citations(document, position, "insertion").Where(current.ContainsKey).Select(id => current[id]);
 
         private static string[] Cited(JsonNode? fact) => (Arr(fact?["evidence"]) ?? [])
             .Select(Str).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         internal bool Retired(JsonNode? fact) => Cited(fact) is { Length: > 0 } ids && !ids.Any(current.ContainsKey);
+        internal VisualReading.Result Reading(JsonObject position)
+        {
+            var response = position["response"];
+            var kinds = VisualReading.Purposes.Where(k => ExamRecordLocations.Citations(document, position, k).Any());
+            if (Ancestors(position).Any(a => ExamRecordLocations.Citations(document, a, "sharedArea").Any()))
+                kinds = kinds.Append("sharedArea");
+            string[] Bounded(string purpose) => ExamRecordLocations.Citations(document, position, purpose)
+                .Where(id => current.ContainsKey(id) && !wholePages.Contains(id)).ToArray();
+            var lines = Bounded("answerArea");
+            var bodies = Bounded("response");
+            var detached = lines.Length > 0 && bodies.Length > 0 &&
+                !bodies.Any(b => lines.Any(l => Competes(b, l, false)));
+            return VisualReading.Decide(FactString(response?["state"]), FactString(response?["finalAnswer"]),
+                FactString(response?["process"]), FactString(response?["marginNote"]), kinds, Insertions(position).Any(contestedInsertions.Contains), detached);
+        }
+
+        internal (string Role, string Basis) Focus(JsonObject position)
+        {
+            var suggested = ExamFocus.Suggest(position);
+            return suggested.Role == "context" && Reading(position).State == "pending"
+                ? ("undetermined", "inspect_response") : suggested;
+        }
+
         internal string[] Response(JsonObject position)
         {
-            var state = FactString(position["response"]?["state"]);
-            if (state == "blank_answer_line" && Ancestors(position).Any(a =>
-                ExamRecordLocations.Citations(document, a, "sharedArea").Any())) return [];
-            return state switch
-            {
-                "missing_answer_region" or "pending" => [],
-                "blank_answer_line" => Narrow(position, ResponseFact(position), "answerArea"),
-                "no_final_answer" => Narrow(position, position["response"]?["process"] ?? ResponseFact(position), "working"),
-                _ => Narrow(position, ResponseFact(position), "response", "drawing")
-            };
+            var reading = Reading(position);
+            if (reading.Anchors.Length == 0) return [];
+            var fact = reading.State == "no_final_answer"
+                ? position["response"]?["process"] ?? ResponseFact(position) : ResponseFact(position);
+            var regions = Narrow(position, fact, reading.Anchors);
+            // Only independent body/work can establish identity. A second label for the same
+            // box cannot turn a shared area, note, insertion or item number into an answer.
+            var excluded = new[] { "insertion", "marker", "marginNote", "sharedArea" }
+                .SelectMany(k => ExamRecordLocations.Citations(document, position, k))
+                .Concat(Ancestors(position).SelectMany(a => ExamRecordLocations.Citations(document, a, "sharedArea")))
+                .Where(current.ContainsKey).Select(id => current[id]).ToHashSet();
+            return regions.Where(id => !excluded.Contains(current[id])).ToArray();
         }
         internal string[] Question(JsonObject question) =>
             Narrow(question, question["statement"] ?? question["printedNumber"], "question");

@@ -72,13 +72,21 @@ internal sealed partial class ExamRecordMerge
                 Fail(Codes.DanglingEvidenceReference, pointer + "/evidence");
                 continue;
             }
+            if (purpose is "insertion" or "marginNote" or "marker" or "scratch" &&
+                ids.Any(id => sources[id]["locator"]?["region"] is not JsonObject region ||
+                    Num(region["width"]) == 1 && Num(region["height"]) == 1))
+            {
+                Fail(Codes.InvalidEvidence, pointer + "/evidence");
+                continue;
+            }
             var owner = matches[0].Item;
             var fact = purpose switch
             {
-                "response" => owner["response"]?["finalAnswer"] ?? owner["response"]?["verbatimText"] ?? owner["response"]?["state"],
+                "response" or "insertion" => owner["response"]?["finalAnswer"] ?? owner["response"]?["verbatimText"] ?? owner["response"]?["state"],
                 "question" => owner["statement"] ?? owner["printedNumber"],
-                "working" => owner["response"]?["process"] ?? owner["response"]?["state"],
-                "answerArea" or "drawing" => owner["response"]?["state"],
+                "working" or "scratch" => owner["response"]?["process"] ?? owner["response"]?["state"],
+                "marginNote" => owner["response"]?["marginNote"] ?? owner["response"]?["state"],
+                "answerArea" or "drawing" or "marker" => owner["response"]?["state"],
                 _ => null
             };
             if (fact?["evidence"] is JsonArray { Count: > 0 } references &&
