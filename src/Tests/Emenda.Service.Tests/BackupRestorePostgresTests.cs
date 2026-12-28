@@ -260,6 +260,79 @@ public sealed class BackupRestorePostgresTests
         Assert.Equal(4, runs.SelectMany(run => new[] { run.Source, run.target }).Distinct().Count());
     }
 
+    [Fact]
+    public async Task PrivatePaperRecordRevisionsRestoreWithScoresMistakeLinksAndPublishedReports()
+    {
+        await using var drill = await Drill.CreateAsync();
+        await using var source = drill.Context(drill.Source);
+        await source.GetService<IMigrator>().MigrateAsync("20261227040000_ExamExports");
+        const string student = "synthetic-learner-a";
+        var exam = Guid.NewGuid();
+        var page = Guid.NewGuid();
+        var item = Guid.NewGuid();
+        var report = Guid.NewGuid();
+        await source.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height)
+            VALUES({student},{page},{new string('a', 64)},'image/png',64,1240,1754);
+            INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,score_a,max_score_a,score_b,max_score_b,
+                score_token,pages,admission_hash)
+            VALUES({student},{exam},'Synthetic paper',2,DATE '2026-06-10',58,100,30,50,28,50,{Guid.NewGuid()},ARRAY[{page}],'synthetic');
+            INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
+                review_status,question_id,created_at,source_kind,content)
+            VALUES({item},{student},2,7,{exam},'synthetic','[]'::jsonb,2,'catalog:example-question-01',now(),'legacy',
+                jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Synthetic','referenceAnswer','A'));
+            INSERT INTO exam_report(id,student_id,exam_id,latest_revision,published_revision,created_at,updated_at)
+            VALUES({report},{student},{exam},1,1,now(),now());
+            INSERT INTO exam_report_revision(report_id,revision,body,format_version,author,reason,created_at,digest,request_key,subject)
+            VALUES({report},1,'# Synthetic report',1,'editor','synthetic',now(),{new string('b', 64)},{Guid.NewGuid()},2);
+            INSERT INTO exam_publication(report_id,revision,previous_revision,fingerprint,snapshot_json,published_at,request_key,actor,caller)
+            VALUES({report},1,NULL,{new string('c', 64)},'[]',now(),{Guid.NewGuid()},'editor','portal');
+            """);
+        var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(source);
+        Assert.Equal(49, upgrade.FromVersion);
+        Assert.Equal(50, upgrade.ToVersion);
+
+        var first = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 0);
+        var correction = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 1);
+        await source.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO paper_record_revision(student_id,exam_id,revision,format_version,request_key,request_digest,actor,created_at,body)
+            VALUES({student},{exam},1,1,{Guid.NewGuid()},{PaperRecordDocuments.Digest(first)},'agent:reader-01',
+                {PaperRecordDocuments.CreatedAt(0).UtcDateTime},CAST({first} AS jsonb));
+            INSERT INTO paper_record_revision(student_id,exam_id,revision,format_version,request_key,request_digest,actor,created_at,body)
+            VALUES({student},{exam},2,1,{Guid.NewGuid()},{PaperRecordDocuments.Digest(correction)},'teacher:demo-01',
+                {PaperRecordDocuments.CreatedAt(1).UtcDateTime},CAST({correction} AS jsonb));
+            """);
+
+        async Task<string> RevisionsAsync(string name) => await drill.ScalarAsync(name, $"""
+            SELECT COALESCE(string_agg(student_id||'|'||exam_id||'|'||revision||'|'||format_version||'|'||request_key||'|'||
+                   request_digest||'|'||actor||'|'||extract(epoch FROM created_at)::bigint||'|'||md5(body::text), ';' ORDER BY revision), '')
+            FROM paper_record_revision WHERE exam_id='{exam}'
+            """);
+        async Task<string> ArchiveAsync(string name) => await drill.ScalarAsync(name, $"""
+            SELECT e.score::int||'|'||e.pages[1]||'|'||
+                   (SELECT question_id||'|'||source_exam_id FROM mistake_item m WHERE m.id='{item}')||'|'||
+                   (SELECT r.body||'|'||r.digest FROM exam_report_revision r WHERE r.report_id='{report}' AND r.revision=1)||'|'||
+                   (SELECT p.fingerprint||'|'||p.actor FROM exam_publication p WHERE p.report_id='{report}' AND p.revision=1)
+            FROM student_exam e WHERE e.student_id='{student}' AND e.id='{exam}'
+            """);
+        var revisions = await RevisionsAsync(drill.Source);
+        var archive = await ArchiveAsync(drill.Source);
+        Assert.NotEqual("", revisions);
+
+        var dump = await drill.DumpAsync();
+        var target = await drill.NewDatabaseAsync();
+        await drill.RestoreAsync(dump, target);
+        Assert.Equal(revisions, await RevisionsAsync(target));
+        Assert.Equal(archive, await ArchiveAsync(target));
+        Assert.Contains("corrected-answer-1", await drill.ScalarAsync(target, $"""
+            SELECT COALESCE(string_agg(body::text, ''), '') FROM paper_record_revision WHERE revision=2
+            """));
+        await using var restored = drill.Context(target);
+        var verified = await DatabaseInitializer.UpgradeToTargetAsync(restored);
+        Assert.Equal(50, verified.ToVersion);
+        Assert.False(verified.Upgraded);
+    }
+
     private static async Task SeedAsync(Drill drill, bool targetVersion)
     {
         var item = Guid.NewGuid();
