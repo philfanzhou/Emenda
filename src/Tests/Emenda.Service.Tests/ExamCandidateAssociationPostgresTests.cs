@@ -15,7 +15,7 @@ public sealed partial class ExamCandidatesPostgresTests
 {
     private const string Submit = "submit_exam_mistakes";
 
-    private static async Task<string> Capture(PostgresTestDatabase database, ExamMcpFixture f, string answer = "4")
+    internal static async Task<string> Capture(PostgresTestDatabase database, ExamMcpFixture f, string answer = "4")
     {
         f.Config["Emenda:Mcp:ExamRecords"] = f.Config["Emenda:Mcp:ExamRecordWrites"] = "true";
         await using var db = database.CreateContext();
@@ -91,6 +91,10 @@ public sealed partial class ExamCandidatesPostgresTests
         Assert.True(JsonElement.DeepEquals(receipt, await f.Data(Submit, input, request)));
         if (candidateFirst)
         {
+            Assert.Equal(input.fingerprint, await Fingerprint(f));
+            var archive = await f.Data("get_exam", new { });
+            Assert.DoesNotContain(stableId, archive.GetRawText());
+            Assert.DoesNotContain("externalLinks", archive.GetRawText());
             var repeated = await f.Data(Submit, new { expectedVersion = 1, fingerprint = await Fingerprint(f), questions,
                 recordReference = new { stableId, revision = 2 } });
             Assert.Equal("linked", repeated.GetProperty("recordAssociation").GetProperty("state").GetString());
