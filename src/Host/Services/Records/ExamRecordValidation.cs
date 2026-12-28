@@ -24,12 +24,36 @@ internal static class ExamRecordValidation
 
     internal static void ValidateAccess(ExamRecordAccess access)
     {
+        if (access is null) throw new ExamRecordException("invalid_request");
         if (string.IsNullOrWhiteSpace(access.Caller) || access.Caller.Length > 128 || access.Caller.Contains('\0') ||
+            !IsWellFormed(access.Caller) ||
             string.IsNullOrWhiteSpace(access.Student) || access.Student.Length > 256 || access.Student.Contains('\0') ||
+            !IsWellFormed(access.Student) ||
             access.Exam == Guid.Empty || access.Subject is < 1 or > 9 || access.Grant == Guid.Empty ||
             string.IsNullOrWhiteSpace(access.Actor) || access.Actor.Length > 256 || access.Actor.Contains('\0') ||
-            string.IsNullOrWhiteSpace(access.Operation) || access.Operation.Length > 128 || access.Operation.Contains('\0'))
+            !IsWellFormed(access.Actor) ||
+            string.IsNullOrWhiteSpace(access.Operation) || access.Operation.Length > 128 || access.Operation.Contains('\0') ||
+            !IsWellFormed(access.Operation))
             throw new ExamRecordException("invalid_request");
+    }
+
+    /// <summary>Rejects unpaired UTF-16 surrogates that the throwing UTF-8 encoder cannot hash.</summary>
+    private static bool IsWellFormed(string value)
+    {
+        for (var index = 0; index < value.Length; index++)
+        {
+            var current = value[index];
+            if (char.IsHighSurrogate(current))
+            {
+                if (index + 1 >= value.Length || !char.IsLowSurrogate(value[index + 1])) return false;
+                index++;
+            }
+            else if (char.IsLowSurrogate(current))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     internal static bool IsDigest(string? value) =>
@@ -42,6 +66,7 @@ internal static class ExamRecordValidation
 
     internal static void ValidateWrite(ExamRecordWrite write)
     {
+        if (write is null) throw new ExamRecordException("invalid_request");
         if (write.RequestKey == Guid.Empty || write.ExpectedRevision < 0 ||
             (!IsDigest(write.RequestDigest)))
             throw new ExamRecordException("invalid_request");
@@ -51,6 +76,7 @@ internal static class ExamRecordValidation
 
     internal static void ValidateBegin(ExamRecordStagingBegin begin)
     {
+        if (begin is null) throw new ExamRecordException("invalid_request");
         if (begin.RequestKey == Guid.Empty || begin.ExpectedRevision < 0 || !IsDigest(begin.RequestDigest))
             throw new ExamRecordException("invalid_request");
         if (begin.FormatVersion != 1) throw new ExamRecordException("incompatible_format", 422);
@@ -60,6 +86,7 @@ internal static class ExamRecordValidation
 
     internal static void ValidatePart(ExamRecordPart part)
     {
+        if (part is null) throw new ExamRecordException("invalid_part");
         if (part.RequestKey == Guid.Empty || part.Part < 0 || !IsDigest(part.PartDigest))
             throw new ExamRecordException("invalid_part");
     }
@@ -255,9 +282,9 @@ internal static class ExamRecordValidation
         return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
-    internal static int DecodeCursor(ExamRecordAccess access, ExamRecordView view, int revision, string cursor)
+    internal static int DecodeCursor(ExamRecordAccess access, ExamRecordView view, int revision, string? cursor)
     {
-        if (cursor.Length is < 1 or > 2048) throw new ExamRecordException("invalid_cursor");
+        if (string.IsNullOrEmpty(cursor) || cursor.Length > 2048) throw new ExamRecordException("invalid_cursor");
         try
         {
             var base64 = cursor.Replace('-', '+').Replace('_', '/');
@@ -269,18 +296,26 @@ internal static class ExamRecordValidation
             });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 5 ||
-                !root.TryGetProperty("v", out var v) || !v.TryGetInt32(out var version) || version != 1 ||
-                !root.TryGetProperty("k", out var k) || !k.TryGetInt32(out var kind) || kind != (int)view ||
-                !root.TryGetProperty("r", out var r) || !r.TryGetInt32(out var pinned) || pinned != revision ||
-                !root.TryGetProperty("o", out var o) || !o.TryGetInt32(out var offset) || offset < 0 ||
+                !TryGetInt32Member(root, "v", out var version) || version != 1 ||
+                !TryGetInt32Member(root, "k", out var kind) || kind != (int)view ||
+                !TryGetInt32Member(root, "r", out var pinned) || pinned != revision ||
+                !TryGetInt32Member(root, "o", out var offset) || offset < 0 ||
                 !root.TryGetProperty("s", out var s) || s.ValueKind != JsonValueKind.String ||
                 !string.Equals(s.GetString(), CursorScope(access, view, revision, offset), StringComparison.Ordinal))
                 throw new ExamRecordException("invalid_cursor");
             return offset;
         }
-        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException)
+        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException or
+                                       InvalidOperationException or OverflowException)
         {
             throw new ExamRecordException("invalid_cursor");
         }
+    }
+
+    private static bool TryGetInt32Member(JsonElement root, string name, out int value)
+    {
+        value = 0;
+        return root.TryGetProperty(name, out var member) &&
+               member.ValueKind == JsonValueKind.Number && member.TryGetInt32(out value);
     }
 }

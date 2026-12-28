@@ -964,6 +964,56 @@ public sealed class ExamRecordRevisionPostgresTests(ITestOutputHelper output)
         Assert.Equal(0, await ScalarIntAsync(db, $"""SELECT count(*)::int AS "Value" FROM process_log"""));
     }
 
+    [Fact]
+    public async Task MalformedCursorsAndTrustedAccessAreRejectedSafelyWithoutWrites()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var store = new ExamRecordStore(db);
+        var exam = await SeedExamAsync(db, Student);
+        var read = ReadAccess(exam);
+        var write = Access(exam);
+        var body = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalLarge, 0);
+        await store.SaveAsync(write, Write(Guid.NewGuid(), 0, body));
+        var next = (await store.ReadSliceAsync(read, ExamRecordView.Questions, 1, null))!.NextCursor;
+        Assert.NotNull(next);
+        var malformed = new[]
+        {
+            "{\"v\":\"1\",\"k\":1,\"r\":1,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":null,\"r\":1,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":[],\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":1,\"o\":{},\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":1,\"o\":0,\"s\":\"\\ud800\"}",
+            "{\"v\":1,\"k\":1,\"r\":1,\"o\":0,\"\\ud800\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":1,\"o\":-1,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":1,\"o\":2147483648,\"s\":\"x\"}"
+        };
+        foreach (var json in malformed)
+        {
+            var cursor = Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=')
+                .Replace('+', '-').Replace('/', '_');
+            var error = await RejectAsync("invalid_cursor", 400, () =>
+                store.ReadSliceAsync(read, ExamRecordView.Questions, 1, cursor));
+            Assert.Equal("invalid_cursor", error.Message);
+        }
+
+        // A lone surrogate in a trusted access field is rejected before hashing or querying.
+        var surrogateRead = read with { Student = "synthetic-\ud800" };
+        await RejectAsync("invalid_request", 400, () =>
+            store.ReadSliceAsync(surrogateRead, ExamRecordView.Questions, 1, next));
+        await RejectAsync("invalid_request", 400, () =>
+            store.SaveAsync(write with { Student = "synthetic-\ud800" }, Write(Guid.NewGuid(), 1, body)));
+
+        // Null access or input records are rejected with the documented safe codes.
+        await RejectAsync("invalid_request", 400, () => store.SaveAsync(null!, Write(Guid.NewGuid(), 1, body)));
+        await RejectAsync("invalid_request", 400, () => store.SaveAsync(write, null!));
+        await RejectAsync("invalid_request", 400, () => store.BeginAsync(write, null!));
+        await RejectAsync("invalid_part", 400, () => store.PutPartAsync(write, null!));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+        Assert.Equal(1, await OperationCountAsync(db, exam));
+        Assert.Equal(0, await ScalarIntAsync(db, $"""SELECT count(*)::int AS "Value" FROM process_log"""));
+    }
+
     private async Task<TimedRead> TimedAsync(string kind, int revision,
         Func<Task<ExamRecordSnapshot?>> read, Func<ExamRecordSnapshot, int> bytes)
     {

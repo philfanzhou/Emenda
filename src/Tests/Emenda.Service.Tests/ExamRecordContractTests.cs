@@ -28,9 +28,17 @@ public sealed class ExamRecordContractTests
                  {
                      access with { Caller = "" }, access with { Student = "" }, access with { Exam = Guid.Empty },
                      access with { Subject = 0 }, access with { Subject = 10 }, access with { Actor = " " },
-                     access with { Grant = Guid.Empty }, access with { Operation = "" }
+                     access with { Grant = Guid.Empty }, access with { Operation = "" },
+                     access with { Caller = "bad\ud800" }, access with { Student = "bad\ud800" },
+                     access with { Student = "bad\udc00" }, access with { Actor = "bad\ud800" },
+                     access with { Operation = "bad\ud800" }
                  })
             Assert.Equal("invalid_request", Invalid(() => ExamRecordValidation.ValidateAccess(invalid)).Code);
+
+        Assert.Equal("invalid_request", Invalid(() => ExamRecordValidation.ValidateAccess(null!)).Code);
+        Assert.Equal("invalid_request", Invalid(() => ExamRecordValidation.ValidateWrite(null!)).Code);
+        Assert.Equal("invalid_request", Invalid(() => ExamRecordValidation.ValidateBegin(null!)).Code);
+        Assert.Equal("invalid_part", Invalid(() => ExamRecordValidation.ValidatePart(null!)).Code);
 
         var body = "{\"formatVersion\":1}";
         ExamRecordValidation.ValidateWrite(new(0, Guid.NewGuid(), 1, body, Hex()));
@@ -204,6 +212,57 @@ public sealed class ExamRecordContractTests
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.Equal("invalid_cursor",
             Invalid(() => ExamRecordValidation.DecodeCursor(access, ExamRecordView.Questions, 3, negative)).Code);
+    }
+
+    [Fact]
+    public void MalformedCursorsReturnInvalidCursor()
+    {
+        var access = Access(operation: "emenda_get_exam_record");
+        var malformed = new[]
+        {
+            "{\"v\":\"1\",\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":null,\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":true,\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":[],\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":{},\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":\"1\",\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":null,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":\"3\",\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":\"0\",\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":null,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":true,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":[],\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":{},\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":-2147483649,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":2147483648,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":1.5,\"s\":\"x\"}",
+            "{\"v\":1e1000000,\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"s\":1111111111111111111111111111111111111111}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"s\":\"\\ud800\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"s\":\"\\udc00\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"\\ud800\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"\\udc00\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\",\"x\":1}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"v\":1}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":0,\"s\":\"x\",\"s\":\"x\"}",
+            "{\"v\":1,\"k\":1,\"r\":3,\"o\":[[[[[[[[[[0]]]]]]]]]],\"s\":\"x\"}",
+            "[]", "null", "\"x\"", "{}", "{\"v\":"
+        };
+        foreach (var json in malformed)
+        {
+            var cursor = Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=')
+                .Replace('+', '-').Replace('/', '_');
+            var error = Invalid(() => ExamRecordValidation.DecodeCursor(access, ExamRecordView.Questions, 3, cursor));
+            Assert.Equal("invalid_cursor", error.Code);
+            Assert.Equal(400, error.Status);
+        }
+
+        foreach (var cursor in new[] { "A", "AA", "AAA", "A=", "++//", "not base64!", "A\ud800" })
+            Assert.Equal("invalid_cursor",
+                Invalid(() => ExamRecordValidation.DecodeCursor(access, ExamRecordView.Questions, 3, cursor)).Code);
+        Assert.Equal("invalid_cursor",
+            Invalid(() => ExamRecordValidation.DecodeCursor(access, ExamRecordView.Questions, 3, null)).Code);
     }
 
     [Fact]
