@@ -42,6 +42,8 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
 
       - name: Install PDF font
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core
@@ -75,7 +77,16 @@ jobs:
         run: >-
           dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
           --configuration Release --no-build
-          --filter "FullyQualifiedName~ImageReconciliationPostgresTests|FullyQualifiedName~ExamReportActionPostgresTests|FullyQualifiedName~ExamReviewPostgresTests|FullyQualifiedName~ExamCandidatesPostgresTests|FullyQualifiedName~LegacyExamImportPostgresTests|FullyQualifiedName~ExamExportPostgresTests|FullyQualifiedName~ExamArchivePostgresTests|FullyQualifiedName~ExamOperationPostgresTests|FullyQualifiedName~ExamReportPostgresTests|FullyQualifiedName~McpPostgresTests|FullyQualifiedName~CallerRegistryPostgresTests|FullyQualifiedName~RepracticeSourcePostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+          --filter "FullyQualifiedName~ImageReconciliationPostgresTests|FullyQualifiedName~ExamReportActionPostgresTests|FullyQualifiedName~ExamReviewPostgresTests|FullyQualifiedName~ExamCandidatesPostgresTests|FullyQualifiedName~LegacyExamImportPostgresTests|FullyQualifiedName~ExamExportPostgresTests|FullyQualifiedName~ExamArchivePostgresTests|FullyQualifiedName~ExamOperationPostgresTests|FullyQualifiedName~ExamRecordPostgresTests|FullyQualifiedName~ExamRecordMatcherPostgresTests|FullyQualifiedName~ExamRecordRevisionPostgresTests|FullyQualifiedName~ExamReportPostgresTests|FullyQualifiedName~McpPostgresTests|FullyQualifiedName~CallerRegistryPostgresTests|FullyQualifiedName~RepracticeSourcePostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+
+      - name: Paper record storage sizing measurements
+        env:
+          MISTAKE_MIGRATION_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
+        run: >-
+          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
+          --configuration Release --no-build
+          --filter FullyQualifiedName~StorageSizingStaysWithinTheReviewThresholdAcrossCaptureNoOpsAndCorrections
+          --logger "console;verbosity=detailed"
 
       # Native decoder policy must take effect before any test fixture initializes ImageMagick.
       - name: Compose a cross-page picture in a fresh process
@@ -83,6 +94,31 @@ jobs:
           dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
           --configuration Release --no-build
           --filter FullyQualifiedName~CrossPageCompositionFlattensTransparentRegionsOntoWhite
+
+
+  service-tests-without-postgres:
+    name: Backend service tests without PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Install PDF font
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core
+
+      - name: Restore dependencies
+        run: dotnet restore src/Emenda.sln
+
+      - name: Build
+        run: dotnet build src/Emenda.sln --configuration Release --no-restore
 
       - name: Service tests without PostgreSQL
         run: >-

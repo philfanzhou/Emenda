@@ -68,13 +68,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         }
         try
         {
-            if (size == ImageVariants.Full)
-            {
-                // Forward the stored object directly instead of buffering it before the response.
-                var stream = await storage.OpenReadAsync(row.ObjectKey, ct)
-                    ?? throw new IOException("Managed legacy image object is missing.");
-                return Results.File(stream, mime);
-            }
+            if (size == ImageVariants.Full) return new StreamedObjectResult(storage, row.ObjectKey, mime, ct);
             return Results.File(await ReadVariantAsync(storage, row, size, ct), mime);
         }
         catch (Exception error) when (error is Minio.Exceptions.MinioException or HttpRequestException or IOException)

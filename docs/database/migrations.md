@@ -1,5 +1,9 @@
 # 迁移历史
 
+## 20261228000000_PaperRecordRevisions
+
+Schema 50 adds `paper_record_revision`: one scoped JSONB table for complete formatVersion 1 private exam record snapshots. Rows are identified by `(student_id, exam_id, revision)` with a foreign key to `student_exam(student_id, id)` `ON DELETE CASCADE`, and a unique `(student_id, exam_id, request_key)` index backs idempotency. `format_version`, `request_digest`, `actor` and `created_at` are audit columns; revision, format, digest and actor checks and a JSON-object check on `body` run in the database. There is no GIN index and no per-question table. The upgrade is additive and backfills nothing. Deleting an archived exam cascades to every revision; mistake links, catalog links, candidates, operation receipts and source pages never touch them. The down migration refuses while any revision exists (`Retain private paper revisions during recovery`) and drops the empty table otherwise. Back up the database, restore into an isolated copy, verify the schema-50 history and the rehearsal tests, and never drop stored revisions to downgrade. See [storage and sizing](./paper-record-revision.md) for the indexes, backup, restore, safe rollback, retention and the sizing report. Regression coverage: `ExamRecordPostgresTests`; dump and restore: `BackupRestorePostgresTests`.
+
 ## 20261227000000_ExamReports
 
 Schema 45 adds `exam_report` and `exam_report_revision`. There is one stable report per student and exam. Each accepted save appends a complete UTF-8 Markdown document with its format version, SHA-256, author, reason, subject, time and request key. The latest draft pointer advances in the same transaction. The published pointer starts empty. No existing exam, mark, score or mistake is backfilled. Deleting an exam cascades to its report and revisions.

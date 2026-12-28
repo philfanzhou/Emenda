@@ -17,12 +17,6 @@ public enum OssBucket
     Emenda,       // emenda/
 }
 
-/// <summary>Exposes the stored length of a streamed object when the store knows it.</summary>
-public interface IObjectContentLength
-{
-    long? ContentLength { get; }
-}
-
 public interface IOssService
 {
     Task<string> UploadAsync(byte[] data, string fileName, string contentType, OssBucket bucket = OssBucket.Uploads, string? folder = null);
@@ -60,7 +54,7 @@ public interface IImageObjectStore : IOssService
     Task<List<OssObjectInfo>> ListMistakeImageAsync(string original);
 }
 
-public partial class S3OssService : IImageObjectStore, IDisposable
+public partial class S3OssService : IImageObjectStore, IStreamingObjectReader, IDisposable
 {
     private readonly IMinioClient _internalClient;
     private readonly IMinioClient _presignClient;
@@ -178,11 +172,9 @@ public partial class S3OssService : IImageObjectStore, IDisposable
         catch (AmazonS3Exception error) { throw new IOException("S3 object download failed.", error); }
     }
 
-    private sealed class S3ResponseStream(GetObjectResponse response) : Stream, IObjectContentLength
+    private sealed class S3ResponseStream(GetObjectResponse response) : Stream
     {
         private readonly Stream _inner = response.ResponseStream;
-
-        public long? ContentLength => response.ContentLength;
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -209,6 +201,32 @@ public partial class S3OssService : IImageObjectStore, IDisposable
             }
             base.Dispose(disposing);
         }
+    }
+
+    public async Task<long?> GetObjectSizeAsync(string objectPath, CancellationToken ct)
+    {
+        try
+        {
+            var stat = await _internalClient.StatObjectAsync(new StatObjectArgs()
+                .WithBucket(_bucketName).WithObject(objectPath), ct);
+            return stat.Size;
+        }
+        catch (Exception) { return null; }
+    }
+
+    public async Task ReadAsync(string objectPath, Func<Stream, CancellationToken, Task> consume, CancellationToken ct)
+    {
+        var completed = false;
+        var args = new GetObjectArgs().WithBucket(_bucketName).WithObject(objectPath)
+            .WithCallbackStream(async (source, sdkToken) =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, sdkToken);
+                await consume(source, linked.Token);
+                completed = true;
+            });
+        await _internalClient.GetObjectAsync(args, ct);
+        ct.ThrowIfCancellationRequested();
+        if (!completed) throw new IOException("Object transfer did not complete.");
     }
 
     public async Task<bool> ObjectExistsAsync(string objectPath)

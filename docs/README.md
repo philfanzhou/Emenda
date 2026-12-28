@@ -8,6 +8,13 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Current MCP access](./Integration/MCP.md)
 - [Target paper workflow, Markdown revisions and complete PDF](./design/ExamAnalysis.md)
 - [Proposed provider operations, permissions and teaching skills](./Integration/ExamAnalysisProvider.md)
+- [Private exam record schema, evidence rules and compatibility](./design/ExamRecords.md)
+- [Private exam record JSON Schema, formatVersion 1](./design/ExamRecords.v1.schema.json)
+- [Private exam record synthetic examples](./design/ExamRecordsExamples.md)
+- [Private exam record identity, alignment, precedence and authority](./design/ExamRecordIdentity.md)
+- [Private exam record identity decision tables and expected matches](./design/ExamRecordIdentityExamples.md)
+- [Private exam record matcher implementation and criterion traceability](./design/ExamRecordMatcher.md)
+- [Private exam record rule catalogue, coverage and score reconciliation](./design/ExamRecordRuleCatalogue.md)
 
 ## Authoritative product documentation
 
@@ -19,6 +26,7 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 | [Deployment](./development/Deployment.md) | Container deployment, required configuration, health checks and API examples |
 | [Automation and releases](./development/Automation.md) | CI/CodeQL/Dependabot workflows, GHCR image tags and the release process |
 | [Lifecycle contract](./Integration/mistake-http-v15.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
+| [Private paper record revision storage, reads, writes and sizing](./database/paper-record-revision.md) | Scoped JSONB snapshots, indexes, migration, retention, rollback, immutable revision reads, compare-and-save writes, receipts, staging and measurement for formatVersion 1 private exam records |
 | [Extraction image reconciliation](./operations/extraction-image-reconciliation.md) | Daily audit, conditional cleanup and recovery |
 | [Display sizes](./Integration/ImageVariants.md) | Image kinds, thumbnail sizes, generation, automatic backfill and cleanup with task deletion |
 | [Standalone verification](./development/StandaloneVerification.md) | Task-owned PostgreSQL/S3 acceptance entry point (still targets the removed `/api/intake/uploads`; needs porting to extraction) |

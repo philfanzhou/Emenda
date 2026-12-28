@@ -1,0 +1,853 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/philfanzhou/Emenda/blob/main/docs/design/ExamRecords.v1.schema.json",
+  "title": "Emenda private exam record document, formatVersion 1",
+  "description": "Structural authority for the JSONB document body stored for one learner's archived exam. The prose field dictionary in ExamRecords.md is the semantic authority. Learner and exam identity are row scope and are not members of this body. Authored content rejects unknown members; the service preserves unknown members already present in stored snapshots and foreign extension content lives under extensions with namespaced keys.",
+  "type": "object",
+  "required": ["formatVersion", "rules", "source", "coverage", "pages", "questions"],
+  "properties": {
+    "formatVersion": {
+      "const": 1,
+      "description": "Document format version. A meaning change that is not backward compatible requires a new formatVersion."
+    },
+    "rules": { "$ref": "#/$defs/rules" },
+    "guidance": { "$ref": "#/$defs/guidance" },
+    "source": { "$ref": "#/$defs/source" },
+    "coverage": { "$ref": "#/$defs/coverage" },
+    "pages": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/page" }
+    },
+    "questions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/question" }
+    },
+    "extensions": { "$ref": "#/$defs/extensions" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Lower-case hexadecimal SHA-256 digest."
+    },
+    "localId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+      "description": "Document-local reference used within this document. A ref or id is a temporary reference scoped to a submission and snapshot, is not stable identity, and is mapped by the service to a service-issued stable identifier reported in the save receipt. Identity, alignment and lineage rules are in ExamRecordIdentity.md (E02, #220)."
+    },
+    "stableId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+      "description": "Service-issued opaque stable identifier of one identity-bearing container, kept distinct from the document-local ref or id. It persists across renumbering, reordering, compatible edits and new record revisions of the same learner activity, is never authored or derived by a client and is never reassigned to another container. Omitted means the identity has not yet been established and is never inferred. Rules are in ExamRecordIdentity.md (E02, #220)."
+    },
+    "lineage": {
+      "type": "object",
+      "description": "Predecessor links recorded when a verified change of granularity (split or merge) replaces one or more containers with new ones. Omitted when the container continues an existing identity; renumbering, reordering and compatible edits never create lineage. Predecessor containers stay in prior revisions and are not copied into this snapshot.",
+      "required": ["predecessors"],
+      "properties": {
+        "predecessors": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/predecessorLink" },
+          "description": "Containers replaced by this one. A container with no predecessor omits lineage."
+        },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "predecessorLink": {
+      "type": "object",
+      "description": "Link from a container created by a verified split or merge to one container it replaced. The predecessor stable identifier is preserved in history and is never reissued.",
+      "required": ["kind", "stableId", "evidence"],
+      "properties": {
+        "kind": { "enum": ["split", "merge"], "description": "split: the predecessor was split and this container is one descendant. merge: the predecessor was merged with at least one other predecessor into this container." },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "maxItems": 64,
+          "description": "Archived evidence for the verified change of granularity that created the link."
+        }
+      },
+      "additionalProperties": false
+    },
+    "unresolvedAlignment": {
+      "type": "object",
+      "description": "Explicit record that the cited evidence cannot establish a unique match or boundary for this container. Presence means unresolved. While present, marks, scores, verified judgments and scoring membership of the affected scope must not be added, changed or reassigned; only new evidence or an authorized correction resolves it, never agent order, confidence or majority.",
+      "required": ["reason", "sources"],
+      "properties": {
+        "reason": { "enum": ["repeated_number", "continuation", "distant_answer_card", "competing_boundaries", "missing_source", "other"] },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "maxItems": 64,
+          "description": "Source pointers: references to source.evidence[].id entries naming the archived pages and regions on which the competing matches or boundaries rest."
+        },
+        "candidates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 2,
+          "uniqueItems": true,
+          "description": "Document-local refs or ids of the competing containers in this snapshot, when they exist."
+        },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "externalLinks": {
+      "type": "array",
+      "description": "Verified links from this container to existing paper, question, candidate, mistake or catalog identities in the same authorized learner scope. Absent means no link is recorded; a catalog link is optional and never required. A link never identifies this container, never confirms its facts and never collapses distinct learner activities.",
+      "items": { "$ref": "#/$defs/factExternalLink" },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "rules": {
+      "type": "object",
+      "required": ["version", "digest"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Version of the rule catalog applied at the last reconciliation. Rule catalogs and their findings are owned by E05 (#223)."
+        },
+        "digest": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "guidance": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["name", "version", "digest"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "digest": { "$ref": "#/$defs/sha256" }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "Optional guidance or skill package applied when the snapshot was authored. Omitted means not recorded; null means explicitly no guidance package was applied."
+    },
+    "source": {
+      "type": "object",
+      "required": ["recordContext", "evidence"],
+      "properties": {
+        "recordContext": { "$ref": "#/$defs/recordContext" },
+        "times": { "$ref": "#/$defs/times" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidenceDescriptor" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "times": {
+      "type": "object",
+      "description": "Service-recorded times kept separate from actual work time. Actual work time is recordContext.performanceTime. Persistence time matches the storage row creation time and is never authored by a client.",
+      "properties": {
+        "examDate": { "type": "string", "format": "date" },
+        "markingTime": { "type": "string", "format": "date-time" },
+        "analysisTime": { "type": "string", "format": "date-time" },
+        "persistenceTime": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "recordContext": {
+      "type": "object",
+      "description": "Activity context for the archived exam. Every member is optional; an omitted member is unknown and never defaults. Unknown help is distinct from help none. A missing attempt count never defaults to one.",
+      "properties": {
+        "stage": { "$ref": "#/$defs/factStage" },
+        "independence": { "$ref": "#/$defs/factIndependence" },
+        "help": { "$ref": "#/$defs/factHelp" },
+        "attemptCount": { "$ref": "#/$defs/factAttemptCount" },
+        "performanceTime": { "$ref": "#/$defs/factPerformanceTime" },
+        "reviewOrigin": { "$ref": "#/$defs/factReviewOrigin" },
+        "markOrigin": { "$ref": "#/$defs/factMarkOrigin" },
+        "scoreStatus": { "$ref": "#/$defs/factScoreStatus" },
+        "confirmationScope": { "$ref": "#/$defs/factConfirmationScope" }
+      },
+      "additionalProperties": false
+    },
+    "evidenceDescriptor": {
+      "type": "object",
+      "required": ["id", "pageId", "sourceVersion", "sourceDigest", "locator"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "pageId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Archived page identity supplied by the service. Kept separate from extraction-region identity."
+        },
+        "sourceVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Service-supplied version identifier for the page or annotation source."
+        },
+        "sourceDigest": { "$ref": "#/$defs/sha256" },
+        "locator": {
+          "oneOf": [
+            { "$ref": "#/$defs/pageLocator" },
+            { "$ref": "#/$defs/coarseRegionLocator" },
+            { "$ref": "#/$defs/verifiedCropLocator" }
+          ]
+        },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "normalizedRegion": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "pageLocator": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "page" }
+      },
+      "additionalProperties": false
+    },
+    "coarseRegionLocator": {
+      "type": "object",
+      "description": "Approximate page-relative locator only. It is never presented as a verified crop and never carries extraction-region identity.",
+      "required": ["kind", "region"],
+      "properties": {
+        "kind": { "const": "coarse_region" },
+        "region": { "$ref": "#/$defs/normalizedRegion" }
+      },
+      "additionalProperties": false
+    },
+    "verifiedCropLocator": {
+      "type": "object",
+      "description": "Verified extraction region. regionId is separate from the archived pageId on the evidence descriptor.",
+      "required": ["kind", "region", "regionId", "cropDigest"],
+      "properties": {
+        "kind": { "const": "verified_crop" },
+        "region": { "$ref": "#/$defs/normalizedRegion" },
+        "regionId": { "type": "string", "format": "uuid" },
+        "cropDigest": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "coverage": {
+      "type": "object",
+      "description": "Deterministic coverage summary computed under the applied rule catalog. The declared inventory is the set of containers in this body: pages entries, question containers, response-position containers across questions and subparts, and evaluation units derived from the declared containers. Nothing is counted without a container, undiscovered items stay unknown, and totals are never defaults or estimates. An independent inventory requires a future additive change owned by E05 (#223).",
+      "required": ["basis", "pages", "questions", "answerAreas", "evaluation"],
+      "properties": {
+        "basis": { "const": "declared_inventory" },
+        "pages": { "$ref": "#/$defs/coverageSlice" },
+        "questions": { "$ref": "#/$defs/coverageSlice" },
+        "answerAreas": { "$ref": "#/$defs/coverageSlice" },
+        "evaluation": { "$ref": "#/$defs/coverageSlice" }
+      },
+      "additionalProperties": false
+    },
+    "coverageSlice": {
+      "type": "object",
+      "required": ["total", "covered", "gaps"],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Denominator derived from the declared containers of this slice; never a default or an estimate."
+        },
+        "covered": { "type": "integer", "minimum": 0 },
+        "gaps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/coverageGap" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "coverageGap": {
+      "type": "object",
+      "required": ["kind", "count"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "unchecked",
+            "checked_blank",
+            "unreadable",
+            "inaccessible",
+            "missing_region",
+            "unavailable",
+            "pending_review",
+            "unsupported"
+          ]
+        },
+        "count": { "type": "integer", "minimum": 1 },
+        "note": { "type": "string", "maxLength": 500 }
+      },
+      "additionalProperties": false
+    },
+    "page": {
+      "type": "object",
+      "required": ["pageId", "order", "digest"],
+      "properties": {
+        "pageId": { "type": "string", "format": "uuid" },
+        "order": { "type": "integer", "minimum": 1, "description": "One-based archive order." },
+        "digest": { "$ref": "#/$defs/sha256" },
+        "sourceVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": {
+          "enum": ["question", "answer_card", "mixed", "other"],
+          "description": "Observed document role. Absent means unknown."
+        },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "question": {
+      "type": "object",
+      "required": ["ref"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
+        "paperSection": { "$ref": "#/$defs/factString" },
+        "printedNumber": { "$ref": "#/$defs/factString" },
+        "statement": { "$ref": "#/$defs/factString" },
+        "referenceAnswer": { "$ref": "#/$defs/factString" },
+        "maximumScore": { "$ref": "#/$defs/factNumber" },
+        "responsePositions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/responsePosition" }
+        },
+        "subparts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/subpart" }
+        },
+        "originalMarking": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "reviewMarking": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "sharedMarks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sharedMark" }
+        },
+        "scoreGroups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/scoreGroup" }
+        },
+        "observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/observation" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "subpart": {
+      "type": "object",
+      "required": ["ref"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
+        "printedPath": { "$ref": "#/$defs/factString" },
+        "statement": { "$ref": "#/$defs/factString" },
+        "referenceAnswer": { "$ref": "#/$defs/factString" },
+        "maximumScore": { "$ref": "#/$defs/factNumber" },
+        "responsePositions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/responsePosition" }
+        },
+        "originalMarking": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "reviewMarking": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/observation" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "responsePosition": {
+      "type": "object",
+      "required": ["ref", "response"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
+        "printedLabel": { "$ref": "#/$defs/factString" },
+        "response": { "$ref": "#/$defs/responseContent" },
+        "originalMarking": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "reviewMarking": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "observations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/observation" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "responseContent": {
+      "type": "object",
+      "description": "Response evidence kept piece-wise and independent of marking and review. Omitted members are unknown or not transcribed; observed absence uses an explicit state value rather than null.",
+      "properties": {
+        "state": { "$ref": "#/$defs/factResponseState" },
+        "verbatimText": { "$ref": "#/$defs/factString" },
+        "normalizedText": { "$ref": "#/$defs/factString" },
+        "process": { "$ref": "#/$defs/factString" },
+        "finalAnswer": { "$ref": "#/$defs/factString" },
+        "marginNote": { "$ref": "#/$defs/factString" },
+        "images": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/imageRef" }
+        },
+        "uncertainty": { "$ref": "#/$defs/factUncertainty" },
+        "uncertaintyNote": { "$ref": "#/$defs/factString" },
+        "missingEvidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/factMissingEvidence" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "imageRef": {
+      "type": "object",
+      "description": "Opaque private service reference and digest only. No inline binary, data URL or remote URL.",
+      "required": ["ref", "digest", "mediaType"],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$"
+        },
+        "digest": { "$ref": "#/$defs/sha256" },
+        "mediaType": { "enum": ["image/jpeg", "image/png"] },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "uniqueItems": true
+        },
+        "description": { "type": "string", "maxLength": 500 }
+      },
+      "additionalProperties": false
+    },
+    "mark": {
+      "type": "object",
+      "required": ["id", "value"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "value": { "$ref": "#/$defs/factNumber" },
+        "maximum": { "$ref": "#/$defs/factNumber" },
+        "basis": { "$ref": "#/$defs/factScoreBasis" },
+        "notation": { "$ref": "#/$defs/factString" }
+      },
+      "additionalProperties": false
+    },
+    "sharedMark": {
+      "type": "object",
+      "required": ["id", "value", "appliesTo"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
+        "value": { "$ref": "#/$defs/factNumber" },
+        "maximum": { "$ref": "#/$defs/factNumber" },
+        "basis": { "$ref": "#/$defs/factScoreBasis" },
+        "notation": { "$ref": "#/$defs/factString" },
+        "appliesTo": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Response position refs within the owning question that share this mark."
+        }
+      },
+      "additionalProperties": false
+    },
+    "scoreGroup": {
+      "type": "object",
+      "required": ["id", "members"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "stableId": { "$ref": "#/$defs/stableId" },
+        "lineage": { "$ref": "#/$defs/lineage" },
+        "unresolvedAlignment": { "$ref": "#/$defs/unresolvedAlignment" },
+        "externalLinks": { "$ref": "#/$defs/externalLinks" },
+        "members": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Response position or shared mark refs within the owning question. Scoring reconciliation and dangling-member checks belong to E05 (#223)."
+        },
+        "earned": { "$ref": "#/$defs/factNumber" },
+        "maximum": { "$ref": "#/$defs/factNumber" },
+        "basis": { "$ref": "#/$defs/factScoreBasis" }
+      },
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "kind": { "$ref": "#/$defs/factObservationKind" },
+        "text": { "$ref": "#/$defs/factString" }
+      },
+      "additionalProperties": false
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Namespaced extension content. Values are opaque to formatVersion 1 readers and preserved verbatim. Not a licence to author unnamespaced keys elsewhere.",
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$"
+      },
+      "additionalProperties": true,
+      "maxProperties": 64
+    },
+    "actorRef": {
+      "type": "object",
+      "description": "Service-supplied actor reference from the trusted request context. Never accepted from a client payload; the gateway rejects identity keys such as actor, actorId, teacherId, reviewerId, accountId, student, studentId, learner, learnerId, grantId, caller, examId, subject, subjectId and operation in nested payloads.",
+      "required": ["role", "ref"],
+      "properties": {
+        "role": { "enum": ["service", "teacher", "learner", "agent"] },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "supersedes": {
+      "type": "object",
+      "description": "Explicit pointer to the superseded fact in the preceding stored snapshot, with the evidence that justifies supersession.",
+      "required": ["path", "evidence"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 512,
+          "description": "RFC 6901 JSON Pointer to the superseded fact."
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "previousValue": {
+          "not": { "type": "null" },
+          "description": "Previous value as stored in the preceding snapshot. Null is not a fact value in formatVersion 1."
+        },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "fact": {
+      "type": "object",
+      "required": ["value", "origin", "status", "evidence", "recordedBy", "recordedAt"],
+      "properties": {
+        "value": {
+          "not": { "type": "null" },
+          "description": "Fact value. Never null in formatVersion 1; the allowed type is defined by the typed fact definition for the field."
+        },
+        "origin": {
+          "enum": [
+            "original_evidence",
+            "transcription",
+            "derivation",
+            "review",
+            "human_confirmation",
+            "correction"
+          ]
+        },
+        "status": {
+          "enum": ["unverified", "pending", "verified", "superseded"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/localId" },
+          "uniqueItems": true,
+          "maxItems": 64,
+          "description": "References to source.evidence[].id. Evidence is required for every origin except deterministic derivation."
+        },
+        "recordedBy": { "$ref": "#/$defs/actorRef" },
+        "recordedAt": { "type": "string", "format": "date-time" },
+        "note": { "type": "string", "maxLength": 2000 },
+        "supersedes": { "$ref": "#/$defs/supersedes" }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": ["origin"],
+            "properties": {
+              "origin": {
+                "enum": [
+                  "original_evidence",
+                  "transcription",
+                  "review",
+                  "human_confirmation",
+                  "correction"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence": { "minItems": 1 }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["origin"],
+            "properties": { "origin": { "const": "correction" } }
+          },
+          "then": { "required": ["supersedes"] }
+        }
+      ]
+    },
+    "factString": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        { "properties": { "value": { "type": "string" } } }
+      ]
+    },
+    "factNumber": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        { "properties": { "value": { "type": "number" } } }
+      ]
+    },
+    "factStage": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["formal_exam", "mock_exam", "practice", "retake", "other"] }
+          }
+        }
+      ]
+    },
+    "factIndependence": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["independent", "assisted", "supervised", "other"] }
+          }
+        }
+      ]
+    },
+    "factHelp": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["none", "hint", "partial_solution", "full_solution", "other"] }
+          }
+        }
+      ]
+    },
+    "factAttemptCount": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        { "properties": { "value": { "type": "integer", "minimum": 1 } } }
+      ]
+    },
+    "factPerformanceTime": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": {
+              "type": "object",
+              "required": ["seconds", "precision"],
+              "properties": {
+                "seconds": { "type": "integer", "minimum": 0 },
+                "precision": { "enum": ["exact", "rounded", "approximate"] }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    },
+    "factReviewOrigin": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["teacher", "school", "learner", "agent", "service", "other"] }
+          }
+        }
+      ]
+    },
+    "factMarkOrigin": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["teacher", "school", "learner", "agent", "none", "other"] }
+          }
+        }
+      ]
+    },
+    "factScoreStatus": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["recorded", "provisional", "unscored", "pending", "other"] }
+          }
+        }
+      ]
+    },
+    "factConfirmationScope": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["none", "selected_facts", "full_record", "other"] }
+          }
+        }
+      ]
+    },
+    "factResponseState": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": {
+              "enum": [
+                "answered",
+                "blank_answer_line",
+                "no_final_answer",
+                "missing_answer_region",
+                "unreadable",
+                "answer_outside_box",
+                "pending",
+                "other"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "factUncertainty": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": {
+              "enum": ["none", "illegible", "ambiguous", "competing_readings", "incomplete"]
+            }
+          }
+        }
+      ]
+    },
+    "factMissingEvidence": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": {
+              "enum": ["missing_page", "missing_region", "unreadable", "unchecked", "pending_review", "other"]
+            }
+          }
+        }
+      ]
+    },
+    "factScoreBasis": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": {
+              "enum": ["recorded", "direct", "reconstructed", "estimated"]
+            }
+          }
+        }
+      ]
+    },
+    "factObservationKind": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "enum": ["strength", "gap", "error", "note", "other"] }
+          }
+        }
+      ]
+    },
+    "externalTarget": {
+      "type": "object",
+      "description": "Typed target of a verified external link to an existing identity: an archived paper (Exam Archive), an extraction question, a mistake candidate, a confirmed mistake item or a Question Catalog item.",
+      "required": ["kind", "targetId"],
+      "properties": {
+        "kind": { "enum": ["paper", "question", "candidate", "mistake", "catalog"] },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "description": "Opaque service-issued identifier of the existing target record."
+        },
+        "targetVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Version or revision of the target observed when the link was verified. Omitted means not recorded."
+        }
+      },
+      "additionalProperties": false
+    },
+    "factExternalLink": {
+      "allOf": [
+        { "$ref": "#/$defs/fact" },
+        {
+          "properties": {
+            "value": { "$ref": "#/$defs/externalTarget" }
+          }
+        }
+      ]
+    }
+  }
+}

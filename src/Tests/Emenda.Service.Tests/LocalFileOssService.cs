@@ -1,7 +1,7 @@
 namespace Emenda.Common.Oss;
 
 /// <summary>File-system IOssService for tests (moved from the removed Local runtime mode).</summary>
-public class LocalFileOssService : IImageObjectStore
+public class LocalFileOssService : IImageObjectStore, IStreamingObjectReader
 {
     private readonly string _rootPath;
 
@@ -47,6 +47,18 @@ public class LocalFileOssService : IImageObjectStore
         var fullPath = GetFullPath(objectPath);
         if (!File.Exists(fullPath)) return Task.FromResult<Stream?>(null);
         return Task.FromResult<Stream?>(new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous));
+    }
+
+    public Task<long?> GetObjectSizeAsync(string objectPath, CancellationToken ct)
+    {
+        var file = new FileInfo(GetFullPath(objectPath));
+        return Task.FromResult(file.Exists ? file.Length : (long?)null);
+    }
+
+    public async Task ReadAsync(string objectPath, Func<Stream, CancellationToken, Task> consume, CancellationToken ct)
+    {
+        await using var source = new FileStream(GetFullPath(objectPath), FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+        await consume(source, ct);
     }
 
     /// <summary>Test arrangement only; <see cref="IOssService"/> has no copy operation.</summary>

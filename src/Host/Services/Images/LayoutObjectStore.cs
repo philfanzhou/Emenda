@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Emenda.Host.Services.Images;
 
 // Job manifests and historical API handles are immutable. Only this boundary translates them to bucket keys.
-internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> options, IImageObjectStore objects) : IOssService, IImageVariantParent, IOssPathResolver
+internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> options, IImageObjectStore objects) : IOssService, IImageVariantParent, IStreamingObjectReader, IOssPathResolver
 {
     private const string MistakesPrefix = "mistakes/";
     private const string ExamPapersPrefix = "emenda/exam-papers/";
@@ -129,6 +129,17 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
         return actual;
     }
 
+    public Task<long?> GetObjectSizeAsync(string path, CancellationToken ct) =>
+        ReadAsync<long?>(path, key => objects is IStreamingObjectReader reader
+            ? reader.GetObjectSizeAsync(key, ct)
+            : Task.FromResult<long?>(null));
+    public Task ReadAsync(string path, Func<Stream, CancellationToken, Task> consume, CancellationToken ct) =>
+        ReadAsync<object?>(path, async key =>
+        {
+            if (objects is IStreamingObjectReader reader) await reader.ReadAsync(key, consume, ct);
+            else await ObjectReader.ReadObjectAsync(objects, key, consume, ct);
+            return null;
+        });
     public async Task<bool> ObjectExistsAsync(string path)
     {
         try { return await ObjectExistsOrThrowAsync(path, default); }

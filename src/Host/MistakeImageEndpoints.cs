@@ -58,27 +58,18 @@ public static class MistakeImageEndpoints
                 return Error("not_found", 404);
             // Retired conversation evidence belongs to other callers; a legacy row cannot be pointed at it.
             if (MistakeHttpEndpoints.IsRetiredConversationPath(path)) return Error("not_found", 404);
+            if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
             async Task<byte[]> Parent(CancellationToken token) =>
-                await ReadLegacyStreamAsync(await oss.OpenReadAsync(path, token)
-                    ?? throw new FileNotFoundException("Image object not found.", path), token);
+                await ReadLegacyStreamAsync(await oss.DownloadAsync(path).WaitAsync(token), token);
             if (display == ImageVariants.Full)
             {
-                // Forward the stored stream directly; a missing object is a 404 from the GET itself.
-                var stream = await oss.OpenReadAsync(path, ct)
-                    ?? throw new FileNotFoundException("Image object not found.", path);
-                // The buffered path rejected anything above MaxLegacyBytes; keep that bound for the response.
-                if (stream is IObjectContentLength sized && sized.ContentLength is > MaxLegacyBytes)
-                {
-                    await stream.DisposeAsync();
-                    throw new InvalidDataException("Legacy image exceeds the byte budget.");
-                }
-                return File(stream, MediaType(path));
+                if (await oss.GetObjectSizeAsync(path, ct) is > MaxLegacyBytes) return Error("image_unavailable", 503);
+                return new StreamedObjectResult(oss, path, MediaType(path), ct);
             }
             return File((await ImageVariants.ReadOrCreateAsync(oss, path, display, Parent, ct), ImageVariants.ContentType));
         }
         catch (ExtractionException error) { return Error(error.Code, error.Status); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (FileNotFoundException) { return Error("not_found", 404); }
         catch (Exception error) when (error is ImageMagick.MagickException or InvalidDataException or IOException)
         {
             loggers.CreateLogger("MistakeImages").LogWarning("Mistake image unavailable {ErrorType}", error.GetType().Name);
@@ -102,7 +93,6 @@ public static class MistakeImageEndpoints
 
     // The item address is stable while a correction can replace its picture, so responses are not cached.
     private static IResult File((byte[] Bytes, string ContentType) image) => Results.File(image.Bytes, image.ContentType);
-    private static IResult File(Stream image, string contentType) => Results.File(image, contentType);
 
     // Same error envelope as the rest of the /api/mistakes namespace.
     private static IResult Error(string code, int status) => Results.Json(new { success = false, errorKind = code }, statusCode: status);
