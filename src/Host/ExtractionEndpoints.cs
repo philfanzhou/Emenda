@@ -11,6 +11,7 @@ using Emenda.Service.Intake;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Emenda.Host;
 
@@ -134,11 +135,11 @@ public static partial class ExtractionEndpoints
             MapOperations(group, administrator: true);
             group.MapGet("/{id:guid}/withdrawals/{key:guid}/images/{index:int}", async (HttpContext http, Guid id,
                 Guid key, int index, string? size, ExtractionService service, CancellationToken ct) =>
-                Image(http, await service.ReadWithdrawalImageAsync(Access(http, true), id, key, index, size, ct)));
+                await ImmutableImage(http, await service.PrepareWithdrawalImageAsync(Access(http, true), id, key, index, size, ct), ct));
         }
         group.MapGet("/retained/{itemId:guid}/images/{index:int}",
             async (HttpContext http, Guid itemId, int index, string? size, ExtractionService service, CancellationToken ct) =>
-                Image(http, await service.ReadRetainedCropAsync(Access(http, administrator), itemId, index, size, ct)));
+                await ImmutableImage(http, await service.PrepareRetainedCropAsync(Access(http, administrator), itemId, index, size, ct), ct));
         group.MapGet("", async (HttpContext http, string? studentId, int? page, IExtractionService service, CancellationToken ct) =>
             Ok((await service.ListAsync(Access(http, administrator), studentId, page ?? 1, ct))
                 .Select(job => images.Job(job, ImageVariants.Thumbnail))));
@@ -153,8 +154,8 @@ public static partial class ExtractionEndpoints
         group.MapGet("/{id:guid}/sources/{sourceId:guid}", async (HttpContext http, Guid id, Guid sourceId, string? size, IExtractionService service, CancellationToken ct) =>
             Image(http, await service.ReadSourceAsync(Access(http, administrator), id, sourceId, size, ct), mutable: true));
         group.MapGet("/{id:guid}/questions/{questionId:guid}/images/{version:int}/{index:int}",
-            async (HttpContext http, Guid id, Guid questionId, int version, int index, string? size, IExtractionService service, CancellationToken ct) =>
-                Image(http, await service.ReadCropAsync(Access(http, administrator), id, questionId, version, index, size, ct)));
+            async (HttpContext http, Guid id, Guid questionId, int version, int index, string? size, ExtractionService service, CancellationToken ct) =>
+                await ImmutableImage(http, await service.PrepareCropAsync(Access(http, administrator), id, questionId, version, index, size, ct), ct));
         group.MapPost("/{id:guid}/questions/{questionId:guid}/review",
             async (HttpContext http, Guid id, Guid questionId, ExtractionService service,
                 Emenda.Database.MistakeDbContext db, Emenda.Domain.Services.IMistakeDomainService mistakes, CancellationToken ct) =>
@@ -265,5 +266,20 @@ public static partial class ExtractionEndpoints
         http.Response.Headers.CacheControl = mutable ? "private, no-store" : ImmutableImageCacheControl;
         return Results.File(image.Bytes, image.ContentType);
     }
+
+    // Versioned crop and revision addresses are immutable. Authorization and identity lookup happen
+    // first; a matching If-None-Match then returns 304 before any object storage read.
+    internal static async Task<IResult> ImmutableImage(HttpContext http, Emenda.Host.Services.Extraction.ExtractionService.PreparedImage image, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = ImmutableImageCacheControl;
+        var tag = new EntityTagHeaderValue(image.ETag);
+        http.Response.GetTypedHeaders().ETag = tag;
+        if (NotModified(http, tag)) return Results.StatusCode(StatusCodes.Status304NotModified);
+        return Image(http, await image.Read(ct));
+    }
+
+    internal static bool NotModified(HttpContext http, EntityTagHeaderValue tag) =>
+        EntityTagHeaderValue.TryParseList(http.Request.Headers.IfNoneMatch.Select(value => value ?? string.Empty).ToArray(), out var conditions)
+        && conditions.Any(value => value == EntityTagHeaderValue.Any || value.Compare(tag, useStrongComparison: false));
     private static IResult Error(string code, int status) => Results.Json(new { success = false, errorCode = code }, statusCode: status);
 }

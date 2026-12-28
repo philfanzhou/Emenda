@@ -1,3 +1,4 @@
+using System.Net;
 using System.Runtime.CompilerServices;
 using Amazon.Runtime;
 using Amazon.S3;
@@ -16,14 +17,25 @@ public enum OssBucket
     Emenda,       // emenda/
 }
 
+/// <summary>Exposes the stored length of a streamed object when the store knows it.</summary>
+public interface IObjectContentLength
+{
+    long? ContentLength { get; }
+}
+
 public interface IOssService
 {
     Task<string> UploadAsync(byte[] data, string fileName, string contentType, OssBucket bucket = OssBucket.Uploads, string? folder = null);
     Task<Stream> DownloadAsync(string objectPath);
+    // Streams an object without buffering it in memory, for callers that only forward its bytes.
+    // Returns null when the object does not exist.
+    async Task<Stream?> OpenReadAsync(string objectPath, CancellationToken ct = default) =>
+        await DownloadAsync(objectPath).WaitAsync(ct);
     Task<bool> ObjectExistsAsync(string objectPath);
     // Used for lifecycle decisions. Storage errors must reach the caller for retry.
     Task<bool> ObjectExistsOrThrowAsync(string objectPath, CancellationToken ct) => ObjectExistsAsync(objectPath).WaitAsync(ct);
     Task<bool> DeleteAsync(string objectPath);
+    Task<bool> DeleteAsync(string objectPath, CancellationToken ct) => DeleteAsync(objectPath).WaitAsync(ct);
     // Idempotent cleanup: missing objects are successful; storage failures remain failures.
     Task<bool> DeleteIfExistsAsync(string objectPath) => DeleteAsync(objectPath);
     Task<bool> DeleteDerivedAsync(string objectPath) => DeleteIfExistsAsync(objectPath);
@@ -57,6 +69,7 @@ public partial class S3OssService : IImageObjectStore, IDisposable
     private readonly string _bucketName;
     private readonly PathPrefixValidator? _prefixValidator;
     private readonly Uri? _publicBaseUri;
+    private readonly BucketExistenceCache _bucket;
 
     public S3OssService(OssOptions options, string[]? allowedPrefixes = null)
     {
@@ -75,10 +88,14 @@ public partial class S3OssService : IImageObjectStore, IDisposable
                 options.AccessKey,
                 options.SecretKey,
                 string.Equals(_publicBaseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+        _bucket = new BucketExistenceCache(
+            async ct => await _internalClient.BucketExistsAsync(new BucketExistsArgs().WithBucket(_bucketName), ct),
+            async ct => await _internalClient.MakeBucketAsync(new MakeBucketArgs().WithBucket(_bucketName), ct));
     }
 
     public void Dispose()
     {
+        _bucket.Dispose();
         _metadataClient?.Dispose();
         _metadataClientLock.Dispose();
         if (!ReferenceEquals(_presignClient, _internalClient)) _presignClient.Dispose();
@@ -113,7 +130,13 @@ public partial class S3OssService : IImageObjectStore, IDisposable
             .WithObjectSize(stream.Length)
             .WithContentType(contentType);
 
-        await _internalClient.PutObjectAsync(putObjectArgs);
+        try { await _internalClient.PutObjectAsync(putObjectArgs); }
+        catch
+        {
+            // A vanished bucket is recreated on the next write instead of failing every future put.
+            _bucket.Reset();
+            throw;
+        }
 
         return objectPath;
     }
@@ -140,6 +163,52 @@ public partial class S3OssService : IImageObjectStore, IDisposable
         await _internalClient.GetObjectAsync(getObjectArgs);
 
         return memoryStream;
+    }
+
+    public async Task<Stream?> OpenReadAsync(string objectPath, CancellationToken ct = default)
+    {
+        try
+        {
+            var client = await MetadataClientAsync(ct);
+            var response = await client.GetObjectAsync(new GetObjectRequest { BucketName = _bucketName, Key = objectPath }, ct);
+            return new S3ResponseStream(response);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.NotFound) { return null; }
+        catch (AmazonS3Exception error) { throw new IOException("S3 object download failed.", error); }
+    }
+
+    private sealed class S3ResponseStream(GetObjectResponse response) : Stream, IObjectContentLength
+    {
+        private readonly Stream _inner = response.ResponseStream;
+
+        public long? ContentLength => response.ContentLength;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            _inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _inner.ReadAsync(buffer, cancellationToken);
+        public override int ReadByte() => _inner.ReadByte();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+                response.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 
     public async Task<bool> ObjectExistsAsync(string objectPath)
@@ -176,39 +245,29 @@ public partial class S3OssService : IImageObjectStore, IDisposable
         }
     }
 
-    public async Task<bool> DeleteAsync(string objectPath)
+    public Task<bool> DeleteAsync(string objectPath) => DeleteAsync(objectPath, CancellationToken.None);
+
+    public async Task<bool> DeleteAsync(string objectPath, CancellationToken ct)
     {
         try
         {
             _prefixValidator?.ValidateWritePath(objectPath);
 
-            var removeObjectArgs = new RemoveObjectArgs()
-                .WithBucket(_bucketName)
-                .WithObject(objectPath);
-
-            await _internalClient.RemoveObjectAsync(removeObjectArgs);
-
-            // 原图删除后再删关联缩略图：并发生成者上传后会复查原图，二者不会留下孤儿缩略图。
-            if (!ThumbnailHelper.IsThumbnailPath(objectPath))
+            // Delete the original and its display variants in one request. A concurrent variant
+            // writer re-checks the parent after upload, so it cannot leave an orphan behind.
+            var paths = ThumbnailHelper.IsThumbnailPath(objectPath)
+                ? [objectPath]
+                : ThumbnailHelper.GetAllThumbnailPaths(objectPath).Prepend(objectPath).ToArray();
+            var client = await MetadataClientAsync(ct);
+            var response = await client.DeleteObjectsAsync(new DeleteObjectsRequest
             {
-                foreach (var thumbPath in ThumbnailHelper.GetAllThumbnailPaths(objectPath))
-                {
-                    try
-                    {
-                        var removeThumbArgs = new RemoveObjectArgs()
-                            .WithBucket(_bucketName)
-                            .WithObject(thumbPath);
-                        await _internalClient.RemoveObjectAsync(removeThumbArgs);
-                    }
-                    catch
-                    {
-                        // 缩略图不存在时忽略
-                    }
-                }
-            }
-
-            return true;
+                BucketName = _bucketName,
+                Objects = paths.Select(key => new KeyVersion { Key = key }).ToList(),
+                Quiet = true
+            }, ct);
+            return response.DeleteErrors is not { Count: > 0 } errors || errors.All(error => error.Key != objectPath);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
             return false;
@@ -385,15 +444,7 @@ public partial class S3OssService : IImageObjectStore, IDisposable
         }
     }
 
-    private async Task EnsureBucketExistsAsync()
-    {
-        var beArgs = new BucketExistsArgs().WithBucket(_bucketName);
-        if (!await _internalClient.BucketExistsAsync(beArgs))
-        {
-            var mbArgs = new MakeBucketArgs().WithBucket(_bucketName);
-            await _internalClient.MakeBucketAsync(mbArgs);
-        }
-    }
+    private Task EnsureBucketExistsAsync() => _bucket.EnsureAsync();
 
     private static Uri? ParsePublicBaseUri(string? publicBaseUrl)
     {

@@ -1,5 +1,6 @@
 using Emenda.Common.Oss;
 using Emenda.Database;
+using Emenda.Database.Entities;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 
@@ -145,40 +146,55 @@ public sealed partial class ExtractionService
                 referenced.Add(page.Path);
             }
         }
-        foreach (var entry in objects)
+        if (objects.Count == 0) return;
+        // One reference scan covers every object in the batch. Object advisory locks are taken first
+        // in path order so a concurrent writer cannot add a reference between the scan and the
+        // pending checkpoint that fences the later storage delete.
+        var families = objects.ToDictionary(o => o.Path, o => StorageFamily(o.Path).ToArray(), StringComparer.Ordinal);
+        var candidatePaths = families.Values.SelectMany(p => p).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var lockPaths = objects.Select(o => o.Path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var retained = new HashSet<string>(StringComparer.Ordinal);
+        var deletions = new List<ExtractionObjectEntity>();
+        await using (var decision = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT pg_advisory_xact_lock(hashtextextended(p,0)) FROM unnest({lockPaths}::text[]) p
+                """, ct);
+            if (candidatePaths.Length != 0)
+                retained.UnionWith(await RetainedReferencesAsync(db, candidatePaths, ct));
+            // The database triggers fence new references against this final check and deletion.
+            foreach (var entry in objects)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (unresolvedAttach && StudentOriginalReference.From(entry.Path) is not null)
+                {
+                    entry.Pending = true;
+                    entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
+                    continue;
+                }
+                if (referenced.Contains(entry.Path) || families[entry.Path].Any(retained.Contains))
+                {
+                    if (job?.Status != "Staging") entry.Pending = false;
+                    entry.Attempts = 0;
+                    entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
+                    continue;
+                }
+                entry.Pending = true;
+                deletions.Add(entry);
+            }
+            // Persist rejection of new references BEFORE an irreversible storage delete.
+            // Cancellation or a failed final receipt can then leave only a retryable pending row.
+            await db.SaveChangesAsync(ct);
+            await decision.CommitAsync(ct);
+        }
+        foreach (var entry in deletions)
         {
             ct.ThrowIfCancellationRequested();
-            await using var objectTransaction = await db.Database.BeginTransactionAsync(ct);
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({entry.Path},0))", ct);
-            // The database triggers fence new references against this final check and deletion.
-            if (unresolvedAttach && StudentOriginalReference.From(entry.Path) is not null)
-            {
-                entry.Pending = true;
-                entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
-                await db.SaveChangesAsync(ct);
-                await objectTransaction.CommitAsync(ct);
-                continue;
-            }
-            if (referenced.Contains(entry.Path) ||
-                (await RetainedReferencesAsync(db, StorageFamily(entry.Path).ToArray(), ct)).Count != 0)
-            {
-                if (job?.Status != "Staging") entry.Pending = false;
-                entry.Attempts = 0;
-                entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
-                await db.SaveChangesAsync(ct);
-                await objectTransaction.CommitAsync(ct);
-                continue;
-            }
             var suffix = entry.Path.StartsWith(prefix, StringComparison.Ordinal) ? entry.Path[prefix.Length..] : "";
             var original = (deleted || retiring.Contains(entry.Path)) && suffix.StartsWith("originals/", StringComparison.Ordinal);
             // This is a queue of known object keys, never an instruction to purge an arbitrary prefix.
             var safe = IsJobObjectPath(id, entry.Path);
             var derived = suffix.StartsWith("versions/", StringComparison.Ordinal) || suffix.StartsWith("supplements/", StringComparison.Ordinal);
-            entry.Pending = true;
-            // Persist rejection of new references BEFORE an irreversible storage delete.
-            // Cancellation or a failed final receipt can then leave only a retryable pending row.
-            await db.SaveChangesAsync(ct);
-            await objectTransaction.CommitAsync(ct);
             var removed = false;
             try
             {

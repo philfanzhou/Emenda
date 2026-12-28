@@ -90,11 +90,11 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     public async Task<List<MistakeItemModel>> GetBySourceUploadIdAsync(string sourceUploadId)
     {
-        var entities = await _dbContext.MistakeItems
+        // Order the rows in PostgreSQL instead of loading every full entity before sorting.
+        var rows = await ProjectRows(_dbContext.MistakeItems.AsNoTracking()
             .Where(m => m.SourceUploadId == sourceUploadId)
-            .ToListAsync();
-        // Sort on client side to ensure consistent ordering
-        return entities.OrderBy(m => m.CreatedAt).Select(MapToModel).ToList();
+            .OrderBy(m => m.CreatedAt)).ToListAsync();
+        return rows.Select(MapToModel).ToList();
     }
 
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
@@ -112,14 +112,89 @@ public class MistakeItemRepository : IMistakeItemRepository
         var offset = MistakeListPaging.Offset(page, size);
         if (offset >= totalCount) return ([], totalCount);
 
-        var items = await query
+        var rows = await ProjectRows(query
             .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
             .Skip((int)offset)
-            .Take(size)
-            .ToListAsync();
+            .Take(size)).ToListAsync();
 
-        return (items.Select(MapToModel).ToList(), totalCount);
+        return (rows.Select(MapToModel).ToList(), totalCount);
     }
+
+    private sealed class MistakeItemRow
+    {
+        public Guid Id { get; set; }
+        public string StudentId { get; set; } = string.Empty;
+        public int Subject { get; set; }
+        public int Grade { get; set; }
+        public string SourceUploadId { get; set; } = string.Empty;
+        public List<SourceRegionEntry> SourceRegions { get; set; } = new();
+        public int ReviewStatus { get; set; }
+        public string? ReviewerId { get; set; }
+        public DateTimeOffset? ReviewedAt { get; set; }
+        public string? RootCause { get; set; }
+        public string SourceKind { get; set; } = MistakeSource.Legacy;
+        public string? SourceCaller { get; init; }
+        public string? Content { get; init; }
+        public string? SourceDetail { get; init; }
+        public string? QuestionId { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? UpdatedAt { get; set; }
+    }
+
+    private static IQueryable<MistakeItemRow> ProjectRows(IQueryable<MistakeItemEntity> query) =>
+        query.Select(entity => new MistakeItemRow
+        {
+            Id = entity.Id,
+            StudentId = entity.StudentId,
+            Subject = entity.Subject,
+            Grade = entity.Grade,
+            SourceUploadId = entity.SourceUploadId,
+            SourceRegions = entity.SourceRegions,
+            ReviewStatus = entity.ReviewStatus,
+            ReviewerId = entity.ReviewerId,
+            ReviewedAt = entity.ReviewedAt,
+            RootCause = entity.RootCause,
+            SourceKind = entity.SourceKind,
+            SourceCaller = entity.SourceCaller,
+            Content = entity.Content,
+            SourceDetail = entity.SourceDetail,
+            QuestionId = entity.QuestionId,
+            CreatedAt = entity.CreatedAt,
+            UpdatedAt = entity.UpdatedAt
+        });
+
+    private static MistakeItemModel MapToModel(MistakeItemRow entity) => new()
+    {
+        Id = entity.Id,
+        StudentId = entity.StudentId,
+        Subject = entity.Subject,
+        Grade = entity.Grade,
+        SourceUploadId = entity.SourceUploadId,
+        SourceRegions = entity.SourceRegions?.Select(r => new SourceRegionModel
+        {
+            SourceImagePath = r.SourceImagePath ?? string.Empty,
+            BoundingBox = r.BoundingBox != null
+                ? new BoundingBoxModel
+                {
+                    X1 = r.BoundingBox.X1,
+                    Y1 = r.BoundingBox.Y1,
+                    X2 = r.BoundingBox.X2,
+                    Y2 = r.BoundingBox.Y2
+                }
+                : null
+        }).ToList() ?? new(),
+        ReviewStatus = entity.ReviewStatus,
+        ReviewerId = entity.ReviewerId,
+        ReviewedAt = entity.ReviewedAt,
+        RootCause = entity.RootCause,
+        SourceKind = entity.SourceKind,
+        SourceCaller = entity.SourceCaller,
+        Content = entity.Content,
+        SourceDetail = entity.SourceDetail,
+        QuestionId = entity.QuestionId,
+        CreatedAt = entity.CreatedAt,
+        UpdatedAt = entity.UpdatedAt
+    };
 
     private static MistakeItemModel MapToModel(MistakeItemEntity entity)
     {

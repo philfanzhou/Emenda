@@ -41,6 +41,14 @@ public class LocalFileOssService : IImageObjectStore
         return Task.FromResult<Stream>(stream);
     }
 
+    public Task<Stream?> OpenReadAsync(string objectPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var fullPath = GetFullPath(objectPath);
+        if (!File.Exists(fullPath)) return Task.FromResult<Stream?>(null);
+        return Task.FromResult<Stream?>(new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous));
+    }
+
     /// <summary>Test arrangement only; <see cref="IOssService"/> has no copy operation.</summary>
     public async Task CopyObjectAsync(string sourcePath, string destPath)
     {
@@ -60,8 +68,11 @@ public class LocalFileOssService : IImageObjectStore
         return Task.FromResult(File.Exists(fullPath));
     }
 
-    public Task<bool> DeleteAsync(string objectPath)
+    public Task<bool> DeleteAsync(string objectPath) => DeleteAsync(objectPath, CancellationToken.None);
+
+    public Task<bool> DeleteAsync(string objectPath, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var fullPath = GetFullPath(objectPath);
         if (!File.Exists(fullPath))
             return Task.FromResult(false);

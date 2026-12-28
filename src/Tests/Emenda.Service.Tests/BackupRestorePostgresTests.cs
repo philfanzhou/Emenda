@@ -310,19 +310,19 @@ public sealed class BackupRestorePostgresTests
             var admin = Environment.GetEnvironmentVariable("MISTAKE_BACKUP_TEST_CONNECTION");
             var container = Environment.GetEnvironmentVariable("MISTAKE_BACKUP_TEST_PG_CONTAINER");
             if (string.IsNullOrWhiteSpace(admin) || string.IsNullOrWhiteSpace(container))
-                throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_BACKUP_TEST_CONNECTION and MISTAKE_BACKUP_TEST_PG_CONTAINER for a dedicated PostgreSQL 15 container.");
+                throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_BACKUP_TEST_CONNECTION and MISTAKE_BACKUP_TEST_PG_CONTAINER for a dedicated PostgreSQL container whose client matches the server.");
             if (!System.Text.RegularExpressions.Regex.IsMatch(container, "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"))
                 throw new InvalidOperationException("Invalid test container name.");
             var drill = new Drill(admin, container, Path.Combine(Path.GetTempPath(), "mistake-drill-" + Guid.NewGuid().ToString("N")));
             System.IO.Directory.CreateDirectory(drill.Directory);
             try
             {
+                // pg_dump must match the server's major version, so the drill follows the version the instance runs.
                 var version = await drill.ScalarAsync(drill._settings.Database!, "SHOW server_version_num");
-                if (!version.StartsWith("15", StringComparison.Ordinal))
-                    throw new InvalidOperationException("The drill requires PostgreSQL 15.");
+                var serverMajor = version.Length >= 2 ? version[..2] : version;
                 var client = await drill.RunAsync(["exec", container, "pg_dump", "--version"]);
-                if (client.ExitCode != 0 || !client.Output.StartsWith("pg_dump (PostgreSQL) 15.", StringComparison.Ordinal))
-                    throw new InvalidOperationException("The drill requires the PostgreSQL 15 client in the named container.");
+                if (client.ExitCode != 0 || !client.Output.StartsWith($"pg_dump (PostgreSQL) {serverMajor}.", StringComparison.Ordinal))
+                    throw new InvalidOperationException("The drill requires a pg_dump client whose major version matches the server.");
                 await drill.CreateDatabaseAsync(drill.Source);
                 return drill;
             }

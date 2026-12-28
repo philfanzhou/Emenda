@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
+using System.Text;
 using Emenda.Common.Oss;
 using Emenda.Service.Intake;
+using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host.Services.Extraction;
 
@@ -94,24 +96,80 @@ public sealed partial class ExtractionService
         await ReadCropAsync(access, id, questionId, version, index, null, ct);
 
     public async Task<(byte[] Bytes, string ContentType)> ReadCropAsync(ExtractionAccess access, Guid id,
-        Guid questionId, int version, int index, string? size, CancellationToken ct = default)
+        Guid questionId, int version, int index, string? size, CancellationToken ct = default) =>
+        await (await PrepareCropAsync(access, id, questionId, version, index, size, ct)).Read(ct);
+
+    /// <summary>Authorizes a versioned crop and computes its immutable tag before any storage read.</summary>
+    internal async Task<PreparedImage> PrepareCropAsync(ExtractionAccess access, Guid id,
+        Guid questionId, int version, int index, string? size, CancellationToken ct)
     {
         var display = DisplaySize(size);
         var snapshot = await GetVersionAsync(access, id, version, ct);
         var question = snapshot.Questions.SingleOrDefault(q => q.Question.Id == questionId)
             ?? throw new ExtractionException("not_found", 404);
         if (index == question.Images.Count && question.PrimaryImage is { } primary && IsJobObjectPath(id, primary.Path))
-        {
-            Task<byte[]> Parent(CancellationToken token) => VerifiedImageAsync(primary.Path, primary.Length, primary.Sha256, token);
-            if (display != ImageVariants.Full) return (await VariantAsync(primary.Path, display, Parent, ct), ImageVariants.ContentType);
-            return (await Parent(ct), "image/png");
-        }
+            return Prepare(primary.Path, display, "image/png",
+                token => VerifiedImageAsync(primary.Path, primary.Length, primary.Sha256, token));
         if (index < 0 || index >= question.Images.Count) throw new ExtractionException("not_found", 404);
         var crop = question.Images[index];
         if (!IsJobObjectPath(id, crop.Path)) throw new ExtractionException("not_found", 404);
-        if (display != ImageVariants.Full)
-            return (await VariantAsync(crop.Path, display, token => VerifiedCropAsync(crop, token), ct), ImageVariants.ContentType);
-        return (await VerifiedCropAsync(crop, ct), "image/png");
+        return Prepare(crop.Path, display, "image/png", token => VerifiedCropAsync(crop, token));
+    }
+
+    /// <summary>Authorizes a withdrawal snapshot image and computes its immutable tag before any storage read.</summary>
+    internal async Task<PreparedImage> PrepareWithdrawalImageAsync(ExtractionAccess access, Guid jobId,
+        Guid requestKey, int index, string? size, CancellationToken ct)
+    {
+        RequireDeletionAccess(access);
+        var display = DisplaySize(size);
+        await using var db = Open();
+        var json = await db.ExtractionRevisions.Where(r => r.JobId == jobId && r.RequestKey == requestKey)
+            .Select(r => r.WithdrawalJson).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("not_found", 404);
+        var previous = Payload.Read<ExtractionQuestionView>(json);
+        var image = index >= 0 && index < previous.Images.Count
+            ? (previous.Images[index].Path, previous.Images[index].Length, previous.Images[index].Sha256)
+            : index == previous.Images.Count && previous.PrimaryImage is { } picture
+                ? (picture.Path, picture.Length, picture.Sha256)
+                : throw new ExtractionException("not_found", 404);
+        if (!IsJobObjectPath(jobId, image.Path)) throw new ExtractionException("not_found", 404);
+        Task<byte[]> Verified(CancellationToken token) => VerifiedImageAsync(image.Path, image.Length, image.Sha256, token);
+        return Prepare(image.Path, display, "image/png", Verified);
+    }
+
+    /// <summary>Authorizes a retained confirmed crop and computes its immutable tag before any storage read.</summary>
+    internal async Task<PreparedImage> PrepareRetainedCropAsync(ExtractionAccess access, Guid itemId, int index,
+        string? size, CancellationToken ct)
+    {
+        var display = DisplaySize(size);
+        if (index < 0) throw new ExtractionException("not_found", 404);
+        await using var db = Open();
+        var (item, jobId) = await RetainedItemAsync(db, access, itemId, ct);
+        if (index >= item.SourceRegions.Count) throw new ExtractionException("not_found", 404);
+        var path = item.SourceRegions[index].SourceImagePath;
+        if (!IsJobObjectPath(jobId, path)) throw new ExtractionException("not_found", 404);
+        var tag = ImageTag(path, display);
+        return new(tag, async token =>
+        {
+            if (display == ImageVariants.Full) return await ReadRetainedFileAsync(item, jobId, path, token);
+            return (await VariantAsync(path, display,
+                async variantToken => (await ReadRetainedFileAsync(item, jobId, path, variantToken)).Bytes, token),
+                ImageVariants.ContentType);
+        });
+    }
+
+    internal sealed record PreparedImage(string ETag, Func<CancellationToken, Task<(byte[] Bytes, string ContentType)>> Read);
+
+    internal static string ImageTag(string path, string display) =>
+        '"' + Payload.HashBytes(Encoding.UTF8.GetBytes($"{path}\n{display}")) + '"';
+
+    private PreparedImage Prepare(string path, string display, string fullContentType,
+        Func<CancellationToken, Task<byte[]>> parent)
+    {
+        var tag = ImageTag(path, display);
+        return new(tag, async token =>
+            display == ImageVariants.Full
+                ? (await parent(token), fullContentType)
+                : (await VariantAsync(path, display, parent, token), ImageVariants.ContentType));
     }
 
     private Task<byte[]> VerifiedCropAsync(ExtractionCrop crop, CancellationToken ct) =>
@@ -132,7 +190,7 @@ public sealed partial class ExtractionService
         try
         {
             if (StudentOriginalReference.From(parentPath) is not null)
-                return (await ImageVariants.RenderAsync(await parent(ct), ct))[size];
+                return (await ImageVariants.RenderOnceAsync(oss, parentPath, parent, ct))[size];
             return await ImageVariants.ReadOrCreateAsync(oss, parentPath, size, parent, ct);
         }
         catch (Exception error) when (error is ImageMagick.MagickException or InvalidDataException)

@@ -60,12 +60,15 @@ public class MistakeDbContext : DbContext
         base.OnModelCreating(modelBuilder);
         // Legacy rows belong to no caller. Every other row is owned by its source_caller; an extraction whose task was
         // deleted before its caller could be resolved (source_caller NULL) still matches its deletion receipt.
+        // The deletion branch is an uncorrelated subquery: PostgreSQL evaluates it once per statement instead of
+        // rebuilding the receipt's source_upload_id expression for every candidate mistake row under this OR.
         modelBuilder.Entity<MistakeItemEntity>().HasQueryFilter(e => CallerScope == null
             || e.SourceKind == MistakeSource.Legacy
             || e.SourceCaller == CallerScope
             || e.SourceKind == MistakeSource.Extraction && e.SourceCaller == null
-                && ExtractionDeletions.Any(deletion => e.SourceUploadId == "extract:" + deletion.JobId.ToString().Replace("-", "")
-                    && deletion.OwnerHash == ExtractionCallerOwnerHash));
+                && ExtractionDeletions.Where(deletion => deletion.OwnerHash == ExtractionCallerOwnerHash)
+                    .Select(deletion => "extract:" + deletion.JobId.ToString().Replace("-", ""))
+                    .Contains(e.SourceUploadId));
         modelBuilder.Entity<ProcessLogEntity>().HasQueryFilter(e => CallerScope == null
             || MistakeItems.Any(item => item.Id == e.MistakeItemId));
         ExtractionModel.Configure(modelBuilder);

@@ -33,6 +33,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         public string Sha256 { get; set; } = "";
         public string MediaType { get; set; } = "";
         public byte[]? Original { get; set; }
+        public bool HasOriginal { get; set; }
         public int ItemCount { get; set; }
         public Guid Id => Guid.ParseExact(Path[ManagedLegacyImageSchema.Prefix.Length..], "N");
         public string? StudentKey { get; set; }
@@ -49,17 +50,31 @@ internal sealed class ManagedLegacyImageStore : IDisposable
     internal async Task<IResult> ReadAsync(MistakeDbContext db, string path, string size, CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<Entry>($"""
-            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount", student_key AS "StudentKey", layout_state AS "LayoutState"
+            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", (original IS NOT NULL) AS "HasOriginal",
+                   item_count AS "ItemCount", student_key AS "StudentKey", layout_state AS "LayoutState"
             FROM managed_legacy_image WHERE path={path} AND item_count>0
             """).SingleOrDefaultAsync(ct);
         if (row is null) return Results.NotFound();
         if (row.Store != Identity || storage is null) return Results.StatusCode(503);
         var mime = size == ImageVariants.Full ? row.MediaType : ImageVariants.ContentType;
-        if (row.Original is { } staged)
+        if (row.HasOriginal)
+        {
+            // The staged original bytea is fetched only when this read needs its bytes.
+            var staged = await db.Database.SqlQuery<byte[]>($"""
+                SELECT original AS "Value" FROM managed_legacy_image
+                WHERE path={path} AND item_count>0 AND original IS NOT NULL AND octet_length(original)<={MistakeImageEndpoints.MaxLegacyBytes}
+                """).SingleOrDefaultAsync(ct) ?? throw new InvalidDataException("Managed legacy image exceeds its size budget.");
             return Results.File(size == ImageVariants.Full ? staged : (await ImageVariants.RenderAsync(staged, ct))[size], mime);
+        }
         try
         {
-            if (size == ImageVariants.Full) return Results.File(await storage.DownloadAsync(row.ObjectKey), mime);
+            if (size == ImageVariants.Full)
+            {
+                // Forward the stored object directly instead of buffering it before the response.
+                var stream = await storage.OpenReadAsync(row.ObjectKey, ct)
+                    ?? throw new IOException("Managed legacy image object is missing.");
+                return Results.File(stream, mime);
+            }
             return Results.File(await ReadVariantAsync(storage, row, size, ct), mime);
         }
         catch (Exception error) when (error is Minio.Exceptions.MinioException or HttpRequestException or IOException)
@@ -76,8 +91,9 @@ internal sealed class ManagedLegacyImageStore : IDisposable
     internal static async Task<byte[]> ReadVariantAsync(IOssService storage, Entry row, string size, CancellationToken ct)
     {
         if (await ImageVariants.TryReadAsync(storage, row.ObjectKey, size, ct) is { } cached) return cached;
-        await using var original = await storage.DownloadAsync(row.ObjectKey);
-        var bytes = await ImageBytes.ReadAsync(original, Array.MaxLength, ct)
+        await using var original = await storage.OpenReadAsync(row.ObjectKey, ct)
+            ?? throw new IOException("Invalid private image length.");
+        var bytes = await ImageBytes.ReadAsync(original, MistakeImageEndpoints.MaxLegacyBytes, ct)
             ?? throw new IOException("Invalid private image length.");
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != row.Sha256)
             throw new InvalidDataException("Managed legacy image digest mismatch.");
@@ -90,7 +106,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         if (storage is null) return false;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var batch = await db.Database.SqlQuery<Entry>($"""
-            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", item_count AS "ItemCount", student_key AS "StudentKey", layout_state AS "LayoutState"
+            SELECT path AS "Path", store AS "Store", sha256 AS "Sha256", media_type AS "MediaType", original AS "Original", (original IS NOT NULL) AS "HasOriginal", item_count AS "ItemCount", student_key AS "StudentKey", layout_state AS "LayoutState"
             FROM managed_legacy_image WHERE store={Identity} AND next_attempt<=clock_timestamp()
             ORDER BY next_attempt, path LIMIT 1 FOR UPDATE SKIP LOCKED
             """).ToListAsync(ct);
@@ -117,8 +133,9 @@ internal sealed class ManagedLegacyImageStore : IDisposable
                 var original = row.Original;
                 if (original == null)
                 {
-                    using var old = await storage.DownloadAsync(row.ObjectKey);
-                    original = await ImageBytes.ReadAsync(old, Array.MaxLength, ct)
+                    await using var old = await storage.OpenReadAsync(row.ObjectKey, ct)
+                        ?? throw new IOException("Invalid private image length.");
+                    original = await ImageBytes.ReadAsync(old, MistakeImageEndpoints.MaxLegacyBytes, ct)
                         ?? throw new IOException("Invalid private image length.");
                 }
                 if (Convert.ToHexStringLower(SHA256.HashData(original)) != row.Sha256)

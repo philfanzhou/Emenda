@@ -34,7 +34,7 @@ public sealed class HealthProbePostgresTests
     {
         var admin = DedicatedAdminConnection();
         if (admin is null)
-            throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_READONLY_TEST_CONNECTION to a dedicated PostgreSQL 15 admin connection string.");
+            throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_READONLY_TEST_CONNECTION to a dedicated PostgreSQL admin connection string.");
         await using var database = await HostProcess.ScratchDatabase.CreateAsync(admin);
         await using var s3 = await HostProcess.RequestProbe.StartAsync(bucketExists: true);
         var port = HostProcess.GetAvailablePort();
@@ -82,7 +82,7 @@ public sealed class HealthProbePostgresTests
     {
         var admin = DedicatedAdminConnection();
         if (admin is null)
-            throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_READONLY_TEST_CONNECTION to a dedicated PostgreSQL 15 admin connection string.");
+            throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_READONLY_TEST_CONNECTION to a dedicated PostgreSQL admin connection string.");
         await using var database = await HostProcess.ScratchDatabase.CreateAsync(admin);
         // The request probe answers 404 to everything, so the MinIO bucket-exists
         // HEAD reports the bucket as missing.
@@ -121,7 +121,7 @@ public sealed class HealthProbePostgresTests
     {
         var admin = DedicatedAdminConnection();
         if (admin is null)
-            throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_READONLY_TEST_CONNECTION to a dedicated PostgreSQL 15 admin connection string.");
+            throw Xunit.Sdk.SkipException.ForSkip("Set MISTAKE_READONLY_TEST_CONNECTION to a dedicated PostgreSQL admin connection string.");
         await using var database = await HostProcess.ScratchDatabase.CreateAsync(admin);
         await using var s3 = await HostProcess.RequestProbe.StartAsync();
         var port = HostProcess.GetAvailablePort();

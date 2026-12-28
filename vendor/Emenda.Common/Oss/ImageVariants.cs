@@ -22,11 +22,9 @@ public interface IImageVariantParent
 /// </remarks>
 public static class ImageVariants
 {
-    // A fixed set keeps lock storage bounded even with many distinct parents.
-    // All sizes of a parent share one render. Cache hits never wait on a render.
+    // Bounds simultaneous decodes. Render flights are single per parent instead of a shared
+    // slot array, so unrelated parents never wait on each other's network I/O.
     private static readonly SemaphoreSlim Decoders = new(Math.Clamp(Environment.ProcessorCount, 1, 4));
-    private static readonly SemaphoreSlim[] RenderSlots = Enumerable.Range(0, 16)
-        .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     public const string Full = "full";
     public const string Thumbnail = "thumbnail";
@@ -85,18 +83,33 @@ public static class ImageVariants
         return rendered;
     }
 
+    private static async Task<string> ResolveReadKeyAsync(IOssService oss, string parentPath, CancellationToken ct)
+    {
+        if (oss is IOssPathResolver resolver) return await resolver.ResolveReadKeyAsync(parentPath, ct);
+        if (oss is IImageVariantParent locations) return await locations.GetVariantParentAsync(parentPath, ct);
+        return parentPath;
+    }
+
     /// <summary>Reads a stored variant; a missing, oversized or non-JPEG object is treated as absent.</summary>
     public static async Task<byte[]?> TryReadAsync(IOssService oss, string parentPath, string size, CancellationToken ct = default)
     {
-        var path = PathFor(parentPath, size);
-        Stream stream;
+        var parentKey = await ResolveReadKeyAsync(oss, parentPath, ct);
+        return await TryReadKeyAsync(oss, parentKey, size, ct);
+    }
+
+    private static async Task<byte[]?> TryReadKeyAsync(IOssService oss, string parentKey, string size, CancellationToken ct)
+    {
+        var path = PathFor(parentKey, size);
+        Stream? stream;
         try
         {
-            if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return null;
-            stream = await oss.DownloadAsync(path).WaitAsync(ct);
+            stream = oss is IOssPathResolver resolver
+                ? await resolver.OpenReadResolvedAsync(path, ct)
+                : await oss.OpenReadAsync(path, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { return null; }
+        if (stream is null) return null;
         await using (stream)
         {
             try
@@ -112,9 +125,15 @@ public static class ImageVariants
     /// <summary>True when every variant of the parent is already stored.</summary>
     public static async Task<bool> AllExistAsync(IOssService oss, string parentPath, CancellationToken ct = default)
     {
-        if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
+        var parentKey = await ResolveReadKeyAsync(oss, parentPath, ct);
         foreach (var (size, _) in Sizes)
-            if (!await oss.ObjectExistsOrThrowAsync(PathFor(parentPath, size), ct)) return false;
+        {
+            var path = PathFor(parentKey, size);
+            var exists = oss is IOssPathResolver resolver
+                ? await resolver.ObjectExistsResolvedAsync(path, ct)
+                : await oss.ObjectExistsOrThrowAsync(path, ct);
+            if (!exists) return false;
+        }
         return true;
     }
 
@@ -131,23 +150,40 @@ public static class ImageVariants
     }
 
     private static async Task<bool> StoreRenderedAsync(IOssService oss, string parentPath,
-        Dictionary<string, byte[]> variants, CancellationToken ct)
+        Dictionary<string, byte[]> variants, CancellationToken ct, string? resolvedParentKey = null)
     {
         var emenda = parentPath.StartsWith("emenda/", StringComparison.Ordinal);
         if ((!emenda && !parentPath.StartsWith("mistakes/", StringComparison.Ordinal)) || ThumbnailHelper.IsThumbnailPath(parentPath))
             throw new ArgumentException("Only stored mistake originals have variants.", nameof(parentPath));
-        foreach (var (size, bytes) in variants)
+        if (oss is IOssPathResolver resolver)
         {
-            ct.ThrowIfCancellationRequested();
-            var path = PathFor(parentPath, size);
-            var split = path.LastIndexOf('/');
-            var actual = await oss.UploadAsync(bytes, path[(split + 1)..], ContentType, emenda ? OssBucket.Emenda : OssBucket.Mistakes,
-                path[(path.IndexOf('/') + 1)..split]);
-            if (actual != path) throw new InvalidOperationException("Image variant was stored under an unexpected path.");
+            var writeParent = await resolver.ResolveWriteKeyAsync(parentPath, ct);
+            foreach (var (size, bytes) in variants)
+            {
+                ct.ThrowIfCancellationRequested();
+                var key = PathFor(writeParent, size);
+                var actual = await resolver.UploadResolvedAsync(bytes, key, ContentType, ct);
+                if (actual != key) throw new InvalidOperationException("Image variant was stored under an unexpected path.");
+            }
+        }
+        else
+        {
+            foreach (var (size, bytes) in variants)
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = PathFor(parentPath, size);
+                var split = path.LastIndexOf('/');
+                var actual = await oss.UploadAsync(bytes, path[(split + 1)..], ContentType, emenda ? OssBucket.Emenda : OssBucket.Mistakes,
+                    path[(path.IndexOf('/') + 1)..split]);
+                if (actual != path) throw new InvalidOperationException("Image variant was stored under an unexpected path.");
+            }
         }
         // Re-check after the writes: a concurrent delete removes the parent before its variants.
-        if (await oss.ObjectExistsOrThrowAsync(parentPath, ct)) return true;
-        await DiscardAsync(oss, parentPath);
+        var stored = resolvedParentKey != null && oss is IOssPathResolver resolved
+            ? await resolved.ObjectExistsResolvedAsync(resolvedParentKey, ct)
+            : await oss.ObjectExistsOrThrowAsync(parentPath, ct);
+        if (stored) return true;
+        await DiscardAsync(oss, parentPath, ct);
         return false;
     }
 
@@ -160,25 +196,30 @@ public static class ImageVariants
     {
         if (Normalize(size) is not { } normalized || normalized == Full)
             throw new ArgumentException("A variant size is required.", nameof(size));
-        if (oss is IImageVariantParent locations) parentPath = await locations.GetVariantParentAsync(parentPath, ct);
-        if (await TryReadAsync(oss, parentPath, normalized, ct) is { } cached) return cached;
-        var slot = RenderSlots[(uint)StringComparer.Ordinal.GetHashCode(parentPath) % RenderSlots.Length];
-        await slot.WaitAsync(ct);
-        try
+        var readKey = await ResolveReadKeyAsync(oss, parentPath, ct);
+        if (await TryReadKeyAsync(oss, readKey, normalized, ct) is { } cached) return cached;
+        var variants = await SingleFlight.RunAsync(oss, "variant:" + readKey, async () =>
         {
-            // Another request may have completed a different size since the initial miss.
-            if (await TryReadAsync(oss, parentPath, normalized, ct) is { } ready) return ready;
-            var variants = await RenderAsync(await verifiedParent(ct), ct);
-            try { await StoreRenderedAsync(oss, parentPath, variants, ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            var parentBytes = await verifiedParent(CancellationToken.None);
+            var rendered = await RenderAsync(parentBytes, CancellationToken.None);
+            try { await StoreRenderedAsync(oss, parentPath, rendered, CancellationToken.None, readKey); }
             catch (Exception) { /* The cache stays empty. A later read or the backlog retries. */ }
-            return variants[normalized];
-        }
-        finally { slot.Release(); }
+            return rendered;
+        }, ct);
+        return variants[normalized];
     }
 
+    /// <summary>
+    /// Renders every variant once per parent without storing them, for parents that have no
+    /// writable variant address (shared student originals).
+    /// </summary>
+    public static Task<Dictionary<string, byte[]>> RenderOnceAsync(IOssService oss, string parentPath,
+        Func<CancellationToken, Task<byte[]>> verifiedParent, CancellationToken ct = default) =>
+        SingleFlight.RunAsync(oss, "render:" + parentPath, async () =>
+            await RenderAsync(await verifiedParent(CancellationToken.None), CancellationToken.None), ct);
+
     /// <summary>Removes every variant of a parent (all content versions for extraction objects).</summary>
-    public static async Task DiscardAsync(IOssService oss, string parentPath)
+    public static async Task DiscardAsync(IOssService oss, string parentPath, CancellationToken ct = default)
     {
         foreach (var (size, _) in Sizes)
         {
@@ -189,7 +230,7 @@ public static class ImageVariants
                 if (parentPath.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
                     && (parentPath.Contains("/versions/", StringComparison.Ordinal) || parentPath.Contains("/supplements/", StringComparison.Ordinal)))
                     await oss.DeleteDerivedAsync(path);
-                else await oss.DeleteAsync(path);
+                else await oss.DeleteAsync(path, ct);
             }
             catch (Exception) { /* A later parent delete still derives and removes the variant. */ }
         }
