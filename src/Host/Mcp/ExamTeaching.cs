@@ -5,7 +5,22 @@ namespace Emenda.Host.Mcp;
 internal sealed class ExamTeaching
 {
     internal const string Version = "1.0.0";
-    internal sealed record Release(string Name, string Digest, string[] Required);
+    internal sealed record Release(string Name, string Digest, string[] Required, string PackageVersion = Version);
+
+    internal static readonly Release RecordGuide = new("emenda-exam-records",
+        "730481900c94a1e5fe2cd90b82334917635ccbfb559ec402c52726fe371b0535", ["emenda_get_exam_record"]);
+
+    private static readonly TeachingBundle RecordPackage = TeachingBundle.LoadEmbedded(RecordGuide);
+    internal static Release? AvailableGuide => RecordPackage.Available ? RecordGuide : null;
+
+    // Older gateways require both manifest and file URIs in resources/list before reading any bytes.
+    internal static readonly Release[] Retained =
+    [
+        new("emenda-exam-analysis", "71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f",
+            ["emenda_get_exam_analysis_context", "emenda_get_exam_page"]),
+        new("emenda-mistake-analysis", "3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472",
+            ["emenda_get_exam_page"]),
+    ];
 
     internal static readonly Release[] Releases =
     [
@@ -19,6 +34,7 @@ internal sealed class ExamTeaching
             ["emenda_get_exam_page"]),
         new("emenda-mistake-review", "d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024",
             ["emenda_get_exam_review"]),
+        RecordGuide,
     ];
 
     private readonly Dictionary<string, (Resource Entry, TeachingBundle Package)> files = new(StringComparer.Ordinal);
@@ -26,25 +42,32 @@ internal sealed class ExamTeaching
 
     public ExamTeaching()
     {
+        var complete = true;
         foreach (var release in Releases)
         {
-            var bundle = TeachingBundle.LoadEmbedded(release);
-            var list = bundle.List().Resources;
-            if (list.Count == 0)
+            var bundle = release == RecordGuide ? RecordPackage : TeachingBundle.LoadEmbedded(release);
+            if (!bundle.Available)
             {
-                files.Clear();
-                return;
+                if (release != RecordGuide) complete = false;
+                continue;
             }
-            foreach (var resource in list) files.Add(resource.Uri, (resource, bundle));
+            foreach (var resource in bundle.List().Resources) files.Add(resource.Uri, (resource, bundle));
         }
-        InstalledVersion = Version;
+        // The legacy context reports the original workflow set regardless of optional record guidance.
+        InstalledVersion = complete ? Version : null;
+        foreach (var release in Retained)
+        {
+            var bundle = TeachingBundle.LoadEmbedded(release, retained: true);
+            foreach (var resource in bundle.List().Resources) files.TryAdd(resource.Uri, (resource, bundle));
+        }
     }
 
-    internal ListResourcesResult Include(ListResourcesResult other) => new()
+    internal ListResourcesResult Include(ListResourcesResult other, bool records) => new()
     {
-        Resources = other.Resources.Concat(files.Values.Select(f => f.Entry)).ToList()
+        Resources = other.Resources.Concat(files.Values
+            .Where(f => records || f.Package != RecordPackage).Select(f => f.Entry)).ToList()
     };
 
-    internal ReadResourceResult? Read(string uri) =>
-        files.TryGetValue(uri, out var f) ? f.Package.Read(uri) : null;
+    internal ReadResourceResult? Read(string uri, bool records) =>
+        files.TryGetValue(uri, out var f) && (records || f.Package != RecordPackage) ? f.Package.Read(uri) : null;
 }

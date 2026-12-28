@@ -1,0 +1,27 @@
+{
+  "name": "emenda-exam-records",
+  "version": "1.0.0",
+  "minimumProviderVersion": 1,
+  "requiredCapabilities": [
+    "emenda_get_exam_record"
+  ],
+  "provenance": "Emenda / synthetic examples",
+  "files": [
+    {
+      "path": "references/capture.md",
+      "sha256": "cde6114b39794e54f0a1783709851695d6254add7f1d27f2e9676fc54b482a4b"
+    },
+    {
+      "path": "references/examples.md",
+      "sha256": "a7e2ded9abd746dbc601cbb027fbb1a58b6481151d56432cac3e2b5b41d942ec"
+    },
+    {
+      "path": "references/rules.md",
+      "sha256": "335eecdcb3ae12522d5550334f744f3c2f044c848d0996ff65a19e484a0283bb"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "97c88716ec472e013433b58375acb0ace0e421f00760772eae3f04925805f303"
+    }
+  ]
+}

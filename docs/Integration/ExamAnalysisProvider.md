@@ -135,7 +135,7 @@ Drafts may have unresolved references. Correct findings using their code, severi
 
 ## Exam teaching release 1.0.0
 
-All five exam packages target contract v1. Emenda authored the examples from synthetic problems. No uploaded papers, student identifiers, executable files or credentials are included. Chapter order and titles are suggestions only. The four subject guides live with the mistake analysis skill. Each guide carries version 1.0.0.
+The five existing exam packages and the optional private record guide target contract v1. Emenda authored the examples from synthetic problems. No uploaded papers, student identifiers, executable files or credentials are included. Chapter order and titles are suggestions only. The four subject guides live with the mistake analysis skill. Each guide carries version 1.0.0.
 
 | Package | Minimum visible gateway permissions | Manifest SHA-256 |
 | --- | --- | --- |
@@ -144,12 +144,29 @@ All five exam packages target contract v1. Emenda authored the examples from syn
 | [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
 | [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472` |
 | [emenda-mistake-review](../../src/Host/Mcp/Skills/emenda-mistake-review/SKILL.md) | `emenda_get_exam_review` | `d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024` |
+| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `730481900c94a1e5fe2cd90b82334917635ccbfb559ec402c52726fe371b0535` |
 
-The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package suppresses the exam set and leaves the original summary skill available. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
+The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package is omitted independently. The legacy analysis context reports the availability of its original set, without disclosing whether private guidance is present. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
 
 After publishing the Host, copy the complete selected folder under `Mcp/Skills/` for local use. Preserve LF, UTF-8 and names. Verify the manifest against the table, then verify each listed file. Reject extra paths and unsupported actions. Native and tool-only transports use the same gateway package reader and release digest. Update the gateway admission list in a separately reviewed change when releasing new versions. A local copy never supplies credentials or bypasses the gateway.
 
-For release verification run `TeachingBundleTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.
+For release verification run `TeachingBundleTests`, `ExamRecordGuideTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.
+
+During the coordinated release, keep the 1.0.0 exam and mistake workflow manifests and changing files embedded under `Mcp/LegacyTeaching`. List their verified digest URIs alongside current files. Shared bytes appear once. Unchanged references must still match the earlier manifest. A gateway with an old policy can fetch the original version by exact URI. The current local installation directory contains only the active version. The private guide additionally requires the provider's exam record capability to be enabled.
+
+### Private record release inputs
+
+The [manifest](../../src/Host/Mcp/Skills/emenda-exam-records/manifest.json) pins the capture guide, protocol, examples and [rule index](../../src/Host/Mcp/Skills/emenda-exam-records/references/rules.md). The document uses [format 1](../design/ExamRecords.v1.schema.json). Check its independent [catalogue version and digest](../design/ExamRecordRuleCatalogue.md) against the executable catalogue. Each entry names the responsible layer, trigger, evidence, expected finding, repair and contrasting fixtures. `ExamRecordGuideTests` verifies every entry and the consumer policy fixture.
+
+For gateway admission pin the manifest above as `emenda-exam-records` 1.0.0. Its only required capability is `emenda_get_exam_record`. Optional `emenda_validate_exam_record` and `emenda_save_exam_record` retain their own grants. Validation also requires private read. Do not add any of these as a prerequisite of an existing workflow. R06 coordinates the final gateway policy and rollout after the individual workflow releases.
+
+| Client situation | Expected behavior |
+| --- | --- |
+| Native Skills, fallback tools or a local package | Verify the same manifest and listed file bytes. Tool-only clients use `list_skills`, `get_skill` and `get_skill_reference`. Look up a result by its full rule ID in `references/rules.md`. |
+| Compatible text update | Increment the package version and refresh the file and manifest pins on both sides. Older records retain their recorded guidance. No revision is created solely for a guide update. |
+| Supported catalogue and omitted guide pin | Read the available version in `versions.guidanceBundle`. If the optional package cannot be verified the offer is null. The provider still applies the rules. |
+| Unsupported catalogue or stale explicit pin | Stop on `incompatible_rules` or `incompatible_guidance` and refresh the affected compatibility input. Explicit null requests a missing offer. Never remove a failing pin as a workaround. |
+| Legacy client without record grants | Keep grading, intake and reporting on their existing paths. Do not probe the private record, stage a write or infer its existence. |
 
 ## Validation findings
 
