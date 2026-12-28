@@ -161,6 +161,7 @@ public sealed class PrivateCatalogTests : IDisposable
         {
             foreach (var release in ExamTeaching.Retained)
             {
+                if (!records && release.Name == ExamTeaching.RecordGuide.Name) continue;
                 var bundle = TeachingBundle.LoadEmbedded(release, retained: true);
                 Assert.True(bundle.Available);
                 foreach (var resource in bundle.List().Resources)

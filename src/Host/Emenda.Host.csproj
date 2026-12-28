@@ -22,6 +22,11 @@
     <Content Remove="Mcp/emenda.exam.v1.json" />
     <Content Remove="Mcp/Skills/**/*" />
     <Content Remove="Mcp/LegacyTeaching/**/*" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/V11/emenda-mistake-analysis/SKILL.md" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/V11/emenda-mistake-analysis/manifest.json" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-records/SKILL.md" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-records/manifest.json" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-records/references/capture.md" />
     <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-analysis/SKILL.md" />
     <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-analysis/manifest.json" />
     <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-analysis/references/checklist.md" />

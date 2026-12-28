@@ -156,6 +156,7 @@ internal sealed class ExamRecordCommit(MistakeDbContext db, IConfiguration confi
             {
                 recordContextFields = proposal.Change.Delta["recordContext"]?.AsObject().Select(f => f.Key).ToArray() ?? [],
                 evidenceIds = proposal.Change.Delta["evidence"]?.AsArray().Select(e => e!["id"]!.ToString()).ToArray() ?? [],
+                locationTargets = proposal.Change.Delta["locations"]?.AsArray().Select(l => l!["target"]!.ToString()).Distinct().ToArray() ?? [],
                 questionRefs = questions.Select(q => q.Reference)
             },
             reconciliation = new { status = summary.Length == 0 ? "unscored" :

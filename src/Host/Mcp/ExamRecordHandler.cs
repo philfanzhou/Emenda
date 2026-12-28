@@ -11,6 +11,9 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
     // Keep the example static. A plan must never echo an exam's answers, marks or private identifiers.
     private const string PreviewPurpose = """
         Check proposed evidence when permitted. Put question text in the statement fact.
+        Use locations to cite each response independently of its answerArea, working, materials and marking.
+        Resolve locationReview tasks when evidence permits. Keep shared-area omissions separate from blank lines.
+        Prefer scoringRules for printed unit values, checks and control totals across pages.
         With page evidence alone, save positions first and read back their resolved refs.
         For an individually marked answer, add originalMarking to the position and scoreGroups to its question.
         Keep the printed anchors. Use the position ref in members. Count the award once.
@@ -89,6 +92,7 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
             if (slice.NextCursor != null) response["nextCursor"] = slice.NextCursor;
             if (view == ExamRecordView.Questions)
             {
+                ProjectDetails(body, response);
                 // The pinned slice stays byte-for-byte historical. A separate marker prevents
                 // clients from treating an old candidate association as live review authority.
                 var changes = await ExamCandidateLifecycle.InspectAsync(db, call, response["slice"]!, ct);
@@ -113,8 +117,51 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
             appliedRules = body["rules"], recordedGuidance = body["guidance"],
             evidenceBaseline = baseline.Projection, coverage = body["coverage"],
             outstanding = Outstanding(body),
+            locationReview = ExamLocationReview.Inspect(body),
             sourceDrift = baseline.Drift(body), workPlan
         });
+    }
+
+    // Secondary indexes are projected only for the current pinned question slice.
+    internal static void ProjectDetails(JsonObject body, JsonObject response)
+    {
+        var slice = response["slice"]!.AsArray();
+        var containers = ExamLocationReview.Containers(slice).ToList();
+        var refs = containers.Select(c => c["ref"]?.ToString()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        response["locationReview"] = JsonSerializer.SerializeToNode(ExamLocationReview.Inspect(body, refs));
+        if (body["extensions"] is not JsonObject extensions) return;
+        if (extensions[ExamRecordLocations.Key] is JsonObject locations)
+        {
+            var selected = new JsonObject();
+            foreach (var container in containers)
+                if (container["stableId"]?.ToString() is { } id && locations[id] != null)
+                    selected[id] = locations[id]!.DeepClone();
+            if (selected.Count > 0) response["locations"] = selected;
+        }
+        if (extensions[ExamCandidateAssociation.ScopeKey] is JsonObject scopes)
+        {
+            var selected = new JsonObject();
+            foreach (var question in slice.OfType<JsonObject>())
+                foreach (var link in (question["externalLinks"] as JsonArray ?? []).OfType<JsonObject>())
+                    if (link["value"]?["targetId"]?.ToString() is { } target && scopes[target] is JsonObject item &&
+                        item["questionStableId"]?.ToString() == question["stableId"]?.ToString())
+                        selected[target] = item.DeepClone();
+            if (selected.Count > 0) response["candidateScopes"] = selected;
+        }
+        if (extensions["emenda.scoring-rules"] is JsonArray rules)
+        {
+            var selected = new JsonArray();
+            foreach (var rule in rules.OfType<JsonObject>())
+            {
+                var targets = (rule["targets"] as JsonArray ?? []).OfType<JsonObject>()
+                    .Where(t => t["question"]?.ToString() is { } q && refs.Contains(q)).ToArray();
+                if (targets.Length == 0) continue;
+                var copy = rule.DeepClone();
+                copy["targets"] = new JsonArray(targets.Select(t => t.DeepClone()).ToArray());
+                selected.Add(copy);
+            }
+            if (selected.Count > 0) response["scoringRules"] = selected;
+        }
     }
 
     // Read historical coverage as recorded. Never reinterpret an old revision using the current rule set.

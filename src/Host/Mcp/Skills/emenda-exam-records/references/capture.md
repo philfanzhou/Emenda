@@ -63,3 +63,28 @@ For a staged record save, serialize the complete delta once in UTF-8. Keep the s
 After a lost reply, preserve the original outer `requestId` and inner `requestKey` for both receipt lookup and exact replay. Use `receipt` on that save tool with those identifiers and the staged whole digest if applicable, or retry the exact original request. Pending is not success. Never retry an ambiguous outcome under a different key. A new actor uses a fresh authorized read to find remaining work and a fresh key for that work. A record receipt covers only the submitted scope. Read the record again for full coverage.
 
 Never submit an empty candidate batch. A candidate carrying a recordReference requires both candidate submission and record save grants. Linking never confirms a candidate or confers private read. Record evidence is separate from report publication and official scores.
+
+## Locations and marks
+
+Add these optional arrays inside the same delta. Each target names a current or submitted local ref. Each evidence ID names a descriptor on a pinned source. Use upright normalized x, y, width, height in record regions. Candidate regions use corner coordinates instead.
+
+```json
+{
+  "locations": [
+    {"target":"q1","purpose":"question","evidence":["prompt"]},
+    {"target":"p1","purpose":"answerArea","evidence":["printedLine"]},
+    {"target":"p1","purpose":"response","evidence":["writing"]},
+    {"target":"p1","purpose":"marking","evidence":["tick"]}
+  ],
+  "scoringRules": [
+    {"id":"unit1","evidence":["heading"],"each":2,"targets":[
+      {"question":"q1","positions":["p1","p2"],"checks":["p1"],"earned":3,"maximum":4,"evidence":["tick","subtotal"]}
+    ]}
+  ]
+}
+```
+
+- Use question, material and reference on questions or subparts. Use answerArea, response, drawing and working on individual positions. Use marking for grading evidence and sharedArea for undivided space. One binding per target and purpose can cite several regions. Keep original fact citations. Never convert shared space, a missing answer card or an unreadable answer to a blank.
+- Review locationReview.tasks. Inspect the original when two answers on a page look identical. Bind separate tight regions only when observed. Leave unresolved evidence pending. No invented coordinates or guessed transcriptions.
+- Cite the printed unit and actual checks. List only the checked positions and keep the inspected scope explicit. A check alone has no unit. Preserve a subtotal once. Here p1 earns 2 and p2 earns 1 by subtraction. Several unresolved positions share a residual unless the arithmetic fixes each one. Omit unknown amounts. Use target basis estimated only for estimates. Do not price unscored work.
+- Read normalizedChanges and inferredGroups before saving. Never resubmit generated groups as new observations. On a size error validate smaller coherent ranges, then refresh the baseline between saves.
