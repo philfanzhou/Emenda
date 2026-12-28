@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Emenda.Database;
+using Emenda.Host.Services.Records;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Reports;
 using Emenda.Service.Intake;
@@ -120,7 +121,7 @@ internal sealed class ExamArchiveHandler(MistakeDbContext db, ExtractionService 
             }
         }
         if (call.Operation == "get_exam_annotations")
-            return new { target.Position, target.PageId, editToken = pageInfo.AnnotationVersion, document };
+            return new { target.Position, target.PageId, editToken = pageInfo.AnnotationVersion, document, scoreSources = ScoreSource.Read(document) };
         var (bytes, mime) = await extraction.ReadPageAsync(call.Student, target.PageId, "full", ct, call.Exam);
         var metadata = new { target.Position, target.PageId, pageInfo.Width, pageInfo.Height, pageInfo.Orientation,
             pageInfo.Sha256, editToken = pageInfo.AnnotationVersion };

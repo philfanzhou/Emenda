@@ -12,8 +12,8 @@ public sealed class ExamRecordGuideTests
 {
     // Mirror the reviewed gateway policy independently of the provider declaration.
     private const string Name = "emenda-exam-records";
-    private const string Version = "1.1.0";
-    private const string Digest = "3a1e683d3480dc74f4d3d73f9bb440adf5b62e0c426f3ae5c48ff1a2ff34ee42";
+    private const string Version = "1.2.0";
+    private const string Digest = "d3e7e6ca10fba71fd23c4e5bc9697b7c17b5640b2fea9d0d2ce3f6396209ea3e";
     private const string Root = "skill://emenda/" + Name + "/";
 
     private static byte[] Local(string path) =>
@@ -35,9 +35,10 @@ public sealed class ExamRecordGuideTests
         var pinned = release["files"]!.AsArray().ToDictionary(f => f!["path"]!.GetValue<string>(),
             f => f!["sha256"]!.GetValue<string>(), StringComparer.Ordinal);
         pinned.Add("manifest.json", Digest);
-        var previous = TeachingBundle.LoadEmbedded(ExamTeaching.Retained.Single(r => r.Name == Name), retained: true);
-        Assert.True(previous.Available);
-        var expected = previous.List().Resources.Select(r => r.Uri)
+        var previous = ExamTeaching.Retained.Where(r => r.Name == Name).Select(r => TeachingBundle.LoadEmbedded(r, retained: true)).ToArray();
+        Assert.Equal(2, previous.Length);
+        Assert.All(previous, bundle => Assert.True(bundle.Available));
+        var expected = previous.SelectMany(bundle => bundle.List().Resources).Select(r => r.Uri)
             .Union(pinned.Select(p => Root + p.Key + "?sha256=" + p.Value));
         Assert.Equal(expected.Order(), granted.Keys.Order());
         Assert.All(granted.Keys, uri => Assert.Null(catalog.Read(uri, records: false)));

@@ -14,20 +14,33 @@ internal sealed partial class ExamCandidateAssociation
     internal static ExamCandidateAssociation? ResolveScope(JsonObject document, JsonElement reference, int revision,
         ExamRecordBaseline.Page[] pages, ExtractionService.ExamCandidate candidate, Guid? itemId = null)
     {
-        if (reference.ValueKind != JsonValueKind.Object || reference.EnumerateObject().Count() != 3 ||
+        if (reference.ValueKind != JsonValueKind.Object) return null;
+        var modern = reference.TryGetProperty("version", out var protocol);
+        if (modern && (protocol.ValueKind != JsonValueKind.Number || !protocol.TryGetInt32(out var number) || number != 2) ||
+            reference.EnumerateObject().Count() != (modern ? 4 : 3) ||
             !reference.TryGetProperty("revision", out var version) || version.ValueKind != JsonValueKind.Number ||
             !version.TryGetInt32(out var requested) || requested != revision || revision < 1 ||
             Identifier(reference, "questionStableId") is not { } id ||
             !reference.TryGetProperty("positions", out var positions) || positions.ValueKind != JsonValueKind.Array ||
             positions.GetArrayLength() > 200 || candidate.Outcome is not ("incorrect" or "unknown"))
             return null;
+        var explanations = new Dictionary<string, string>();
         var roles = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in positions.EnumerateArray())
         {
-            if (entry.ValueKind != JsonValueKind.Object || entry.EnumerateObject().Count() != 2 ||
+            if (entry.ValueKind != JsonValueKind.Object || entry.EnumerateObject().Any(p => p.Name is not ("stableId" or "role" or "reason")) ||
                 Identifier(entry, "stableId") is not { } position ||
-                Identifier(entry, "role") is not ("error" or "partial" or "context" or "pending") ||
-                !roles.TryAdd(position, entry.GetProperty("role").GetString()!)) return null;
+                !roles.TryAdd(position, Identifier(entry, "role") ?? "auto")) return null;
+            if (entry.TryGetProperty("role", out _) && roles[position] is not
+                ("error" or "partial" or "context" or "pending" or "focus" or "undetermined")) return null;
+            modern |= roles[position] is "auto" or "focus" or "undetermined";
+            if (entry.TryGetProperty("reason", out var note))
+            {
+                if (note.ValueKind != JsonValueKind.String || note.GetString() is not { Length: > 0 and <= 256 } text ||
+                    string.IsNullOrWhiteSpace(text)) return null;
+                explanations[position] = text;
+                modern = true;
+            }
         }
 
         var questions = Questions(document).ToArray();
@@ -36,6 +49,16 @@ internal sealed partial class ExamCandidateAssociation
         var all = questions.SelectMany(Positions).ToArray();
         if (roles.Keys.Any(key => selected.Count(p => Str(p["stableId"]) == key) != 1 ||
                                   all.Count(p => Str(p["stableId"]) == key) != 1)) return null;
+        if (modern)
+        {
+            foreach (var key in roles.Keys.ToArray())
+            {
+                if (roles[key] is "error" or "partial" or "pending") return null;
+                var suggestion = ExamFocus.Suggest(selected.Single(p => Str(p["stableId"]) == key));
+                if (roles[key] == "auto") roles[key] = suggestion.Role;
+                else if (roles[key] != suggestion.Role && !explanations.ContainsKey(key)) return null;
+            }
+        }
         // No second candidate for a different selection in the same question, or vice versa.
         // A legacy position can be promoted only while retaining the original binding.
         if (Conflicts(document, question, itemId)) return null;
@@ -61,7 +84,10 @@ internal sealed partial class ExamCandidateAssociation
             return new(document, revision, []);
         // Every submitted crop must be attributable to this question. A single wide crop
         // covering the unique anchors of another item cannot establish a boundary.
-        if (candidate.Regions.Any(r => !own.Any(e => source.Contains(r, e))) ||
+        var materials = (Arr(question["subparts"]) ?? []).OfType<JsonObject>().Prepend(question)
+            .SelectMany(q => ExamRecordLocations.Citations(document, q, "material"))
+            .Where(source.LocatedAndSupported).ToArray();
+        if (candidate.Regions.Any(r => !own.Concat(materials).Any(e => source.LocatedAndSupported(e) && source.Contains(r, e))) ||
             questions.Where(q => q != question).SelectMany(Anchors).Any(source.LocatedAndSupported))
             return null;
         var support = own.Where(source.LocatedAndSupported).Order(StringComparer.Ordinal).Take(64).ToArray();
@@ -73,10 +99,7 @@ internal sealed partial class ExamCandidateAssociation
         {
             var position = selected.Single(p => Str(p["stableId"]) == key);
             var answer = FactString(position["response"]?["finalAnswer"]);
-            var evidence = areas[position].Where(source.LocatedAndSupported)
-                .Where(e => !all.Any(other => other != position && areas[other].Any(o =>
-                    source.Competes(e, o, answer != null && answer == FactString(other["response"]?["finalAnswer"])))))
-                .Order(StringComparer.Ordinal).Take(64).ToArray();
+            var evidence = source.Distinguish(position, areas).Unique;
             var reason = role == "pending" ? "requested_pending" :
                 Ancestors(position).Any(a => a["unresolvedAlignment"] != null) ? "unresolved_alignment" :
                 evidence.Length == 0 ? "no_unique_region" : null;
@@ -89,17 +112,24 @@ internal sealed partial class ExamCandidateAssociation
                     FactString(position["response"]?["uncertainty"]) is not (null or "none") ? "unknown" :
                     answer == candidate.StudentAnswer ? "match" : "conflict"
             };
+            if (modern)
+            {
+                member["roleBasis"] = explanations.TryGetValue(key, out var text) ? "explained" : ExamFocus.Suggest(position).Basis;
+                if (text != null) member["roleReason"] = text;
+            }
             if (reason != null) member["reason"] = reason;
             else bindings.Add(new(position, evidence));
             members.Add(member);
         }
         if (itemId.HasValue && selected.Any(p => Links(p).Contains(itemId.Value) &&
             !bindings.Any(b => b.Container == p))) return null;
-        return new(document, revision, [.. bindings], new JsonObject
+        var scope = new JsonObject
         {
             ["questionStableId"] = id, ["scope"] = roles.Count == 0 ? "question" : "positions",
             ["positions"] = members
-        });
+        };
+        if (modern) scope["version"] = 2;
+        return new(document, revision, [.. bindings], scope);
     }
 
     private static JsonNode? ResponseFact(JsonObject position) =>
@@ -108,14 +138,14 @@ internal sealed partial class ExamCandidateAssociation
 
     // A page citation may corroborate text in the legacy protocol. New identities need
     // bounded evidence. Supplementary locations can narrow a fact, never relocate it.
-    private sealed class EvidenceIndex
+    internal sealed class EvidenceIndex
     {
         private readonly Dictionary<string, ExtractionRegion> current = new(StringComparer.Ordinal);
         private readonly HashSet<string> wholePages = new(StringComparer.Ordinal);
         private readonly JsonObject document;
-        private readonly ExtractionService.ExamCandidate candidate;
+        private readonly ExtractionService.ExamCandidate? candidate;
 
-        internal EvidenceIndex(JsonObject document, ExamRecordBaseline.Page[] pages, ExtractionService.ExamCandidate candidate)
+        internal EvidenceIndex(JsonObject document, ExamRecordBaseline.Page[] pages, ExtractionService.ExamCandidate? candidate = null)
         {
             this.document = document;
             this.candidate = candidate;
@@ -145,14 +175,19 @@ internal sealed partial class ExamCandidateAssociation
         private static string[] Cited(JsonNode? fact) => (Arr(fact?["evidence"]) ?? [])
             .Select(Str).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         internal bool Retired(JsonNode? fact) => Cited(fact) is { Length: > 0 } ids && !ids.Any(current.ContainsKey);
-        internal string[] Response(JsonObject position) =>
-            FactString(position["response"]?["state"]) switch
+        internal string[] Response(JsonObject position)
+        {
+            var state = FactString(position["response"]?["state"]);
+            if (state == "blank_answer_line" && Ancestors(position).Any(a =>
+                ExamRecordLocations.Citations(document, a, "sharedArea").Any())) return [];
+            return state switch
             {
-                "missing_answer_region" or "unreadable" => [],
+                "missing_answer_region" or "pending" => [],
                 "blank_answer_line" => Narrow(position, ResponseFact(position), "answerArea"),
-                "no_final_answer" => Narrow(position, ResponseFact(position), "working"),
+                "no_final_answer" => Narrow(position, position["response"]?["process"] ?? ResponseFact(position), "working"),
                 _ => Narrow(position, ResponseFact(position), "response", "drawing")
             };
+        }
         internal string[] Question(JsonObject question) =>
             Narrow(question, question["statement"] ?? question["printedNumber"], "question");
 
@@ -174,13 +209,35 @@ internal sealed partial class ExamCandidateAssociation
             outer.X1 >= inner.X1 && outer.Y1 >= inner.Y1;
         internal bool Contains(ExtractionRegion crop, string id) => wholePages.Contains(id)
             ? current[id].SourceId == crop.SourceId : Encloses(crop, current[id]);
-        internal bool Supported(string id) => candidate.Regions.Any(region => Contains(region, id));
+        internal bool Supported(string id) => candidate == null || candidate.Regions.Any(region => Contains(region, id));
         internal bool LocatedAndSupported(string id) => !wholePages.Contains(id) && Supported(id);
+        internal (string[] Unique, SortedSet<string> Rivals) Distinguish(JsonObject position,
+            Dictionary<JsonObject, string[]> areas)
+        {
+            var answer = FactString(position["response"]?["finalAnswer"]);
+            var rivals = new SortedSet<string>(StringComparer.Ordinal);
+            var unique = new List<string>();
+            foreach (var id in areas[position])
+            {
+                if (!Supported(id)) continue;
+                var blocked = false;
+                foreach (var (other, ids) in areas)
+                {
+                    if (other == position) continue;
+                    var same = answer != null && answer == FactString(other["response"]?["finalAnswer"]);
+                    if (!ids.Any(o => Competes(id, o, same))) continue;
+                    blocked = true;
+                    rivals.Add(Str(other["ref"]) ?? Str(other["stableId"])!);
+                }
+                if (!blocked && !wholePages.Contains(id)) unique.Add(id);
+            }
+            return (unique.Order(StringComparer.Ordinal).Take(64).ToArray(), rivals);
+        }
         internal bool Competes(string id, string other, bool sameText)
         {
             var a = current[id];
             var b = current[other];
-            return a.SourceId == b.SourceId && (wholePages.Contains(other) ? sameText :
+            return a.SourceId == b.SourceId && (wholePages.Contains(other) || wholePages.Contains(id) ? sameText :
                 a.X0 < b.X1 && a.X1 > b.X0 && a.Y0 < b.Y1 && a.Y1 > b.Y0);
         }
     }

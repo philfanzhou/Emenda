@@ -66,9 +66,18 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
 
     private ExamRecordMergeResult Plan(JsonObject delta, ExamRecordValidationContext context, JsonObject? guidance)
     {
-        if (delta.Remove("scoringRules", out var rules))
+        if (!_inventoryOnly && scope.BaseRevision > 0 && RebuildScores(delta, context, guidance) is { } refreshed)
+            return refreshed;
+        var scoring = delta.Remove("scoringRules", out var rules);
+        var hasSources = delta.Remove("scoreSources", out var observations);
+        if (hasSources || scoring)
         {
-            var failure = PrepareScores(delta, rules, context, guidance);
+            if (hasSources && observations is not JsonArray { Count: > 0 and <= 4096 })
+            {
+                Fail(Codes.InvalidEvidence, "/delta/scoreSources");
+                return Reject();
+            }
+            var failure = PrepareScores(delta, scoring ? rules : new JsonArray(), context, guidance, Arr(observations));
             if (failure is not null) return failure;
         }
         var body = scope.BaseRevision == 0 ? EmptyBody() : scope.BaseBody.DeepClone().AsObject();
@@ -112,6 +121,9 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
         if (_issues.Count > 0) return Reject();
         if (_scoringHistory != null)
             (body["extensions"] ??= new JsonObject())[ScoringExtension] = _scoringHistory;
+        if (!_inventoryOnly && body["extensions"]?[ScoringExtension] is JsonArray ledger)
+            VerifyScores(body, ledger, context);
+        if (_issues.Count != 0) return Reject();
         var changed = scope.BaseRevision == 0 || !JsonNode.DeepEquals(before, body);
         if (changed)
         {
@@ -133,6 +145,7 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
             ["evidenceIds"] = JsonSerializer.SerializeToNode(_fresh.Order(StringComparer.Ordinal)),
             ["questions"] = normalized
         };
+        if (_normalizedSources != null) diff["scoreSources"] = _normalizedSources;
         if (_normalizedRules != null) diff["scoringRules"] = _normalizedRules;
         if (_locations != null) diff["locations"] = _locations;
         return new(true, changed, result.Outcome, body, diff, result.Findings, _match, result);

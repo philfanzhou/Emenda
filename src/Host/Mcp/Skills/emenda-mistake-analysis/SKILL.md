@@ -20,9 +20,9 @@ Follow the shared emenda-exam-records guide and discover available operations fo
 Use `emenda_validate_exam_record` if permitted and `emenda_save_exam_record` for authorized additions. A paper with no candidates needs no candidate submission. Verify saved scope and refresh changed baselines. With both candidate and record write permissions, submit one direct candidate per whole question. Keep a single questionId across its positions. A legacy single position can use recordReference with revision and stableId. For an inspected scope use the following top-level member.
 
 ```json
-{"recordReference":{"revision":4,"questionStableId":"q1","positions":[{"stableId":"p1","role":"error"},{"stableId":"p2","role":"partial"},{"stableId":"p3","role":"context"},{"stableId":"p4","role":"pending"}]}}
+{"recordReference":{"revision":4,"questionStableId":"q1","positions":[{"stableId":"p1"},{"stableId":"p2"}]}}
 ```
 
-Use the stable IDs returned by the provider. Use error for an observed mistake, partial for partial credit, context for a supporting sibling, pending for an unresolved position. An empty positions array links only the question. Never label all blanks wrong from a whole-question result. Omit the object for candidate-only or staged requests. Never copy private evidence into the candidate payload.
+Use stable IDs from the provider. Omit roles to obtain focus, context or undetermined. A focus identifies evidence to inspect. It never establishes an error or its cause. If an override is essential include a short reason. Use an empty array for question only. Missing, illegible and unfinished work have distinct meanings. Preserve original marks independently. Do not infer mastery from credit. Legacy roles error, partial, context and pending are supported for older clients. Omit the reference for candidate-only or staged requests. Never copy private evidence into the candidate payload.
 
 Inspect recordAssociation.state separately from the candidate receipt. A link never confirms review. Read back partial and pending scopes when authorized. Preserve conflicting text, inspect repeated answers by region and refresh rejected references. Recover lost receipts before resuming. Reuse an existing candidate's exact question ID and regions. Never recreate pending, rejected, archived or removed items.

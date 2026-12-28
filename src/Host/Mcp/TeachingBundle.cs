@@ -27,7 +27,10 @@ internal sealed class TeachingBundle
         var assembly = typeof(TeachingBundle).Assembly;
         var key = (release?.Name ?? Name).Replace('-', '_') + "." + path.Replace('/', '.');
         // An older manifest can reuse unchanged references only if every original digest still matches.
-        var folder = release?.PackageVersion == "1.1.0" ? "LegacyTeaching.V11." : "LegacyTeaching.";
+        var folder = release?.PackageVersion switch
+        {
+            "1.2.0" => "LegacyTeaching.V12.", "1.1.0" => "LegacyTeaching.V11.", _ => "LegacyTeaching."
+        };
         using var stream = (retained ? assembly.GetManifestResourceStream("Emenda.Host.Mcp." + folder + key) : null)
             ?? assembly.GetManifestResourceStream("Emenda.Host.Mcp.Skills." + key);
         if (stream == null || stream.Length > 65536) return null;

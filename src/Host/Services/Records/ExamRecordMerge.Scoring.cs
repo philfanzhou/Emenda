@@ -14,7 +14,7 @@ internal sealed partial class ExamRecordMerge
     // Resolve the combined inventory first, including existing scores and local aliases. The final
     // pass matches generated groups against the original baseline with all normal checks.
     private ExamRecordMergeResult? PrepareScores(JsonObject delta, JsonNode? rules,
-        ExamRecordValidationContext context, JsonObject? guidance)
+        ExamRecordValidationContext context, JsonObject? guidance, JsonArray? observations)
     {
         const string root = "/delta/scoringRules";
         if (rules is not JsonArray array)
@@ -22,13 +22,13 @@ internal sealed partial class ExamRecordMerge
             Fail(Codes.InvalidRange, root);
             return Reject();
         }
-        if (array.Count == 0) return null;
+        if (array.Count == 0 && observations == null) return null;
         var ids = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < array.Count; i++)
         {
             var path = Pointer(root, i);
             if (array[i] is not JsonObject rule || !ValidId(rule["id"]) ||
-                rule.Any(p => p.Key is not ("id" or "evidence" or "each" or "targets")) ||
+                rule.Any(p => p.Key is not ("id" or "evidence" or "each" or "instruction" or "targets")) ||
                 rule.ContainsKey("each") && Num(rule["each"]) is not > 0 ||
                 rule["targets"] is not JsonArray { Count: > 0 } targets)
             {
@@ -53,7 +53,8 @@ internal sealed partial class ExamRecordMerge
             }
         }
         if (_issues.Count != 0) return Reject();
-        var inventory = new ExamRecordMerge(scope, actor, now) { _ruleCitations = array };
+        _scoreInputs = observations;
+        var inventory = new ExamRecordMerge(scope, actor, now) { _inventoryOnly = true, _ruleCitations = array, _scoreInputs = observations };
         var probe = inventory.Plan(delta.DeepClone().AsObject(), context, guidance);
         if (!probe.Accepted) return probe;
         var snapshot = probe.Snapshot!;
@@ -64,6 +65,8 @@ internal sealed partial class ExamRecordMerge
             return Reject();
         }
         _scoringHistory = Arr(snapshot["extensions"]?[ScoringExtension])?.DeepClone().AsArray() ?? [];
+        if (observations != null) BindScores(snapshot, observations, inventory._aliases, context);
+        if (_issues.Count != 0) return Reject();
         _normalizedRules = array;
         var assigned = new HashSet<(string Question, string Position, bool Estimated)>();
         var prices = new Dictionary<(string, string, bool), decimal>();
@@ -78,6 +81,12 @@ internal sealed partial class ExamRecordMerge
         {
             var rule = array[i]!.AsObject();
             var path = Pointer(root, i);
+            if (rule.ContainsKey("each") && Items(rule, "targets").Any(t => Str(t["basis"]) != "estimated") &&
+                !HasInstruction(snapshot, rule))
+            {
+                ScoreError(path, "unit_instruction_required");
+                return Reject();
+            }
             var prior = _scoringHistory.OfType<JsonObject>().FirstOrDefault(x => Str(x["id"]) == Str(rule["id"]));
             rule["evidence"] = Strings(Refs(rule["evidence"]).Distinct(StringComparer.Ordinal));
             if (prior == null)
@@ -86,7 +95,7 @@ internal sealed partial class ExamRecordMerge
                 prior["targets"] = new JsonArray();
                 _scoringHistory.Add(prior);
             }
-            if (Num(prior["each"]) != Num(rule["each"]) || !JsonNode.DeepEquals(rule["evidence"], prior["evidence"]) ||
+            if (!JsonNode.DeepEquals(prior["instruction"], rule["instruction"]) || Num(prior["each"]) != Num(rule["each"]) || !JsonNode.DeepEquals(rule["evidence"], prior["evidence"]) ||
                 prior["targets"] is not JsonArray history)
             {
                 Fail(Codes.InvalidCorrection, path);
@@ -171,6 +180,26 @@ internal sealed partial class ExamRecordMerge
             Fail(Codes.InvalidRange, path + "/maximum");
             return;
         }
+        if (!estimated)
+        {
+            var sources = _scoringHistory!.OfType<JsonObject>().Where(o => Str(o["kind"]) == "check" &&
+                Refs(o["positions"]).Any(members.Contains)).ToArray();
+            if (sources.Length > 0)
+            {
+                var observed = sources.Where(o => Refs(o["positions"]).Count() == 1)
+                    .Select(o => Refs(o["positions"]).Single()).ToHashSet();
+                if (!checks.IsSubsetOf(observed) || sources.Any(o => Refs(o["positions"]).Except(members).Any()))
+                {
+                    ScoreError(path, "invalid_check_scope");
+                    return;
+                }
+                checks = observed;
+                target["evidence"] = Strings(Refs(target["evidence"]).Concat(sources.Select(o => Str(o["evidence"])!)).Distinct());
+            }
+            ApplyControls(snapshot, target, members, path);
+        }
+        if (_issues.Count > 0) return;
+        maximum = Num(target["maximum"]);
         var citations = Refs(rule["evidence"]).Concat(Refs(target["evidence"])).Distinct(StringComparer.Ordinal).ToArray();
         if (citations.Length > 64 || citations.Any(id => !evidence.Contains(id)))
         {
@@ -191,7 +220,16 @@ internal sealed partial class ExamRecordMerge
             Fail(Codes.InvalidRange, path, new Dictionary<string, object?> { ["reason"] = "inconsistent_score_scope" });
             return;
         }
-        if (!history.Any(t => JsonNode.DeepEquals(t, target))) history.Add(target.DeepClone());
+        var saved = history.OfType<JsonObject>().FirstOrDefault(t =>
+            Str(t["question"]) == question && Str(t["basis"]) == Str(target["basis"]) &&
+            JsonNode.DeepEquals(t["positions"], target["positions"]));
+        if (saved?["generated"] != null) target["generated"] = saved["generated"]!.DeepClone();
+        if (saved == null) history.Add(target.DeepClone());
+        else if (!JsonNode.DeepEquals(saved, target))
+        {
+            ScoreError(path, "replace_rule_before_changing_scope");
+            return;
+        }
         if (credits.Count == 0) return;
         var questions = (delta["questions"] ??= new JsonArray()).AsArray();
         var proposed = questions.OfType<JsonObject>().FirstOrDefault(x => CanonicalRef(Str(x["ref"])!) == question);
@@ -201,8 +239,9 @@ internal sealed partial class ExamRecordMerge
             questions.Add(proposed);
         }
         var groups = (proposed["scoreGroups"] ??= new JsonArray()).AsArray();
-        foreach (var credit in credits)
+        foreach (var allocation in credits)
         {
+            var credit = target["controlDerived"] != null ? allocation with { Derived = true } : allocation;
             var id = Str(rule["id"])!;
             var keys = Strings(credit.Members);
             var groupId = "sr-" + ExamRecordValidation.Hash($"{id}/{question}/{estimated}/{keys.ToJsonString()}")[..32];
@@ -224,6 +263,11 @@ internal sealed partial class ExamRecordMerge
                 ["earned"] = Fact(credit.Earned, credit.Derived)
             };
             if (credit.Maximum.HasValue) group["maximum"] = Fact(credit.Maximum.Value, credit.Derived || target["maximum"] == null);
+            if (!estimated && (credit.Derived || target["controlDerived"] != null))
+            {
+                (target["generated"] ??= new JsonArray()).AsArray().Add(groupId);
+                (saved ?? history.Last()!)["generated"] = target["generated"]!.DeepClone();
+            }
             groups.Add(group);
         }
     }
