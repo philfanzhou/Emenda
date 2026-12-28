@@ -119,6 +119,8 @@ public sealed partial class ExamRecordMatcher
             }
             if (ownerQuestionStableId is not null && ownerPositions.Count == 0)
             {
+                var cropConflict = CropConflictResolution(res, node, descriptors);
+                if (cropConflict is not null) return cropConflict;
                 res.Kind = ResolutionKind.Created;
                 return res;
             }

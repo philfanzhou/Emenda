@@ -416,6 +416,22 @@ public sealed partial class ExamRecordMatcher
             return null;
         }
 
+        if (node.Kind == ExamRecordContainerKind.ResponsePosition)
+        {
+            var lineageDescriptors = new List<EvidenceDescriptorInfo>(citations.Descriptors);
+            foreach (var link in links)
+                foreach (var id in link.EvidenceIds)
+                    if (_evidence.TryGetValue(id, out var descriptor)) lineageDescriptors.Add(descriptor);
+            var cropConflict = CropConflictResolution(resolution, node, lineageDescriptors);
+            if (cropConflict is not null)
+            {
+                MountAlignments(cropConflict);
+                node.Resolution = cropConflict;
+                AddOutcome(node, cropConflict);
+                return null;
+            }
+        }
+
         var stableId = NewStableId();
         var lineageRecord = new ExamRecordLineageRecord(stableId, node.Kind, predecessorLinks);
         _lineages.Add(lineageRecord);
