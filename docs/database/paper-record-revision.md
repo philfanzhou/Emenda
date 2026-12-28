@@ -13,9 +13,9 @@ Storage and sizing report for `paper_record_revision`, added by migration `20261
 | `revision` | `integer` | not null | Monotonic business revision within the scope, starting at 1. |
 | `format_version` | `smallint` | not null | Format of the stored body, at least 1; matches the body's `formatVersion`. Currently `1`. |
 | `request_key` | `uuid` | not null | Idempotency key of the logical write that produced this revision. |
-| `request_digest` | `text` | not null | Lower-case SHA-256 hex bound to the logical write that produced this revision: the whole-body digest of a staged save or the delegated payload digest of a direct save, as the wire contract defines the receipt `requestDigest`. It is not the digest of the stored snapshot body, which the wire contract reports separately as the receipt `digest`; the storage suite uses the serialized body digest as a stand-in until E04 supplies the real write path. |
+| `request_digest` | `text` | not null | Lower-case SHA-256 hex bound to the logical write that produced this revision: the whole-body digest of a staged save or the delegated payload digest of a direct save, as the wire contract defines the receipt `requestDigest`. It is not the digest of the stored snapshot body, which the write path reports separately as the receipt `digest` (lower-case SHA-256 of the stored snapshot body text). The E03 storage protocol test writes the serialized body digest here; the E04 write path stores the logical write's request digest and computes the receipt `digest` separately. |
 | `actor` | `text` | not null | Service-supplied actor reference of the writer. Never taken from a client payload. |
-| `created_at` | `timestamptz` | not null | Service-supplied creation time of the revision. The body's `source.times.persistenceTime` records the same instant. |
+| `created_at` | `timestamptz` | not null | Service-supplied creation time of the revision, taken from the database clock by the E04 store. The snapshot body's `source.times.persistenceTime` is recorded in the body by the service snapshot assembler and stored verbatim; the store never rewrites a member of a normalized body, and making `source.times.persistenceTime` agree with this row creation time is the assembler's obligation, which this boundary does not enforce. |
 | `body` | `jsonb` | not null | Complete formatVersion 1 snapshot. Must be a JSON object. |
 
 | Name | Kind | Definition |
@@ -33,13 +33,13 @@ The table has no surrogate `id`, no GIN index and no per-question or per-positio
 
 ## Scope, identity, idempotency and receipts
 
-The archived exam is the only owner. `student_exam` is the existing identity record; the composite foreign key makes every revision belong to exactly one archived exam, and a revision cannot exist without it. The existing operation staging and receipt mechanism (`exam_operation` and `exam_operation_part`, schema 48) is reused unchanged: this table adds no second staging or receipt table, no MCP descriptor, no skill package and no extraction or model change. Staged write chunks never become a record row; only a committed save produces a revision. A record write does not create or alter an `exam_operation` row, and cleaning up or completing an operation receipt leaves every revision untouched.
+The archived exam is the only owner. `student_exam` is the existing identity record; the composite foreign key makes every revision belong to exactly one archived exam, and a revision cannot exist without it. The existing operation staging and receipt mechanism (`exam_operation` and `exam_operation_part`, schema 48) is reused unchanged: this table adds no second staging or receipt table, no MCP descriptor, no skill package and no extraction or model change. Staged write chunks never become a record row; only a committed save produces a revision. The E04 write path records a minimal scoped receipt in `exam_operation` and uses `exam_operation_part` for staged chunks (see [Revision reads, writes and measurement](#revision-reads-writes-and-measurement)); cleaning up pending staging sessions or deleting an operation receipt never deletes or rewrites a stored revision, and a revision is never created without its receipt in the same transaction.
 
 Revisions are monotonic and immutable per scope:
 
 - the writer allocates the next revision of one scope under the archived-exam row lock (`SELECT ... FROM student_exam ... FOR UPDATE`), which serializes concurrent first writes; the primary key rejects a duplicate revision number;
-- a stored revision is never updated or deleted individually; a correction is a new revision. E03 adds no update or delete path, and the provider operations of E04 and E10 only insert. Raw SQL with write privileges can still modify rows here as on every other table of this schema; no trigger enforces immutability;
-- `(student_id, exam_id, request_key)` is unique per scope, so the same request key on another paper does not conflict. The writer returns the original revision for an identical request key and digest, rejects changed content under a reused key, and adds no revision for unchanged content under a fresh key.
+- a stored revision is never updated or deleted individually; a correction is a new revision. E03 adds no update or delete path, the E04 store only inserts, and later provider operations only insert. Raw SQL with write privileges can still modify rows here as on every other table of this schema; no trigger enforces immutability;
+- `(student_id, exam_id, request_key)` is unique per scope, so the same request key on another paper does not conflict. The writer returns the original revision for an identical request key and digest, rejects changed content under a reused key, and adds no revision for unchanged content under a fresh key. A request key already committed in the same learner and exam scope is covered whether the committed write stored a revision row or only an operation receipt (`changed: false`); another caller reusing it with different content returns `request_conflict` (409) with no side effects.
 
 ## Deletion, retention and independence
 
@@ -47,7 +47,7 @@ Revisions are monotonic and immutable per scope:
 - **Corrections keep history.** Each correction adds a complete snapshot; earlier revisions stay readable until the whole archive is deleted. Deleting one revision on its own is never part of retention.
 - **Independence from linked objects.** Removing a mistake link (`mistake_item.source_exam_id`), a pending or confirmed mistake candidate (a `mistake_item` row), a catalog link (`mistake_item.question_id`), an operation receipt (`exam_operation`) or a permitted source (a `worksheet_page` row, or a page removed from `student_exam.pages`) never deletes, rewrites or orphans a revision. No such row is referenced by `paper_record_revision`, and the body keeps its declared page descriptors and digests; a read reports unavailable evidence without rewriting the body.
 - **Deletion order.** The existing `mistake_item_source_exam_fk` (NO ACTION) still blocks deleting an archived exam while a mistake links to it. Once the link is removed or the mistake deleted, deleting the archive cascades to every revision.
-- **Authorization.** Permission is not stored in this table. Reads and writes are authorized by the provider operations of E08, E09 and E10, which always address one scope; the table has no unscoped lookup. Provider-level permission-withdrawal denials are implemented and tested by those issues, not by E03.
+- **Authorization.** Permission is not stored in this table. Reads and writes are authorized by the provider operations of E08, E09 and E10, which always address one scope; the table has no unscoped lookup. The E04 persistence boundary rechecks the learner, exam and subject scope of the archived exam on every read and under the archive row lock on every write, and returns `record_unavailable` for an out-of-scope or missing exam; gateway grant and revocation checks are enforced by E08, E09 and E10 before and at the boundary, and their tests cover provider-level permission withdrawal.
 
 The body is private learner material, so every database backup contains it. Backups of an installation with revisions are handled as private data under the same access rules as the archive.
 
@@ -76,7 +76,7 @@ The measurement is the test `ExamRecordPostgresTests.StorageSizingStaysWithinThe
 
 The planning dimensions give only the page count for the 60-page paper; 168 questions and 280 response positions scale the pair's density (about 4.7 positions per page) to 60 pages.
 
-For each paper the test owns a fresh archived exam and applies the storage protocol E04 will run, inside a transaction holding the archived-exam row lock:
+For each paper the test owns a fresh archived exam and applies the storage protocol E04 specifies, with direct inserts inside a transaction holding the archived-exam row lock:
 
 1. first capture: insert revision 1;
 2. five repeated no-op runs: three replays of the same request key and digest and two fresh request keys with unchanged content, each returning the existing revision and adding nothing;
@@ -150,6 +150,7 @@ with `MISTAKE_MIGRATION_TEST_CONNECTION` pointing at the job's PostgreSQL 15 ser
 The five repeated no-op runs print no separate figure in the log: the test prints no no-op growth figure and asserts that the revision count is still 1 and that the table, index and total sizes are unchanged after them. The logged series totals show `revisions=4` and `rows=4` after the first capture plus three corrections, consistent with no revision added by the no-op runs.
 
 No measured value breaches an agreed review threshold: the largest single serialized revision is 1024249 bytes, the highest average is 3703 bytes per response position, and the largest table and index growth of one measured series is 786432 bytes (`tableGrowth=786432`, `indexGrowth=0` for long-60-page), against review thresholds of 2 MiB, 8 KiB and 8 MiB respectively.
+
 ### Agreed review threshold before rollout
 
 The review thresholds are asserted by the sizing test, so a breach fails the check instead of passing silently; the wire-contract reference row is informational only:
@@ -161,7 +162,104 @@ The review thresholds are asserted by the sizing test, so a breach fails the che
 | Average serialized bytes per response position triggering review | 8 KiB |
 | Table and index growth of one paper's measured series triggering review | 8 MiB |
 
-The synthetic fixtures sit at roughly half of the growth thresholds. If a real corpus exceeds a threshold, the size is reviewed before rollout; a size never met is reported as a bounded-scope requirement, never resolved by dropping facts, provenance or evidence references. Read latency, payload slicing and the 60-page revision read series belong to [E04 (#222)](https://github.com/philfanzhou/Emenda/issues/222).
+The synthetic fixtures sit at roughly half of the growth thresholds. If a real corpus exceeds a threshold, the size is reviewed before rollout; a size never met is reported as a bounded-scope requirement, never resolved by dropping facts, provenance or evidence references. Read latency, payload slicing and the 60-page revision read/write series are measured under [Revision reads, writes and measurement](#revision-reads-writes-and-measurement) below.
+
+## Revision reads, writes and measurement
+
+Provider-side persistence boundary for [E04 (#222)](https://github.com/philfanzhou/Emenda/issues/222): immutable revision reads, revision-pinned container slices, atomic compare-and-save writes, idempotency, scoped receipts and bounded staging over `paper_record_revision` and the existing `exam_operation` tables. It adds no MCP tool, descriptor, skill package, migration or table change and no merge or validation rules (E05 and E07 own those).
+
+The contracts are public types in `Emenda.Service.Records` (`ExamRecordAccess`, `ExamRecordWrite`, `ExamRecordReceipt`, `ExamRecordSnapshot`, `ExamRecordSlice`, `ExamRecordStagingBegin`, `ExamRecordStagingSession`, `ExamRecordPart`, `ExamRecordPartReceived`, `ExamRecordReceiptLookup`, `ExamRecordLimits` and `ExamRecordException`). The implementation is the internal `Emenda.Host.Services.Records.ExamRecordStore` over `MistakeDbContext`.
+
+### Revision-pinned reads
+
+Every read takes an `ExamRecordAccess` (caller, learner, exam, subject, actor, grant and operation). The store checks the archived exam belongs to the learner and subject on every read; an out-of-scope or deleted exam returns `record_unavailable` (403) with no existence indicator. Inside that authorization a missing record is distinct: an authorized exam with no revision returns an empty result (`null` snapshot or slice), while a named unknown revision returns `revision_not_found` (404). A non-positive revision returns `invalid_request` (400).
+
+- `ReadAsync(access, revision?)` returns the current revision when `revision` is omitted or the named immutable revision when supplied, with its format version, body text and SHA-256 body digest. It executes one scoped query joined to `student_exam` and never writes, stages or creates a receipt.
+- `ReadSliceAsync(access, view, revision?, cursor?)` returns up to 50 page descriptors for the `Pages` view or up to 20 question containers for the `Questions` view, splitting only at container boundaries and never truncating a container. The cursor is opaque and bound to caller, learner, exam, subject, actor, grant, operation, view and pinned revision (through a scope hash) and to the offset. A cursor requires an explicit revision; a cursor without one returns `invalid_request`, and a malformed, foreign, tampered or revision-mismatched cursor returns `invalid_cursor` (400) without data. An absent `nextCursor` marks the end.
+- Every page of one read stays on the pinned revision even when a newer revision is committed concurrently, because revisions are immutable and the cursor pins the revision number; nothing is cached or rewritten. A read never reinterprets the body.
+- Structural slicing requires the stored body's `pages` or `questions` member to be an array; a stored body without it returns `invalid_record`.
+
+### Compare-and-save writes and idempotency
+
+`SaveAsync(access, ExamRecordWrite)` persists one normalized formatVersion 1 snapshot. It validates only the persistence minimum before the transaction: non-empty scope and actor, non-empty request key, `expectedRevision >= 0`, `formatVersion == 1`, a 64-character lower-case SHA-256 `requestDigest`, a UTF-8 JSON object body whose integer `formatVersion` is 1 and matches, and a body of at most 4,194,304 bytes. Unsupported format versions return `incompatible_format` (422); an oversized body returns `record_too_large` (413). Schema, evidence, merge and rule validation belong to E05, E07 and E10; no model, extraction or remote call runs inside the transaction.
+
+The transaction locks the archived exam row (`SELECT ... FROM student_exam ... FOR UPDATE`) and then performs compare-and-save under that lock:
+
+1. The request key is scoped to learner and exam (unique on `(student_id, exam_id, request_key)`); the same key on another paper is a separate write. The existing operation row is looked up by caller and a deterministic operation id derived from learner, exam and request key, so per-paper request keys do not collide on the `(caller, request_id)` primary key.
+2. A committed receipt for the same scope, request key and request digest returns the original receipt unchanged, provided the submitted normalized body still equals the stored revision body. Changed content under a reused key, a different actor, grant or operation, or a pending staged session under the same key returns `request_conflict` (409) and changes nothing; the cross-caller check covers a key already committed in the learner and exam scope whether the committed write stored a revision row or only an operation receipt, including `changed: false`; a changed subject fails earlier with `record_unavailable` (403) because the archived exam is locked within the learner, exam and subject scope.
+3. `expectedRevision` is compared with the current maximum revision of the scope; 0 means an empty baseline. A mismatch returns `revision_conflict` (409) with the current revision in `ExamRecordException.CurrentRevision` and inserts nothing. Simultaneous first writes serialize on the archive row lock: exactly one wins revision 1 and the other returns `revision_conflict` naming revision 1.
+4. A new key whose normalized body is `jsonb`-equal to the latest revision adds no revision: the receipt has `changed: false`, the current revision, its stored body digest and the new request key and digest, and a minimal receipt row is recorded. Formatting, whitespace and key-order differences are equivalent content; the stored body is never rewritten.
+5. Otherwise the next revision `current + 1` is inserted with `format_version`, `request_key`, `request_digest`, `actor`, database creation time and the `jsonb` body, and the receipt has `changed: true`. The receipt `digest` is the lower-case SHA-256 of the stored snapshot body text (`body::text`), distinct from `requestDigest`.
+
+The revision insert and the receipt are written in one transaction. A failed transaction leaves neither a new snapshot nor a successful receipt: an injected failure while recording a staged or direct receipt rolls back both and the same key and payload succeed on retry. Every error message is the stable code only and carries no snapshot text; the store writes no operational log row. A stored revision is never updated or deleted by this path, so source archive changes, page removal, score changes, later corrections or a new revision never rewrite an earlier snapshot.
+
+### Scoped receipts, staging and cleanup
+
+Receipts use `exam_operation` with `expires_at = clock_timestamp() + 30 minutes` (30 minutes for staged sessions; committed receipt rows are retained regardless of expiry). `scope_hash` binds caller, learner, exam, subject, actor, grant, operation, request key, expected revision and format, and request digest, and `exam_operation`'s `(caller, request_id)` key plus learner/exam columns scope every lookup. The returned receipt is minimal: `requestKey`, `operation`, `revision`, `formatVersion`, `digest`, `requestDigest`, `changed` and `completedAt`; it never contains snapshot text, learner identity, actor, grant, credentials or private paths.
+
+- `BeginAsync(access, ExamRecordStagingBegin)` allocates a session bound to operation, learner, exam, actor, grant, expected revision, format, size, expiry and whole-body digest, admits at most eight active sessions per paper (`session_limit_reached`, 429), and returns `state: "pending"`, the request key, expiry, `maxBodyBytes` (4,194,304) and `maxPartBytes` (24,576). Repeating the identical begin returns the same session; a changed parameter returns `request_conflict`. A request key already committed for the learner and exam by another caller returns `request_conflict` (409) without staging a session; committed covers both a stored revision row and a committed operation receipt, including a `changed: false` write that stored no revision row. A pending staged session of another caller is not committed and does not block staging the same fresh key.
+- `PutPartAsync(access, ExamRecordPart)` accepts parts in any order, standard or Base64URL, at most 24,576 raw bytes with the part's SHA-256; identical replay succeeds and conflicting content for one index returns `part_conflict` (409). A part after commit returns `already_committed`. A part for an unknown, swept or other-caller session returns `operation_missing` (404).
+- `CommitAsync(access, requestKey, requestDigest)` rechecks scope, expiry, expected revision, complete length and whole-body digest, validates the assembled body and runs the same compare-and-save and receipt write in the same transaction, then deletes the staged parts. Missing parts return `parts_missing`, a digest mismatch returns `digest_mismatch`, and a stale expected revision returns `revision_conflict`. A commit for an unknown, swept or other-caller session returns `operation_missing` (404). A retry after a lost reply with the same request key, operation id and exact payload returns the original receipt. A staged commit whose request key was already committed for the learner and exam by another caller returns `request_conflict` (409); committed covers both a stored revision row and a committed operation receipt, including a `changed: false` write that stored no revision row.
+- An expired session returns `session_expired` (410) and never commits. Partial chunks never become a revision. The existing `ExamTransport.CleanupAsync` sweep removes only `receipt IS NULL` rows whose expiry has passed (and cascades their parts); committed receipt rows are kept, so idempotent replay and receipt lookup still work after cleanup. `ReceiptAsync(access, requestKey, requestDigest?)` returns `NotFound`, `Pending` or `Committed` plus the receipt: another actor, grant, subject, operation, caller or learner gets `NotFound` and never replays another receipt. A cleaned-up pending key may be used again; equivalent content still adds no revision.
+- Revision identity, operation receipt and learner activity stay separate concepts: a revision number is durable snapshot identity, a receipt records one logical write for its scope, and no write path creates or increments a learner attempt. A regrade or correction adds at most one revision with the same recorded `attemptCount`.
+
+### Read and write measurement on a 60-page series
+
+The measurement is `ExamRecordRevisionPostgresTests.SixtyPageRevisionSeriesMeetsReadWriteAndPayloadReviewLimits`, run in the PR PostgreSQL filter step and reproducible with detailed output:
+
+```bash
+dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj --configuration Release --no-build \
+  --filter "FullyQualifiedName~ExamRecordRevisionPostgresTests" --logger "console;verbosity=detailed"
+```
+
+with `MISTAKE_MIGRATION_TEST_CONNECTION` pointing at an isolated test database. The recorded run below used PostgreSQL 18.7 on the shared test instance through the local SSH tunnel (`127.0.0.1:15432`), .NET 10 Release build, one sequential test process, one warm-up read per kind followed by five timed iterations, and synthetic `PaperRecordDocuments` fixtures only. Latency figures vary slightly between runs; the asserted review limits below leave a wide margin.
+
+| Workload item | Value |
+| --- | --- |
+| Fixture | long-60-page: 60 pages, 168 questions, 280 response positions (compact serialized body 1,023,983 bytes) |
+| Revision series | first capture (revision 1) plus three successive corrections (revisions 2, 3 and 4) under fresh request keys |
+| Repeated equivalent writes | five fresh request keys submitting the identical normalized revision 4 body with `expectedRevision: 4`; all `changed: false` |
+| Real scoped correction | one further correction (variant 4) with `expectedRevision: 4`; `changed: true`, revision 5 |
+| Snapshot body size | 1,104,035 UTF-8 bytes for the latest revision body text and 1,103,758 for revision 1 |
+
+| Read kind (pinned revision) | Iterations | Average ms | Max ms | Payload bytes |
+| --- | --- | --- | --- | --- |
+| Latest full snapshot (revision 4) | 5 | 15.2 | 16.2 | 1,104,035 |
+| Historical full snapshot (revision 1) | 5 | 16.8 | 20.0 | 1,103,758 |
+| Page slice, 50 descriptors (revision 4) | 5 | 54.1 | 55.8 | 10,242 |
+| Question slice, 20 containers (revision 4) | 5 | 51.8 | 54.4 | 119,932 |
+| Complete question range traversal, 9 slices / 168 containers (revision 4) | 1 | 506 total | 506 total | 886,702 |
+
+Payload bytes are UTF-8 bytes of the body text returned by a full read or of the compact serialized slice items array (not the final wire projection). The write measurement reported `series=4 repeats=5 repeatsAdded=0 receiptsAdded=5 correctionAdded=1 revisions=5 tableDelta=0 indexDelta=0 totalDelta=0`: the five equivalent writes added zero revisions and zero table, index or total relation growth while recording five minimal operation receipts in `exam_operation`, and the one real correction added exactly one revision (final revision count 5).
+
+Agreed review limits before rollout, asserted by the same test so a breach fails the check with the measured values in the message:
+
+| Limit | Value |
+| --- | --- |
+| Latest or historical full snapshot read average latency (60-page series) triggering read review | 1,000 ms |
+| Page or question slice read average latency triggering review | 500 ms |
+| Complete question range traversal (9 slices of the 60-page revision) triggering review | 5,000 ms |
+| One page slice payload (up to 50 descriptors) triggering review | 64 KiB |
+| One question slice payload (up to 20 containers) triggering review | 192 KiB |
+| Snapshot body size accepted by the write path (hard limit) | 4,194,304 bytes |
+| Snapshot body size triggering storage review (from E03) | 2 MiB |
+| Repeated equivalent writes adding snapshots or revision relation growth | 0 revisions and 0 bytes |
+| One real scoped correction adding snapshots | exactly 1 revision |
+| Staged part size / whole-body size / active sessions per paper / session expiry | 24,576 bytes / 4,194,304 bytes / 8 / 30 minutes |
+| Page slice / question slice container counts | 50 / 20 |
+
+A breach of a read or payload limit is reviewed before rollout and is never met by dropping facts, provenance or evidence references. The synthetic 60-page series stays well below the latency, payload and growth limits on the recorded run.
+
+## Traceability to acceptance criteria (#222)
+
+| Criterion | Satisfied by | Runs in |
+| --- | --- | --- |
+| 1. Read current or specific authorized revisions; pagination stays on the requested snapshot across a concurrent change; a missing record is distinct from an inaccessible one. | Revision-pinned reads section; `ExamRecordRevisionPostgresTests.ReadsStayRevisionPinnedAndDistinguishMissingFromInaccessible`: latest and historical reads, missing versus `record_unavailable`, empty state, cursor binding and tampering, revision 1 slices pinned after revision 2 commits, and no write started by a read. | PR PostgreSQL filter step |
+| 2. Simultaneous first writes and stale revisions produce one consistent winner and an actionable conflict; a failed transaction leaves neither a new snapshot nor a successful receipt. | Compare-and-save section; `SimultaneousFirstWritesAndStaleRevisionsYieldOneWinnerAndConflict` (two concurrent first writes, one winner, `revision_conflict` with current revision 1, no loser receipt, concurrent retries) and the injected receipt-failure rollback in `DirectWritesAreIdempotentAndEquivalentContentAddsNoRevision` and `StagedWritesNeverCommitPartialChunksAndCleanupSeparatesReceipts`. | PR PostgreSQL filter step |
+| 3. Same scoped key and digest return the original result; changed content under a reused key fails; equivalent normalized content with a fresh key adds no revision; holds after expired staging cleanup. | Idempotency rules and `DirectWritesAreIdempotentAndEquivalentContentAddsNoRevision` plus cleanup retention in `StagedWritesNeverCommitPartialChunksAndCleanupSeparatesReceipts`: replay, `request_conflict`, equivalent jsonb no-op, per-scope request keys across papers, cleanup keeping committed receipts; cross-caller receipt-only key guard in `ReceiptOnlyChangedFalseKeysAreCoveredByTheCrossCallerGuard`. | PR PostgreSQL filter step |
+| 4. Exercise source changes, revoked permissions, deletion and recovery; verify operational logs and minimal receipts omit learner text and sensitive tokens. | `ScopedReceiptsSourceChangesDeletionAndRecoveryStayBounded` (foreign actor/grant/scope receipt denial, other-actor session rejection, agent resuming under another grant, archive page change leaving snapshots unchanged, archive deletion cascading revisions/parts/receipts, fresh scope recovery) and the privacy assertions in `DirectWritesAreIdempotentAndEquivalentContentAddsNoRevision` (no `process_log` row, receipts omit snapshot text, identities and tokens, code-only exceptions). Gateway grant revocation is enforced by E08-E10. | PR PostgreSQL filter step |
+| 5. Measure latest, historical and range reads on a 60-page revision series under a documented workload; record latency, payload size, revision count and agreed limits; repeated equivalent writes add zero snapshots and a real scoped correction adds one. | Read and write measurement section; `SixtyPageRevisionSeriesMeetsReadWriteAndPayloadReviewLimits` printing `record-read` and `record-write` lines and asserting the review limits, zero no-op growth and exactly one added revision. | PR PostgreSQL filter step (measurement assertions); detailed logger locally |
+| 6. Test an interrupted upload, aborted commit, successful retry, no-op retry and a later agent resuming from a different grant; distinguish incomplete staging cleanup from committed receipts; never replay another actor's receipt or manufacture a learner attempt. | Staging and receipts section; `StagedWritesNeverCommitPartialChunksAndCleanupSeparatesReceipts` (interrupted parts, missing parts, injected aborted commit, successful and lost-reply retries, pending versus committed lookup, expiry, cleanup, session limit, no-op retry) and `ScopedReceiptsSourceChangesDeletionAndRecoveryStayBounded` plus the attempt-count and receipt assertions in `DirectWritesAreIdempotentAndEquivalentContentAddsNoRevision`. | PR PostgreSQL filter step |
 
 ## Traceability to acceptance criteria (#221)
 
