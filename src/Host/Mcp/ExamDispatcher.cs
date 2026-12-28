@@ -42,7 +42,11 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
         using var stream = typeof(ExamDispatcher).Assembly.GetManifestResourceStream("Emenda.Mcp.Exam.v1")
             ?? throw new InvalidOperationException("Missing private exam contract.");
         using var descriptor = JsonDocument.Parse(stream);
+        using var extra = typeof(ExamDispatcher).Assembly.GetManifestResourceStream("Emenda.Mcp.ExamRecord.v1")
+            ?? throw new InvalidOperationException("Missing private record contract.");
+        using var records = JsonDocument.Parse(extra);
         return descriptor.RootElement.GetProperty("operations").EnumerateArray()
+            .Concat(records.RootElement.GetProperty("operations").EnumerateArray())
             .ToDictionary(op => op.GetProperty("name").GetString()!, op => op.Clone(), StringComparer.Ordinal);
     }
 
@@ -78,6 +82,8 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
                 throw new ExtractionException("invalid_delegation", 403);
             var bytes = call.VerifyArguments(input.Arguments);
             var payload = ExamTransport.Parse(bytes);
+            if (handler is ExamRecordHandler records)
+                return Result(await records.ExecuteAsync(call, payload, ct));
             if (policy.GetProperty("effect").ValueEquals("write"))
             {
                 var response = await new ExamTransport(db, config).WriteAsync(call, payload, bytes.Length, handler, ct);
@@ -96,6 +102,10 @@ internal sealed class ExamDispatcher(MistakeDbContext db, IConfiguration config,
                 return result;
             }
             return Result(new { success = true, requestId = call.Request, data });
+        }
+        catch (Exception ex) when (ExamRecordWire.IsRecord(call.Operation) && !ct.IsCancellationRequested)
+        {
+            return Result(ExamRecordWire.Failure(call, ex));
         }
         catch (ExamReportStore.Conflict ex)
         {
