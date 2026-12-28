@@ -548,7 +548,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                (SELECT question_id||'|'||source_exam_id FROM mistake_item m WHERE m.id={seeded.Mistake})||'|'||
                (SELECT r.body||'|'||r.digest FROM exam_report_revision r WHERE r.report_id={seeded.Report} AND r.revision=1)||'|'||
                (SELECT p.fingerprint||'|'||p.actor FROM exam_publication p WHERE p.report_id={seeded.Report} AND p.revision=1)||'|'||
-               (SELECT h.published_revision FROM exam_report h WHERE h.id={seeded.Report})
+               (SELECT h.published_revision FROM exam_report h WHERE h.id={seeded.Report}) AS "Value"
         FROM student_exam e WHERE e.student_id={Student} AND e.id={seeded.Exam}
         """);
 
@@ -589,7 +589,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             """);
 
     private static Task<string> RecordsAsync(MistakeDbContext db, string student, Guid exam) => TextAsync(db, $"""
-        SELECT COALESCE(string_agg(revision||'|'||request_key||'|'||request_digest||'|'||actor||'|'||md5(body::text), ';' ORDER BY revision), '')
+        SELECT COALESCE(string_agg(revision||'|'||request_key||'|'||request_digest||'|'||actor||'|'||md5(body::text), ';' ORDER BY revision), '') AS "Value"
         FROM paper_record_revision WHERE student_id={student} AND exam_id={exam}
         """);
 

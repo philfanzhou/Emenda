@@ -82,9 +82,9 @@ For each paper the test owns a fresh archived exam and applies the storage proto
 2. five repeated no-op runs: three replays of the same request key and digest and two fresh request keys with unchanged content, each returning the existing revision and adding nothing;
 3. three successive factual corrections: each supersedes the final answer of the last captured response position in the preceding snapshot, under a fresh request key, producing revisions 2, 3 and 4.
 
-The test records per paper: the UTF-8 bytes of the serialized body of each revision ("serialized bytes"), `pg_column_size(body)` per stored revision, the deltas of `pg_table_size`, `pg_indexes_size` and `pg_total_relation_size` for `paper_record_revision`, the revision count, the growth of the five no-op runs and the bytes per response position. PostgreSQL storage figures include TOAST and any compression applied to `jsonb`.
+The test records per paper: the UTF-8 bytes of the serialized body of each revision ("serialized bytes"), `pg_column_size(body)` per stored revision, the deltas of `pg_table_size`, `pg_indexes_size` and `pg_total_relation_size` for `paper_record_revision`, the revision count and the bytes per response position. After the five repeated no-op runs it asserts that the revision count is still 1 and that the table, index and total sizes are unchanged; it prints no no-op growth figure. PostgreSQL storage figures include TOAST and any compression applied to `jsonb`.
 
-The numbers are printed as `sizing paper=...` report lines through `ITestOutputHelper`. They are produced by the PostgreSQL run of the new suite in the pull-request checks, which executes after migration 50 is applied and therefore also proves the stored round trip; to read the report from a run, execute:
+The numbers are printed as `sizing paper=...` report lines through `ITestOutputHelper`. The pull-request PostgreSQL step runs the new suite after migration 50 is applied and therefore also proves the stored round trip, but that step invokes `dotnet test` at default verbosity, which does not emit the output of a passing test into the run log. To read the report from a run, execute:
 
 ```bash
 dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj --configuration Release \
@@ -104,6 +104,17 @@ Each stored revision is a complete snapshot of the paper, so growth is one full 
 | long-60-page (60x168x280) | 1,023,983 | 3,657 |
 
 A measured series of one first capture plus three corrections stores four bodies, about 0.74 MiB for the 11-page paper, about 0.85 MiB for the 13-page paper and about 3.9 MiB for the 60-page paper of serialized material, before PostgreSQL page allocation, TOAST and compression. The five repeated no-op runs are expected to add zero revisions and zero bytes, and each correction is expected to add exactly one revision. Growth is therefore linear in the number of stored revisions; provenance and evidence references are deliberately repeated per revision and are never compacted or dropped to reduce it.
+
+### Measured database growth
+
+The most recent pull-request check of this branch at the time of writing is CI run [`52201426513`](https://github.com/philfanzhou/Emenda/actions/runs/52201426513) on commit `91d01190e0b971e1e269fa68066e6791462b98e0` (28 December 2026, `2026-12-28T01:19:51Z`), job `161423876704` ("Backend build and tests"). Its PostgreSQL step, "Remote MCP, image relocation, re-practice and analysis task deletion", executes:
+
+```bash
+dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj --configuration Release --no-build \
+  --filter "FullyQualifiedName~ImageReconciliationPostgresTests|FullyQualifiedName~ExamReportActionPostgresTests|FullyQualifiedName~ExamReviewPostgresTests|FullyQualifiedName~ExamCandidatesPostgresTests|FullyQualifiedName~LegacyExamImportPostgresTests|FullyQualifiedName~ExamExportPostgresTests|FullyQualifiedName~ExamArchivePostgresTests|FullyQualifiedName~ExamOperationPostgresTests|FullyQualifiedName~ExamRecordPostgresTests|FullyQualifiedName~ExamReportPostgresTests|FullyQualifiedName~McpPostgresTests|FullyQualifiedName~CallerRegistryPostgresTests|FullyQualifiedName~RepracticeSourcePostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+```
+
+with `MISTAKE_MIGRATION_TEST_CONNECTION` pointing at the job's PostgreSQL 15 service. In that run the filtered suite reported 2 failed and 59 passed; `StorageSizingStaysWithinTheReviewThresholdAcrossCaptureNoOpsAndCorrections` passed, so its thresholds held on PostgreSQL 15 (the two failures were the missing scalar column aliases in `PublishedAsync` and `RecordsAsync`, fixed in this change). The run log contains no `sizing paper=...` lines: the command runs at the default `dotnet test` verbosity, which does not print `ITestOutputHelper` output of a passing test. The measured database figures from the CI run — serialized and `pg_column_size(body)` bytes, `pg_table_size`, `pg_indexes_size` and `pg_total_relation_size` deltas, and revision counts — are therefore not present in the run logs and are not transcribed here. They are printed only by the detailed-logger command in "What is measured and how" run against an isolated PostgreSQL 15 server.
 
 ### Agreed review threshold before rollout
 
