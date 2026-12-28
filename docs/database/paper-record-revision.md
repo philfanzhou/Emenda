@@ -107,15 +107,49 @@ A measured series of one first capture plus three corrections stores four bodies
 
 ### Measured database growth
 
-The most recent pull-request check of this branch at the time of writing is CI run [`52201426513`](https://github.com/philfanzhou/Emenda/actions/runs/52201426513) on commit `91d01190e0b971e1e269fa68066e6791462b98e0` (28 December 2026, `2026-12-28T01:19:51Z`), job `161423876704` ("Backend build and tests"). Its PostgreSQL step, "Remote MCP, image relocation, re-practice and analysis task deletion", executes:
+The pull-request check of this branch at the time of writing is green CI run [`52204678005`](https://github.com/philfanzhou/Emenda/actions/runs/52204678005) on commit `37913a9a8405f9f6fa64f35bdca231a4010ff371` (28 December 2026, run created `2026-12-28T01:47:06Z`), job `161434316408` ("Backend build and tests"). Its dedicated step, "Paper record storage sizing measurements", executes:
 
 ```bash
 dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj --configuration Release --no-build \
-  --filter "FullyQualifiedName~ImageReconciliationPostgresTests|FullyQualifiedName~ExamReportActionPostgresTests|FullyQualifiedName~ExamReviewPostgresTests|FullyQualifiedName~ExamCandidatesPostgresTests|FullyQualifiedName~LegacyExamImportPostgresTests|FullyQualifiedName~ExamExportPostgresTests|FullyQualifiedName~ExamArchivePostgresTests|FullyQualifiedName~ExamOperationPostgresTests|FullyQualifiedName~ExamRecordPostgresTests|FullyQualifiedName~ExamReportPostgresTests|FullyQualifiedName~McpPostgresTests|FullyQualifiedName~CallerRegistryPostgresTests|FullyQualifiedName~RepracticeSourcePostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+  --filter FullyQualifiedName~StorageSizingStaysWithinTheReviewThresholdAcrossCaptureNoOpsAndCorrections \
+  --logger "console;verbosity=detailed"
 ```
 
-with `MISTAKE_MIGRATION_TEST_CONNECTION` pointing at the job's PostgreSQL 15 service. In that run the filtered suite reported 2 failed and 59 passed; `StorageSizingStaysWithinTheReviewThresholdAcrossCaptureNoOpsAndCorrections` passed, so its thresholds held on PostgreSQL 15 (the two failures were the missing scalar column aliases in `PublishedAsync` and `RecordsAsync`, fixed in this change). The run log contains no `sizing paper=...` lines: the command runs at the default `dotnet test` verbosity, which does not print `ITestOutputHelper` output of a passing test. The measured database figures from the CI run — serialized and `pg_column_size(body)` bytes, `pg_table_size`, `pg_indexes_size` and `pg_total_relation_size` deltas, and revision counts — are therefore not present in the run logs and are not transcribed here. They are printed only by the detailed-logger command in "What is measured and how" run against an isolated PostgreSQL 15 server.
+with `MISTAKE_MIGRATION_TEST_CONNECTION` pointing at the job's PostgreSQL 15 service. The step reported `Test Run Successful.`, `Total tests: 1` and `Passed: 1`, and printed the `sizing paper=...` lines transcribed below.
 
+#### First capture (revision 1)
+
+| Paper | Pages | Questions | Response positions | Serialized bytes | `pg_column_size(body)` | Bytes per response position | `pg_table_size` | `pg_indexes_size` | `pg_total_relation_size` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| typical-large | 13 | 37 | 60 | 222220 | 39436 | 3703 | 81920 | 16384 | 98304 |
+| typical-small | 11 | 19 | 60 | 194078 | 28380 | 3234 | 32768 | 0 | 32768 |
+| long-60-page | 60 | 168 | 280 | 1023983 | 187098 | 3657 | 196608 | 0 | 196608 |
+
+#### Successive corrections (revisions 2, 3 and 4)
+
+| Paper | Correction | Revision | Serialized bytes | `pg_column_size(body)` | `pg_table_size` delta | `pg_indexes_size` delta | `pg_total_relation_size` delta |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| typical-large | 1 | 2 | 222478 | 39606 | 40960 | 0 | 40960 |
+| typical-large | 2 | 3 | 222485 | 39611 | 40960 | 0 | 40960 |
+| typical-large | 3 | 4 | 222485 | 39611 | 40960 | 0 | 40960 |
+| typical-small | 1 | 2 | 194336 | 28612 | 32768 | 0 | 32768 |
+| typical-small | 2 | 3 | 194343 | 28615 | 24576 | 0 | 24576 |
+| typical-small | 3 | 4 | 194343 | 28616 | 32768 | 0 | 32768 |
+| long-60-page | 1 | 2 | 1024243 | 187260 | 188416 | 0 | 188416 |
+| long-60-page | 2 | 3 | 1024249 | 187260 | 212992 | 0 | 212992 |
+| long-60-page | 3 | 4 | 1024249 | 187261 | 188416 | 0 | 188416 |
+
+#### Series totals (first capture plus three corrections)
+
+| Paper | Revisions | Rows | First serialized bytes | Corrections serialized bytes | Stored columns total | `pg_table_size` growth | `pg_indexes_size` growth | `pg_total_relation_size` growth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| typical-large | 4 | 4 | 222220 | 667448 | 158264 | 204800 | 16384 | 221184 |
+| typical-small | 4 | 4 | 194078 | 583022 | 114223 | 122880 | 0 | 122880 |
+| long-60-page | 4 | 4 | 1023983 | 3072741 | 748879 | 786432 | 0 | 786432 |
+
+The five repeated no-op runs print no separate figure in the log: the test prints no no-op growth figure and asserts that the revision count is still 1 and that the table, index and total sizes are unchanged after them. The logged series totals show `revisions=4` and `rows=4` after the first capture plus three corrections, consistent with no revision added by the no-op runs.
+
+No measured value breaches an agreed review threshold: the largest single serialized revision is 1024249 bytes, the highest average is 3703 bytes per response position, and the largest table and index growth of one measured series is 786432 bytes (`tableGrowth=786432`, `indexGrowth=0` for long-60-page), against review thresholds of 2 MiB, 8 KiB and 8 MiB respectively.
 ### Agreed review threshold before rollout
 
 The review thresholds are asserted by the sizing test, so a breach fails the check instead of passing silently; the wire-contract reference row is informational only:
