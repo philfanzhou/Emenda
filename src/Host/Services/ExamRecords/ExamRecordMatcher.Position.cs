@@ -44,13 +44,15 @@ public sealed partial class ExamRecordMatcher
                 p.PrintedLabel is not null && string.Equals(p.PrintedLabel.Trim(), label.Trim(), StringComparison.Ordinal)).ToList();
             if (exact.Count == 1)
             {
-                if (EvidenceMatchesCandidate(descriptors, exact[0])) return AcceptPositionCandidate(res, exact[0]);
+                if (SignatureConsistent(node, exact[0]) && EvidenceMatchesCandidate(descriptors, exact[0]))
+                    return AcceptPositionCandidate(res, exact[0]);
                 return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, exact,
-                    SourcesFor(node, exact), "a verified crop cannot stand in for a different answer area without a verified boundary change");
+                    SourcesFor(node, exact), "the claim's section, printed path or label, page and evidence region must all agree with the candidate position");
             }
             if (exact.Count > 1)
             {
-                var filtered = exact.Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
+                var filtered = exact.Where(candidate =>
+                    SignatureConsistent(node, candidate) && EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
                 if (filtered.Count == 1) return AcceptPositionCandidate(res, filtered[0]);
                 return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, exact,
                     SourcesFor(node, exact), "the printed label matches several positions without a distinguishing evidence region");
@@ -60,13 +62,15 @@ public sealed partial class ExamRecordMatcher
                 p.PrimaryLabel is not null && string.Equals(p.PrimaryLabel, primary, StringComparison.Ordinal)).ToList();
             if (primaryCandidates.Count == 1)
             {
-                if (EvidenceMatchesCandidate(descriptors, primaryCandidates[0])) return AcceptPositionCandidate(res, primaryCandidates[0]);
+                if (SignatureConsistent(node, primaryCandidates[0]) && EvidenceMatchesCandidate(descriptors, primaryCandidates[0]))
+                    return AcceptPositionCandidate(res, primaryCandidates[0]);
                 return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, primaryCandidates,
-                    SourcesFor(node, primaryCandidates), "the evidence cannot separate this reading from the existing position");
+                    SourcesFor(node, primaryCandidates), "the claim's section, printed path or label, page and evidence region must all agree with the candidate position");
             }
             if (primaryCandidates.Count > 1)
             {
-                var filtered = primaryCandidates.Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
+                var filtered = primaryCandidates.Where(candidate =>
+                    SignatureConsistent(node, candidate) && EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
                 if (filtered.Count == 1) return AcceptPositionCandidate(res, filtered[0]);
                 return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, primaryCandidates,
                     SourcesFor(node, primaryCandidates), "identical printed labels require a printed path and evidence region to distinguish");
@@ -80,13 +84,17 @@ public sealed partial class ExamRecordMatcher
 
         // No printed label: first try the declared-but-uncaptured signature, then verified crop identity.
         var declared = ownerPositions.Where(p => p.DeclaredButUncaptured).ToList();
-        var declaredMatches = declared.Where(candidate => DeclaredSignatureMatches(candidate, citations)).ToList();
+        var declaredMatches = declared
+            .Where(candidate => SignatureConsistent(node, candidate) && DeclaredSignatureMatches(candidate, citations))
+            .ToList();
         if (declaredMatches.Count == 1) return AcceptPositionCandidate(res, declaredMatches[0]);
         if (declaredMatches.Count > 1)
             return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, declaredMatches,
                 SourcesFor(node, declaredMatches), "the declared signature matches several containers");
 
-        var cropMatches = ownerPositions.Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
+        var cropMatches = ownerPositions
+            .Where(candidate => SignatureConsistent(node, candidate) && EvidenceMatchesCandidateByCrop(descriptors, candidate))
+            .ToList();
         if (cropMatches.Count == 1) return AcceptPositionCandidate(res, cropMatches[0]);
         if (cropMatches.Count > 1)
             return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, cropMatches,
@@ -216,13 +224,47 @@ public sealed partial class ExamRecordMatcher
     private static bool HasVerifiedCrop(IReadOnlyList<EvidenceDescriptorInfo> descriptors) =>
         descriptors.Any(descriptor => descriptor.LocatorKind == "verified_crop");
 
+    private static bool SignatureConsistent(SubmittedNode node, BaseContainer candidate)
+    {
+        var section = candidate.PaperSection ?? candidate.OwnerQuestion?.PaperSection;
+        var number = candidate.PrintedNumber ?? candidate.OwnerQuestion?.PrintedNumber;
+        var path = candidate.PrintedPath ?? candidate.OwnerSubpart?.PrintedPath;
+        foreach (var source in new[] { node, node.Subpart, node.Question })
+        {
+            if (source is null) continue;
+            if (!FactAgrees(ExamRecordJson.FactString(source.Node, "paperSection"), section)) return false;
+            if (!FactAgrees(ExamRecordJson.FactString(source.Node, "printedNumber"), number)) return false;
+            if (!FactAgrees(ExamRecordJson.FactString(source.Node, "printedPath"), path)) return false;
+        }
+        return true;
+    }
+
+    private static bool FactAgrees(string? claim, string? candidate) =>
+        claim is null || (candidate is not null && string.Equals(claim.Trim(), candidate.Trim(), StringComparison.Ordinal));
+
     private bool EvidenceMatchesCandidate(IReadOnlyList<EvidenceDescriptorInfo> claim, BaseContainer candidate)
     {
-        var claimCrops = claim.Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
-        if (claimCrops.Count == 0) return true;
-        var candidateCrops = EvidenceDescriptorsOf(candidate).Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
-        if (candidateCrops.Count == 0) return true;
-        return claimCrops.Any(claimCrop => candidateCrops.Any(candidateCrop => SameCrop(claimCrop, candidateCrop)));
+        if (claim.Count == 0) return false;
+        var candidateDescriptors = EvidenceDescriptorsOf(candidate);
+        if (candidateDescriptors.Count == 0) return false;
+        return claim.All(claimDescriptor =>
+            candidateDescriptors.Any(candidateDescriptor => EvidenceConsistent(claimDescriptor, candidateDescriptor)));
+    }
+
+    private static bool EvidenceConsistent(EvidenceDescriptorInfo claim, EvidenceDescriptorInfo candidate)
+    {
+        if (!string.Equals(claim.PageId, candidate.PageId, StringComparison.OrdinalIgnoreCase)) return false;
+        if (claim.LocatorKind == "verified_crop" && candidate.LocatorKind == "verified_crop")
+            return SameCrop(claim, candidate);
+        if (claim.HasRegion && candidate.HasRegion) return RegionsOverlap(claim, candidate);
+        return true;
+    }
+
+    private static bool RegionsOverlap(EvidenceDescriptorInfo left, EvidenceDescriptorInfo right)
+    {
+        var overlapX = Math.Min(left.X + left.Width, right.X + right.Width) - Math.Max(left.X, right.X);
+        var overlapY = Math.Min(left.Y + left.Height, right.Y + right.Height) - Math.Max(left.Y, right.Y);
+        return overlapX > 0 && overlapY > 0;
     }
 
     private bool EvidenceMatchesCandidateByCrop(IReadOnlyList<EvidenceDescriptorInfo> claim, BaseContainer candidate)

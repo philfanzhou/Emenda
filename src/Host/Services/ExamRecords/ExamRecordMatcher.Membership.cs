@@ -126,12 +126,6 @@ public sealed partial class ExamRecordMatcher
                 }
                 memberIds.Add(memberStableId!);
             }
-            if (node.Kind == ExamRecordContainerKind.SharedMark && memberIds.Count < 2)
-            {
-                Fail(node, res, ExamRecordRejectionCode.SharedMarkNeverMergesPositions,
-                    "a shared mark applies to two or more response positions and never merges positions into one");
-                return;
-            }
             if (memberIds.Any(id => _freshBoundaryContainerIds.Contains(id)) && !HasFreshBoundaryCitation(node.Node))
             {
                 Fail(node, res, ExamRecordRejectionCode.StaleLineage,
