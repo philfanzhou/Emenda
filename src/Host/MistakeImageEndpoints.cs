@@ -61,7 +61,11 @@ public static class MistakeImageEndpoints
             if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
             async Task<byte[]> Parent(CancellationToken token) =>
                 await ReadLegacyStreamAsync(await oss.DownloadAsync(path).WaitAsync(token), token);
-            if (display == ImageVariants.Full) return File((await Parent(ct), MediaType(path)));
+            if (display == ImageVariants.Full)
+            {
+                if (await oss.GetObjectSizeAsync(path, ct) is > MaxLegacyBytes) return Error("image_unavailable", 503);
+                return new StreamedObjectResult(oss, path, MediaType(path), ct);
+            }
             return File((await ImageVariants.ReadOrCreateAsync(oss, path, display, Parent, ct), ImageVariants.ContentType));
         }
         catch (ExtractionException error) { return Error(error.Code, error.Status); }
