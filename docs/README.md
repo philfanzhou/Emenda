@@ -13,6 +13,7 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Private exam record synthetic examples](./design/ExamRecordsExamples.md)
 - [Private exam record identity, alignment, precedence and authority](./design/ExamRecordIdentity.md)
 - [Private exam record identity decision tables and expected matches](./design/ExamRecordIdentityExamples.md)
+- [Private exam record rule catalogue, coverage and score reconciliation](./design/ExamRecordRuleCatalogue.md)
 
 ## Authoritative product documentation
 

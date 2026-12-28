@@ -1,0 +1,710 @@
+using System.Text.Json.Nodes;
+
+namespace Emenda.Host.Services.Records;
+
+/// <summary>Separate aggregate for one score basis; recorded, direct, reconstructed and estimated values are never merged.</summary>
+public sealed record ExamRecordBasisTotal(
+    string Basis,
+    decimal Earned,
+    decimal? Maximum,
+    bool Complete,
+    int Groups,
+    bool IncludesDerivedResidual);
+
+/// <summary>
+/// Reconciliation of one score group. A shared mark is counted once; a derived residual reconciles a recorded
+/// control total without corroborating it independently and never adds the control total a second time.
+/// </summary>
+public sealed record ExamRecordGroupReconciliation(
+    string Id,
+    string? StableId,
+    string Basis,
+    decimal? DeclaredEarned,
+    decimal? DeclaredMaximum,
+    decimal? ComputedEarned,
+    decimal? ComputedMaximum,
+    bool CountsTowardQuestionTotal,
+    bool DerivedFromControlTotal,
+    bool IndependentCorroboration,
+    bool Complete,
+    IReadOnlyList<string> Members,
+    IReadOnlyList<string> ScoredPositions,
+    string Pointer);
+
+/// <summary>Question reconciliation with its separate score bases and official score.</summary>
+public sealed record ExamRecordQuestionReconciliation(
+    string Ref,
+    string? StableId,
+    string? Section,
+    decimal? Earned,
+    decimal? Maximum,
+    string OfficialBasis,
+    bool Complete,
+    bool Unscored,
+    bool HasScore,
+    IReadOnlyList<ExamRecordGroupReconciliation> Groups,
+    IReadOnlyList<ExamRecordBasisTotal> ByBasis);
+
+/// <summary>Section subtotal computed separately from all other sections and from the overall total.</summary>
+public sealed record ExamRecordSectionReconciliation(
+    string? Section,
+    decimal? Earned,
+    decimal? Maximum,
+    bool Complete,
+    bool Unscored,
+    int QuestionCount,
+    int EvaluatedQuestionCount);
+
+/// <summary>Overall total or section subtotal; Unscored is not zero and Complete is false for partial papers.</summary>
+public sealed record ExamRecordScoreSummary(
+    decimal? Earned,
+    decimal? Maximum,
+    bool Complete,
+    bool Unscored,
+    int QuestionCount,
+    int EvaluatedQuestionCount);
+
+/// <summary>Deterministic score reconciliation for a proposed snapshot.</summary>
+public sealed record ExamRecordReconciliation(
+    string ScoreStatus,
+    IReadOnlyList<ExamRecordQuestionReconciliation> Questions,
+    IReadOnlyList<ExamRecordSectionReconciliation> Sections,
+    ExamRecordScoreSummary Overall);
+
+internal static class ExamRecordScoreAnalyzer
+{
+    private const string BasisRecorded = "recorded";
+    private const string BasisDirect = "direct";
+    private const string BasisReconstructed = "reconstructed";
+    private const string BasisEstimated = "estimated";
+    private const string BasisUnknown = "unknown";
+
+    private static readonly string[] BasisOrder = [BasisRecorded, BasisDirect, BasisReconstructed];
+
+    internal static ExamRecordReconciliation Analyze(JsonObject document, List<ExamRecordRuleHit> hits, string prefix = "")
+    {
+        var scoreStatus = ExamRecordJson.FactString(document["source"]?["recordContext"]?["scoreStatus"]) ?? "unknown";
+        var questions = new List<ExamRecordQuestionReconciliation>();
+        if (ExamRecordJson.Arr(document["questions"]) is { } array)
+        {
+            for (var index = 0; index < array.Count; index++)
+            {
+                if (ExamRecordJson.Obj(array[index]) is not { } question)
+                    continue;
+                questions.Add(AnalyzeQuestion(
+                    question,
+                    ExamRecordJson.Pointer(prefix, "questions", index),
+                    scoreStatus,
+                    hits));
+            }
+        }
+
+        var sections = new List<ExamRecordSectionReconciliation>();
+        foreach (var group in questions.GroupBy(question => question.Section, StringComparer.Ordinal))
+        {
+            var summary = Summarize(group.ToList(), scoreStatus);
+            sections.Add(new ExamRecordSectionReconciliation(
+                group.Key,
+                summary.Earned,
+                summary.Maximum,
+                summary.Complete,
+                summary.Unscored,
+                summary.QuestionCount,
+                summary.EvaluatedQuestionCount));
+        }
+        sections.Sort((left, right) => string.CompareOrdinal(left.Section ?? "\uFFFF", right.Section ?? "\uFFFF"));
+        var overall = Summarize(questions, scoreStatus);
+        return new ExamRecordReconciliation(scoreStatus, questions, sections, overall);
+    }
+
+    private static ExamRecordScoreSummary Summarize(IReadOnlyList<ExamRecordQuestionReconciliation> questions, string scoreStatus)
+    {
+        var unscoredPaper = scoreStatus == "unscored";
+        var evaluated = questions.Where(question => question.Earned.HasValue && question.Maximum.HasValue && !question.Unscored).ToList();
+        if (unscoredPaper || evaluated.Count == 0)
+            return new ExamRecordScoreSummary(null, null, false, unscoredPaper && evaluated.Count == 0, questions.Count, evaluated.Count);
+        var earned = evaluated.Sum(question => question.Earned!.Value);
+        var maximum = evaluated.Sum(question => question.Maximum!.Value);
+        var complete = questions.Count > 0 && questions.All(question => !question.Unscored && question.Complete && question.Earned.HasValue && question.Maximum.HasValue);
+        return new ExamRecordScoreSummary(earned, maximum, complete, false, questions.Count, evaluated.Count);
+    }
+
+    private sealed class Position
+    {
+        internal required string Ref { get; init; }
+        internal string? StableId { get; init; }
+        internal required JsonObject Node { get; init; }
+        internal required string Pointer { get; init; }
+        internal required IReadOnlyList<MarkValue> Marks { get; init; }
+    }
+
+    private sealed record MarkValue(
+        decimal? Value,
+        decimal? Maximum,
+        string? Basis,
+        string Status,
+        string Pointer);
+
+    private sealed class SharedMark
+    {
+        internal required string Id { get; init; }
+        internal string? StableId { get; init; }
+        internal required JsonObject Node { get; init; }
+        internal required string Pointer { get; init; }
+        internal decimal? Value { get; init; }
+        internal decimal? Maximum { get; init; }
+        internal string? Basis { get; init; }
+        internal string Status { get; init; } = "unverified";
+        internal required IReadOnlyList<string> AppliesTo { get; init; }
+    }
+
+    private sealed class GroupState
+    {
+        internal required string Id { get; init; }
+        internal string? StableId { get; init; }
+        internal required JsonObject Node { get; init; }
+        internal required string Pointer { get; init; }
+        internal required IReadOnlyList<string> Members { get; init; }
+        internal string? Basis { get; init; }
+        internal decimal? DeclaredEarned { get; init; }
+        internal decimal? DeclaredMaximum { get; init; }
+        internal decimal? ComputedEarned { get; init; }
+        internal decimal? ComputedMaximum { get; init; }
+        internal required IReadOnlyList<string> MemberPositions { get; init; }
+        internal bool CountsTowardQuestionTotal { get; set; } = true;
+        internal bool DerivedFromControlTotal { get; init; }
+        internal bool IndependentCorroboration { get; init; } = true;
+        internal bool IsSynthetic { get; init; }
+
+        internal decimal? ChosenEarned => DeclaredEarned ?? ComputedEarned;
+        internal decimal? ChosenMaximum => DeclaredMaximum ?? ComputedMaximum;
+        internal bool Complete => ChosenEarned.HasValue && ChosenMaximum.HasValue;
+        internal string EffectiveBasis => string.IsNullOrWhiteSpace(Basis) ? BasisUnknown : Basis!;
+    }
+
+    private static ExamRecordQuestionReconciliation AnalyzeQuestion(
+        JsonObject question,
+        string questionPointer,
+        string scoreStatus,
+        List<ExamRecordRuleHit> hits)
+    {
+        var unscored = scoreStatus == "unscored";
+        var positions = ReadPositions(question, questionPointer);
+        var positionByRef = new Dictionary<string, Position>(StringComparer.Ordinal);
+        foreach (var position in positions)
+            positionByRef.TryAdd(position.Ref, position);
+        var sharedMarks = ReadSharedMarks(question, questionPointer);
+        var sharedById = new Dictionary<string, SharedMark>(StringComparer.Ordinal);
+        foreach (var mark in sharedMarks)
+            sharedById.TryAdd(mark.Id, mark);
+
+        var explicitGroups = ReadGroups(question, questionPointer, positionByRef, sharedById);
+        var groupStates = new List<GroupState>(explicitGroups);
+        var byBasisEntries = new List<(string Basis, decimal Earned, decimal? Maximum, bool Complete)>();
+
+        // Control totals reconcile their directly scored members and derive one residual group.
+        var controlGroups = explicitGroups.Where(group => group.Basis == BasisRecorded).ToList();
+        var explicitDirectBasis = explicitGroups.Any(group => group.Basis == BasisDirect);
+        foreach (var group in controlGroups)
+        {
+            var controlPositions = new HashSet<string>(group.MemberPositions, StringComparer.Ordinal);
+            if (group.DeclaredEarned is null || group.DeclaredMaximum is null)
+                continue; // score_incomplete already reported
+            if (controlPositions.Count == 0)
+            {
+                if (!SameValue(group.DeclaredEarned, group.ComputedEarned) || !SameValue(group.DeclaredMaximum, group.ComputedMaximum))
+                    hits.Add(MismatchHit(group, "recorded_control_member_sum"));
+                continue;
+            }
+
+            var directEarned = 0m;
+            var directMaximum = 0m;
+            var directKnown = false;
+            var directMaxComplete = true;
+            var directlyScored = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var positionRef in controlPositions)
+            {
+                if (!positionByRef.TryGetValue(positionRef, out var position))
+                    continue;
+                var directMarks = position.Marks.Where(mark => mark.Basis == BasisDirect).ToList();
+                if (directMarks.Count == 0)
+                    continue;
+                directKnown = true;
+                directlyScored.Add(positionRef);
+                foreach (var mark in directMarks)
+                {
+                    if (mark.Value is { } value)
+                        directEarned += value;
+                    if (mark.Maximum is { } maximum)
+                        directMaximum += maximum;
+                    else if (mark.Value.HasValue)
+                        directMaxComplete = false;
+                }
+            }
+            foreach (var shared in sharedMarks.Where(mark => mark.Basis == BasisDirect && mark.AppliesTo.Count > 0
+                         && mark.AppliesTo.All(controlPositions.Contains)))
+            {
+                directKnown = true;
+                foreach (var positionRef in shared.AppliesTo)
+                    directlyScored.Add(positionRef);
+                if (shared.Value is { } value)
+                    directEarned += value;
+                if (shared.Maximum is { } maximum)
+                    directMaximum += maximum;
+                else if (shared.Value.HasValue)
+                    directMaxComplete = false;
+            }
+
+            if (directKnown)
+            {
+                var residualPositions = controlPositions.Where(positionRef => !directlyScored.Contains(positionRef))
+                    .OrderBy(positionRef => positionRef, StringComparer.Ordinal).ToList();
+                if (residualPositions.Count > 0 && directMaxComplete)
+                {
+                    var residualEarned = group.DeclaredEarned.Value - directEarned;
+                    var residualMaximum = group.DeclaredMaximum.Value - directMaximum;
+                    if (residualEarned >= 0 && residualMaximum >= 0)
+                    {
+                        if (!explicitDirectBasis)
+                            byBasisEntries.Add((BasisDirect, directEarned, directMaximum, true));
+                        var residualMembers = residualPositions.Select(positionRef => positionByRef[positionRef]).ToList();
+                        groupStates.Add(new GroupState
+                        {
+                            Id = group.Id + ".residual",
+                            StableId = null,
+                            Node = group.Node,
+                            Pointer = group.Pointer + "/residual",
+                            Members = residualPositions,
+                            Basis = BasisReconstructed,
+                            DeclaredEarned = residualEarned,
+                            DeclaredMaximum = residualMaximum,
+                            ComputedEarned = residualEarned,
+                            ComputedMaximum = residualMaximum,
+                            MemberPositions = residualPositions,
+                            CountsTowardQuestionTotal = false,
+                            DerivedFromControlTotal = true,
+                            IndependentCorroboration = false,
+                            IsSynthetic = true,
+                        });
+                        byBasisEntries.Add((BasisReconstructed, residualEarned, residualMaximum, true));
+                        continue;
+                    }
+                }
+                var directMatches = directMaxComplete && directEarned == group.DeclaredEarned.Value && directMaximum == group.DeclaredMaximum.Value;
+                if (!directMatches)
+                    hits.Add(MismatchHit(group, residualPositions.Count == 0 ? "recorded_control_direct_sum" : "recorded_control_residual_negative"));
+                else if (residualPositions.Count > 0 && !explicitDirectBasis)
+                    byBasisEntries.Add((BasisDirect, directEarned, directMaximum, true));
+                continue;
+            }
+
+            if (!SameValue(group.DeclaredEarned, group.ComputedEarned) || !SameValue(group.DeclaredMaximum, group.ComputedMaximum))
+                hits.Add(MismatchHit(group, "recorded_control_member_sum"));
+        }
+
+        // A recorded control total must not be reused as the value and membership of another group.
+        foreach (var candidate in explicitGroups.Where(group => group.Basis != BasisRecorded))
+        {
+            if (candidate.DeclaredEarned is null || candidate.DeclaredMaximum is null)
+                continue;
+            foreach (var control in controlGroups)
+            {
+                if (control.DeclaredEarned is null || control.DeclaredMaximum is null)
+                    continue;
+                if (candidate.DeclaredEarned == control.DeclaredEarned && candidate.DeclaredMaximum == control.DeclaredMaximum
+                    && candidate.MemberPositions.Count > 0
+                    && candidate.MemberPositions.ToHashSet(StringComparer.Ordinal).SetEquals(control.MemberPositions))
+                {
+                    hits.Add(new ExamRecordRuleHit(
+                        ExamRecordRuleCodes.ControlScoreReuse,
+                        candidate.Pointer,
+                        Location(candidate.StableId ?? candidate.Id, "basis"),
+                        new Dictionary<string, object?>
+                        {
+                            ["groupId"] = candidate.Id,
+                            ["controlGroupId"] = control.Id,
+                            ["earned"] = control.DeclaredEarned,
+                            ["maximum"] = control.DeclaredMaximum,
+                        }));
+                }
+            }
+        }
+
+        if (explicitGroups.Count == 0 && !unscored)
+        {
+            var markMembers = new List<string>();
+            var markPositions = new List<string>();
+            var earned = 0m;
+            var maximum = 0m;
+            var anyValue = false;
+            var maxComplete = true;
+            foreach (var position in positions)
+            {
+                if (position.Marks.Count == 0)
+                    continue;
+                markMembers.Add(position.Ref);
+                markPositions.Add(position.Ref);
+                foreach (var mark in position.Marks)
+                {
+                    if (mark.Value is { } value)
+                    {
+                        earned += value;
+                        anyValue = true;
+                    }
+                    if (mark.Maximum is { } top)
+                        maximum += top;
+                    else if (mark.Value.HasValue)
+                        maxComplete = false;
+                }
+            }
+            foreach (var shared in sharedMarks)
+            {
+                markMembers.Add(shared.Id);
+                foreach (var positionRef in shared.AppliesTo)
+                    markPositions.Add(positionRef);
+                if (shared.Value is { } value)
+                {
+                    earned += value;
+                    anyValue = true;
+                }
+                if (shared.Maximum is { } top)
+                    maximum += top;
+                else if (shared.Value.HasValue)
+                    maxComplete = false;
+            }
+            if (markMembers.Count > 0 && anyValue)
+            {
+                groupStates.Add(new GroupState
+                {
+                    Id = "(marks)",
+                    Node = question,
+                    Pointer = questionPointer,
+                    Members = markMembers,
+                    Basis = BasisReconstructed,
+                    ComputedEarned = earned,
+                    ComputedMaximum = maxComplete ? maximum : null,
+                    MemberPositions = markPositions.Distinct(StringComparer.Ordinal).ToList(),
+                    IsSynthetic = true,
+                });
+            }
+        }
+
+        // Official question total: recorded, direct and reconstructed groups count once by disjoint membership;
+        // estimated and unknown bases never become the official score, and derived residuals are informational.
+        var counted = new List<GroupState>();
+        var coveredPositions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var basis in BasisOrder)
+        {
+            foreach (var group in groupStates.Where(group => !group.IsSynthetic && group.EffectiveBasis == basis && group.CountsTowardQuestionTotal))
+            {
+                if (group.MemberPositions.Count > 0 && group.MemberPositions.Any(coveredPositions.Contains))
+                {
+                    group.CountsTowardQuestionTotal = false;
+                    continue;
+                }
+                counted.Add(group);
+                foreach (var positionRef in group.MemberPositions)
+                    coveredPositions.Add(positionRef);
+            }
+        }
+        // Implicit mark groups (when no explicit groups exist) are reconstructed and countable once.
+        foreach (var group in groupStates.Where(group => group.IsSynthetic && !group.DerivedFromControlTotal && group.EffectiveBasis == BasisReconstructed))
+        {
+            if (group.MemberPositions.Count > 0 && group.MemberPositions.Any(coveredPositions.Contains))
+            {
+                group.CountsTowardQuestionTotal = false;
+                continue;
+            }
+            counted.Add(group);
+            foreach (var positionRef in group.MemberPositions)
+                coveredPositions.Add(positionRef);
+        }
+        // Explicit groups not reached by the basis pass (estimated/unknown) never count toward the official total.
+        foreach (var group in groupStates.Where(group => !group.IsSynthetic && !counted.Contains(group)))
+            group.CountsTowardQuestionTotal = false;
+        foreach (var group in groupStates.Where(group => group.DerivedFromControlTotal))
+            group.CountsTowardQuestionTotal = false;
+        foreach (var group in groupStates.Where(group => group.IsSynthetic && !group.DerivedFromControlTotal && !counted.Contains(group)))
+            group.CountsTowardQuestionTotal = false;
+
+        foreach (var group in explicitGroups)
+        {
+            if (group.EffectiveBasis == BasisRecorded)
+                continue;
+            if (group.EffectiveBasis == BasisUnknown)
+                continue;
+            if (group.EffectiveBasis == BasisEstimated)
+                continue;
+            if (!MismatchReported(hits, group.Pointer) && (!SameValue(group.DeclaredEarned, group.ComputedEarned) || !SameValue(group.DeclaredMaximum, group.ComputedMaximum)))
+                hits.Add(MismatchHit(group, "member_sum"));
+        }
+
+        // By-basis totals keep every basis separate.
+        foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal))
+        {
+            if (group.ChosenEarned is { } earned && group.ChosenMaximum is { } maximum)
+                byBasisEntries.Add((group.EffectiveBasis, earned, maximum, true));
+            else if (group.ChosenEarned is { } earnedOnly)
+                byBasisEntries.Add((group.EffectiveBasis, earnedOnly, null, false));
+        }
+        var byBasis = byBasisEntries
+            .GroupBy(entry => entry.Basis, StringComparer.Ordinal)
+            .OrderBy(group => BasisRank(group.Key))
+            .Select(group => new ExamRecordBasisTotal(
+                group.Key,
+                group.Sum(entry => entry.Earned),
+                group.All(entry => entry.Maximum.HasValue) ? group.Sum(entry => entry.Maximum!.Value) : null,
+                group.All(entry => entry.Complete),
+                group.Count(),
+                group.Any(entry => entry.Basis == BasisReconstructed && entry.Complete) && groupStates.Any(state => state.DerivedFromControlTotal && state.EffectiveBasis == group.Key)))
+            .ToList();
+
+        decimal? officialEarned = null;
+        decimal? officialMaximum = null;
+        var officialBasis = "none";
+        var complete = false;
+        var hasScore = false;
+        if (!unscored && counted.Count > 0)
+        {
+            var groupsWithValues = counted.Where(group => group.ChosenEarned.HasValue).ToList();
+            if (groupsWithValues.Count > 0)
+            {
+                var allEarned = groupsWithValues.All(group => group.ChosenEarned.HasValue);
+                var allMaximum = counted.All(group => group.ChosenMaximum.HasValue);
+                if (allEarned)
+                    officialEarned = groupsWithValues.Sum(group => group.ChosenEarned!.Value);
+                if (allMaximum)
+                    officialMaximum = counted.Sum(group => group.ChosenMaximum!.Value);
+                hasScore = officialEarned.HasValue;
+                complete = officialEarned.HasValue && officialMaximum.HasValue;
+                officialBasis = counted.Select(group => group.EffectiveBasis).Distinct(StringComparer.Ordinal).Count() == 1
+                    ? counted[0].EffectiveBasis
+                    : "mixed";
+            }
+        }
+        else if (unscored)
+        {
+            officialBasis = "unscored";
+        }
+
+        var groups = groupStates.Select(group => new ExamRecordGroupReconciliation(
+            group.Id,
+            group.StableId,
+            group.EffectiveBasis,
+            group.DeclaredEarned,
+            group.DeclaredMaximum,
+            group.ComputedEarned,
+            group.ComputedMaximum,
+            group.CountsTowardQuestionTotal,
+            group.DerivedFromControlTotal,
+            group.DerivedFromControlTotal ? false : group.IndependentCorroboration,
+            group.Complete,
+            group.Members,
+            group.MemberPositions,
+            group.Pointer)).ToList();
+
+        var section = ExamRecordJson.FactString(question["paperSection"]);
+        return new ExamRecordQuestionReconciliation(
+            ExamRecordJson.Str(question["ref"]) ?? "",
+            ExamRecordJson.Str(question["stableId"]),
+            section,
+            officialEarned,
+            officialMaximum,
+            officialBasis,
+            complete,
+            unscored,
+            hasScore,
+            groups,
+            byBasis);
+    }
+
+    private static int BasisRank(string basis) => basis switch
+    {
+        BasisRecorded => 0,
+        BasisDirect => 1,
+        BasisReconstructed => 2,
+        BasisEstimated => 3,
+        BasisUnknown => 4,
+        _ => 5,
+    };
+
+    private static bool MismatchReported(List<ExamRecordRuleHit> hits, string pointer) =>
+        hits.Any(hit => hit.Code == ExamRecordRuleCodes.ScoreMismatch && hit.Pointer == pointer);
+
+    private static ExamRecordRuleHit MismatchHit(GroupState group, string reason) =>
+        new(
+            ExamRecordRuleCodes.ScoreMismatch,
+            group.Pointer,
+            Location(group.StableId ?? group.Id, "earned"),
+            new Dictionary<string, object?>
+            {
+                ["groupId"] = group.Id,
+                ["reason"] = reason,
+                ["declaredEarned"] = group.DeclaredEarned,
+                ["declaredMaximum"] = group.DeclaredMaximum,
+                ["computedEarned"] = group.ComputedEarned,
+                ["computedMaximum"] = group.ComputedMaximum,
+            });
+
+    private static bool SameValue(decimal? left, decimal? right) => left.HasValue && right.HasValue && left.Value == right.Value;
+
+    private static ExamRecordFindingLocation Location(string? container, string? field) => new(Container: container, Field: field);
+
+    private static List<Position> ReadPositions(JsonObject question, string questionPointer)
+    {
+        var positions = new List<Position>();
+        AddPositions(question["responsePositions"], ExamRecordJson.Pointer(questionPointer, "responsePositions"), positions);
+        if (ExamRecordJson.Arr(question["subparts"]) is { } subparts)
+        {
+            for (var index = 0; index < subparts.Count; index++)
+            {
+                if (ExamRecordJson.Obj(subparts[index]) is not { } subpart)
+                    continue;
+                AddPositions(
+                    subpart["responsePositions"],
+                    ExamRecordJson.Pointer(questionPointer, "subparts", index, "responsePositions"),
+                    positions);
+            }
+        }
+        return positions;
+    }
+
+    private static void AddPositions(JsonNode? node, string pointer, List<Position> positions)
+    {
+        if (ExamRecordJson.Arr(node) is not { } array)
+            return;
+        for (var index = 0; index < array.Count; index++)
+        {
+            if (ExamRecordJson.Obj(array[index]) is not { } position)
+                continue;
+            var positionPointer = ExamRecordJson.Pointer(pointer, index);
+            positions.Add(new Position
+            {
+                Ref = ExamRecordJson.Str(position["ref"]) ?? "",
+                StableId = ExamRecordJson.Str(position["stableId"]),
+                Node = position,
+                Pointer = positionPointer,
+                Marks = ReadMarks(position, positionPointer, "originalMarking"),
+            });
+        }
+    }
+
+    private static List<MarkValue> ReadMarks(JsonObject container, string containerPointer, string field)
+    {
+        var marks = new List<MarkValue>();
+        if (ExamRecordJson.Arr(container[field]) is not { } array)
+            return marks;
+        for (var index = 0; index < array.Count; index++)
+        {
+            if (ExamRecordJson.Obj(array[index]) is not { } mark)
+                continue;
+            var pointer = ExamRecordJson.Pointer(containerPointer, field, index);
+            marks.Add(new MarkValue(
+                ExamRecordJson.FactNumber(mark["value"]),
+                ExamRecordJson.FactNumber(mark["maximum"]),
+                ExamRecordJson.FactBasis(mark["basis"]),
+                ExamRecordJson.FactStatus(mark["value"]) ?? "unverified",
+                pointer));
+        }
+        return marks;
+    }
+
+    private static List<SharedMark> ReadSharedMarks(JsonObject question, string questionPointer)
+    {
+        var marks = new List<SharedMark>();
+        if (ExamRecordJson.Arr(question["sharedMarks"]) is not { } array)
+            return marks;
+        for (var index = 0; index < array.Count; index++)
+        {
+            if (ExamRecordJson.Obj(array[index]) is not { } mark)
+                continue;
+            var applies = ExamRecordJson.Arr(mark["appliesTo"])?.Select(item => ExamRecordJson.Str(item) ?? "").Where(item => item.Length > 0).ToList()
+                ?? new List<string>();
+            marks.Add(new SharedMark
+            {
+                Id = ExamRecordJson.Str(mark["id"]) ?? "",
+                StableId = ExamRecordJson.Str(mark["stableId"]),
+                Node = mark,
+                Pointer = ExamRecordJson.Pointer(questionPointer, "sharedMarks", index),
+                Value = ExamRecordJson.FactNumber(mark["value"]),
+                Maximum = ExamRecordJson.FactNumber(mark["maximum"]),
+                Basis = ExamRecordJson.FactBasis(mark["basis"]),
+                Status = ExamRecordJson.FactStatus(mark["value"]) ?? "unverified",
+                AppliesTo = applies,
+            });
+        }
+        return marks;
+    }
+
+    private static List<GroupState> ReadGroups(
+        JsonObject question,
+        string questionPointer,
+        IReadOnlyDictionary<string, Position> positions,
+        IReadOnlyDictionary<string, SharedMark> sharedMarks)
+    {
+        var groups = new List<GroupState>();
+        if (ExamRecordJson.Arr(question["scoreGroups"]) is not { } array)
+            return groups;
+        for (var index = 0; index < array.Count; index++)
+        {
+            if (ExamRecordJson.Obj(array[index]) is not { } group)
+                continue;
+            var pointer = ExamRecordJson.Pointer(questionPointer, "scoreGroups", index);
+            var members = ExamRecordJson.Arr(group["members"])?.Select(item => ExamRecordJson.Str(item) ?? "").Where(item => item.Length > 0).ToList()
+                ?? new List<string>();
+            var memberPositions = new List<string>();
+            var computedEarned = 0m;
+            var computedMaximum = 0m;
+            var anyKnown = false;
+            var maxComplete = true;
+            foreach (var member in members)
+            {
+                if (positions.TryGetValue(member, out var position))
+                {
+                    memberPositions.Add(member);
+                    foreach (var mark in position.Marks)
+                    {
+                        if (mark.Value is { } value)
+                        {
+                            computedEarned += value;
+                            anyKnown = true;
+                        }
+                        if (mark.Maximum is { } maximum)
+                            computedMaximum += maximum;
+                        else if (mark.Value.HasValue)
+                            maxComplete = false;
+                    }
+                }
+                else if (sharedMarks.TryGetValue(member, out var shared))
+                {
+                    foreach (var positionRef in shared.AppliesTo)
+                        memberPositions.Add(positionRef);
+                    if (shared.Value is { } value)
+                    {
+                        computedEarned += value;
+                        anyKnown = true;
+                    }
+                    if (shared.Maximum is { } maximum)
+                        computedMaximum += maximum;
+                    else if (shared.Value.HasValue)
+                        maxComplete = false;
+                }
+            }
+            groups.Add(new GroupState
+            {
+                Id = ExamRecordJson.Str(group["id"]) ?? "",
+                StableId = ExamRecordJson.Str(group["stableId"]),
+                Node = group,
+                Pointer = pointer,
+                Members = members,
+                Basis = ExamRecordJson.FactBasis(group["basis"]),
+                DeclaredEarned = ExamRecordJson.FactNumber(group["earned"]),
+                DeclaredMaximum = ExamRecordJson.FactNumber(group["maximum"]),
+                ComputedEarned = anyKnown ? computedEarned : null,
+                ComputedMaximum = anyKnown && maxComplete ? computedMaximum : null,
+                MemberPositions = memberPositions.Distinct(StringComparer.Ordinal).ToList(),
+            });
+        }
+        return groups;
+    }
+}
