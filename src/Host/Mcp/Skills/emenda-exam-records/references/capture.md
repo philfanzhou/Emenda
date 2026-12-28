@@ -18,6 +18,32 @@ Inspect authorized originals with `emenda_get_exam_page` when available. Capture
 
 A submitted fact has `value`, `origin`, `evidence` (descriptor IDs) and optional `note`. Use `transcription`, `derivation` or `review` as supported. A permitted `correction` also needs `supersedes` with exact prior JSON Pointer path and evidence. Corrections preserve unrelated facts. Never supply status, recordedBy, recordedAt, coverage, externalLinks or human confirmation. Leave disputed alignment pending. Do not change marks, score membership or lineage in the blocked scope. Use fresh verified evidence before proposing a split or merge.
 
+## Example delta
+
+This synthetic one-page example shows the `delta` alone. Replace the three placeholders with the same baseline page's `pageId`, `sourceVersion` and `digest`. The answer and identifiers below are examples, never defaults. For a new question identify the printed `paperSection` and `printedNumber`. Supply `printedPath` on each subpart and `printedLabel` on each position when observed. If anchors are missing or the match is disputed, do not invent them. Leave the affected scope pending and inspect the findings. Match returned containers by reference and stable identity. Question and subpart array order cannot identify a container.
+
+```json
+{
+  "evidence": [{
+    "id": "ev", "pageId": "<pageId>", "sourceVersion": "<sourceVersion>",
+    "sourceDigest": "<digest>", "locator": { "kind": "page" }
+  }],
+  "questions": [{
+    "ref": "q1",
+    "paperSection": { "value": "A", "origin": "transcription", "evidence": ["ev"] },
+    "printedNumber": { "value": "1", "origin": "transcription", "evidence": ["ev"] },
+    "responsePositions": [{
+      "ref": "p1",
+      "printedLabel": { "value": "a", "origin": "transcription", "evidence": ["ev"] },
+      "response": {
+        "state": { "value": "answered", "origin": "transcription", "evidence": ["ev"] },
+        "finalAnswer": { "value": "3 m", "origin": "transcription", "evidence": ["ev"] }
+      }
+    }]
+  }]
+}
+```
+
 ## New boundaries and marking
 
 Use fresh verified crops for marks or scoring membership on newly created boundaries. If the originals provide only page-level evidence, capture the observed positions first. Read back their exact identities and check that the boundaries are resolved. Only then propose clearly attributable marks against existing positions with evidence. Never invent a crop, transfer predecessor scores or replay a rejected mark without satisfying its evidence requirement. Leave any unmet requirement pending.
@@ -34,6 +60,6 @@ For a staged record save, serialize the complete delta once in UTF-8. Keep the s
 2. `part` with zero-based part index, unpadded Base64URL data and the part sha256. Use the negotiated part size up to 24,576 bytes.
 3. `commit` with the whole delta sha256. Only a committed outcome counts. Check requestKey, requestDigest, revision, changed, savedScope, outcomes, reconciliation and remainingGaps. Compare the committed revision with the intended range.
 
-After a lost reply, use `receipt` on that save tool with the same identifiers and staged whole digest, or retry the exact original request. Pending is not success. Never retry an ambiguous outcome under a different key. A new actor uses a fresh authorized read to find remaining work and a fresh key for that work. A record receipt covers only the submitted scope. Read the record again for full coverage.
+After a lost reply, preserve the original outer `requestId` and inner `requestKey` for both receipt lookup and exact replay. Use `receipt` on that save tool with those identifiers and the staged whole digest if applicable, or retry the exact original request. Pending is not success. Never retry an ambiguous outcome under a different key. A new actor uses a fresh authorized read to find remaining work and a fresh key for that work. A record receipt covers only the submitted scope. Read the record again for full coverage.
 
 Never submit an empty candidate batch. A candidate carrying a recordReference requires both candidate submission and record save grants. Linking never confirms a candidate or confers private read. Record evidence is separate from report publication and official scores.

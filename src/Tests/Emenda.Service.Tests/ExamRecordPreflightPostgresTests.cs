@@ -10,6 +10,28 @@ namespace Emenda.Service.Tests;
 
 public sealed class ExamRecordPreflightPostgresTests
 {
+    [Fact]
+    public async Task SharedGuideDeltaPassesPreflightUsingOnlyCurrentPageMetadata()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var (handler, call, _, baseline, _) = await PrepareAsync(db);
+        var guide = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,
+            "Mcp", "Skills", "emenda-exam-records", "references", "capture.md"));
+        var page = Assert.Single(baseline.Pages);
+        var example = guide.Split("```json")[1].Split("```")[0]
+            .Replace("<pageId>", page.PageId.ToString("D"))
+            .Replace("<sourceVersion>", page.SourceVersion)
+            .Replace("<digest>", page.Digest);
+        var delta = JsonNode.Parse(example);
+        var result = (JsonObject)await handler.ExecuteAsync(call, JsonSerializer.SerializeToElement(new
+        {
+            expectedRevision = 0, formatVersion = 1, baselineDigest = baseline.Digest, delta
+        }), default);
+        Assert.True(result.ContainsKey("normalizedChanges"), result.ToJsonString());
+        Assert.Equal(1, result["coverage"]!["answerAreas"]!["covered"]!.GetValue<int>());
+    }
+
     internal static async Task<(ExamRecordHandler Handler, ExamDelegation Call, ConfigurationManager Config,
         ExamRecordBaseline Baseline, JsonObject Delta)> PrepareAsync(MistakeDbContext db)
     {
