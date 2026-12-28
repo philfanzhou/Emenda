@@ -27,6 +27,7 @@
   <ItemGroup>
     <None Include="Fixtures\structadoc-layout-v0.1.13-openapi.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\script\verification\legacy-image-evidence.sql" Link="Fixtures\legacy-image-evidence.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\docs\design\ExamRecordIdentityExamples.md" Link="Fixtures\ExamRecordIdentityExamples.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
