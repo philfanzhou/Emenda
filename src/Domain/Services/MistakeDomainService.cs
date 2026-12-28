@@ -105,11 +105,8 @@ public class MistakeDomainService : IMistakeDomainService
 
     public async Task<bool> DeleteMistakeItemAsync(Guid id)
     {
-        var item = await _items.GetByIdAsync(id);
-        if (item == null) return false;
-
+        if (!await _items.DeleteAsync(id)) return false;
         await _logs.RemoveByMistakeItemIdAsync(id);
-        await _items.DeleteAsync(id);
         await _unitOfWork.SaveChangesAsync();
 
         return true;
