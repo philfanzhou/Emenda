@@ -144,7 +144,7 @@ The five existing exam packages and the optional private record guide target con
 | [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
 | [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472` |
 | [emenda-mistake-review](../../src/Host/Mcp/Skills/emenda-mistake-review/SKILL.md) | `emenda_get_exam_review` | `d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024` |
-| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `730481900c94a1e5fe2cd90b82334917635ccbfb559ec402c52726fe371b0535` |
+| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `cd6f64e91f1da98cb7d2bac7d3fad80fadde5baa3fd4c9c6a0cd2c18fbaec9d8` |
 
 The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package is omitted independently. The legacy analysis context reports the availability of its original set, without disclosing whether private guidance is present. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
 

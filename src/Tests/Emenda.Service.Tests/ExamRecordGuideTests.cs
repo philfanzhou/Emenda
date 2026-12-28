@@ -13,7 +13,7 @@ public sealed class ExamRecordGuideTests
     // Mirror the reviewed gateway policy independently of the provider declaration.
     private const string Name = "emenda-exam-records";
     private const string Version = "1.0.0";
-    private const string Digest = "730481900c94a1e5fe2cd90b82334917635ccbfb559ec402c52726fe371b0535";
+    private const string Digest = "cd6f64e91f1da98cb7d2bac7d3fad80fadde5baa3fd4c9c6a0cd2c18fbaec9d8";
     private const string Root = "skill://emenda/" + Name + "/";
 
     private static byte[] Local(string path) =>

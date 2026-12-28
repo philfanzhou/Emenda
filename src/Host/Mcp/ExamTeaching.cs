@@ -8,7 +8,7 @@ internal sealed class ExamTeaching
     internal sealed record Release(string Name, string Digest, string[] Required, string PackageVersion = Version);
 
     internal static readonly Release RecordGuide = new("emenda-exam-records",
-        "730481900c94a1e5fe2cd90b82334917635ccbfb559ec402c52726fe371b0535", ["emenda_get_exam_record"]);
+        "cd6f64e91f1da98cb7d2bac7d3fad80fadde5baa3fd4c9c6a0cd2c18fbaec9d8", ["emenda_get_exam_record"]);
 
     private static readonly TeachingBundle RecordPackage = TeachingBundle.LoadEmbedded(RecordGuide);
     internal static Release? AvailableGuide => RecordPackage.Available ? RecordGuide : null;

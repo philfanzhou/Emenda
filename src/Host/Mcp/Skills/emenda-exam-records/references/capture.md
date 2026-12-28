@@ -12,7 +12,7 @@ Use the active Ruoyu connection. Calls carry an authorized `examId`, a UUID `req
 
 Inspect authorized originals with `emenda_get_exam_page` when available. Capture only inspected facts, plus known missing containers and precise reasons for gaps. Never require a guessed answer, fabricated time, per-question confirmation or guessed help. Separate an actual new attempt from a reanalysis. The schema describes the saved snapshot. Send only the following changes.
 
-- `recordContext` with evidenced activity facts. Leave unknowns omitted. An exam date is neither duration nor the time spent studying. Absence of help evidence does not mean independent completion.
+- `recordContext` belongs to trusted activity sources. Read those facts when permitted. Omit this block from agent submissions. An exam date supplies no duration. Absence of help evidence does not mean independent completion.
 - `evidence` with local id, pageId, sourceVersion, sourceDigest, locator and optional note. Copy the authorized page version and digest. Distinguish a page or approximate coarse_region from a service-verified crop. Never supply inline images or arbitrary URLs.
 - `questions` with local refs and optional subparts, responsePositions, marks, groups and observations. One position represents one required answer. Preserve case, signs, units, working and uncertainty. For existing positions use the pinned base identity. Never invent stable IDs or reuse retired ones.
 
