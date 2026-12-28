@@ -78,7 +78,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
         if (await ImageVariants.TryReadAsync(storage, row.ObjectKey, size, ct) is { } cached) return cached;
         await using var original = await storage.OpenReadAsync(row.ObjectKey, ct)
             ?? throw new IOException("Invalid private image length.");
-        var bytes = await ImageBytes.ReadAsync(original, Array.MaxLength, ct)
+        var bytes = await ImageBytes.ReadAsync(original, MistakeImageEndpoints.MaxLegacyBytes, ct)
             ?? throw new IOException("Invalid private image length.");
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != row.Sha256)
             throw new InvalidDataException("Managed legacy image digest mismatch.");
@@ -120,7 +120,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
                 {
                     await using var old = await storage.OpenReadAsync(row.ObjectKey, ct)
                         ?? throw new IOException("Invalid private image length.");
-                    original = await ImageBytes.ReadAsync(old, Array.MaxLength, ct)
+                    original = await ImageBytes.ReadAsync(old, MistakeImageEndpoints.MaxLegacyBytes, ct)
                         ?? throw new IOException("Invalid private image length.");
                 }
                 if (Convert.ToHexStringLower(SHA256.HashData(original)) != row.Sha256)
