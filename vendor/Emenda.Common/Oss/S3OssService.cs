@@ -161,14 +161,32 @@ public partial class S3OssService : IImageObjectStore, IStreamingObjectReader, I
 
     public async Task<Stream?> OpenReadAsync(string objectPath, CancellationToken ct = default)
     {
+        AmazonS3Client client;
+        try { client = await MetadataClientAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (AmazonS3Exception error) { throw new IOException("S3 object download failed.", error); }
         try
         {
-            var client = await MetadataClientAsync(ct);
             var response = await client.GetObjectAsync(new GetObjectRequest { BucketName = _bucketName, Key = objectPath }, ct);
             return new S3ResponseStream(response);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.NotFound) { return null; }
+        catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.NotFound)
+        {
+            if (string.Equals(error.ErrorCode, "NoSuchKey", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.IsNullOrEmpty(error.ErrorCode) &&
+                !string.Equals(error.ErrorCode, "NotFound", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("S3 object download failed.", error);
+            // A generic 404 can also mean the bucket disappeared. Confirm the bucket still exists
+            // before treating the key as genuinely missing.
+            try
+            {
+                await client.GetBucketLocationAsync(new GetBucketLocationRequest { BucketName = _bucketName }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception probe) { throw new IOException("S3 object download failed.", probe); }
+            return null;
+        }
         catch (AmazonS3Exception error) { throw new IOException("S3 object download failed.", error); }
     }
 
@@ -271,19 +289,22 @@ public partial class S3OssService : IImageObjectStore, IStreamingObjectReader, I
         {
             _prefixValidator?.ValidateWritePath(objectPath);
 
-            // Delete the original and its display variants in one request. A concurrent variant
-            // writer re-checks the parent after upload, so it cannot leave an orphan behind.
-            var paths = ThumbnailHelper.IsThumbnailPath(objectPath)
-                ? [objectPath]
-                : ThumbnailHelper.GetAllThumbnailPaths(objectPath).Prepend(objectPath).ToArray();
+            // Delete the parent before its display variants: a concurrent variant writer uploads a
+            // variant and then re-checks the parent, so removing the parent first means either this
+            // sweep sees the variant or the writer sees the missing parent. S3 gives no ordering
+            // within one DeleteObjects request, so the parent is deleted on its own first.
             var client = await MetadataClientAsync(ct);
+            await client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = _bucketName, Key = objectPath }, ct);
+            if (ThumbnailHelper.IsThumbnailPath(objectPath)) return true;
+            var variants = ThumbnailHelper.GetAllThumbnailPaths(objectPath);
+            if (variants.Count == 0) return true;
             var response = await client.DeleteObjectsAsync(new DeleteObjectsRequest
             {
                 BucketName = _bucketName,
-                Objects = paths.Select(key => new KeyVersion { Key = key }).ToList(),
+                Objects = variants.Select(key => new KeyVersion { Key = key }).ToList(),
                 Quiet = true
             }, ct);
-            return response.DeleteErrors is not { Count: > 0 } errors || errors.All(error => error.Key != objectPath);
+            return response.DeleteErrors is not { Count: > 0 };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch

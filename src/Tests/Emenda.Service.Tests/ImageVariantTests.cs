@@ -266,6 +266,38 @@ public sealed class ImageVariantTests
     }
 
     [Fact]
+    public async Task ConcurrentFlightsAreBoundedAcrossDistinctParents()
+    {
+        using var image = RasterFixture.Create(200, 120);
+        var bytes = image.ToByteArray(MagickFormat.Png);
+        var expected = ImageVariants.Render(bytes);
+        var store = new ResolvingStore("", identity: true);
+        var limit = ImageVariants.MaxConcurrentFlights;
+        var total = limit * 4;
+        for (var index = 0; index < total; index++)
+            store.Objects[$"mistakes/legacy/parent-{index}.png"] = bytes;
+        var entered = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, total)
+            .Select(index => ImageVariants.ReadOrCreateAsync(store, $"mistakes/legacy/parent-{index}.png", "thumbnail",
+                async _ =>
+                {
+                    Interlocked.Increment(ref entered);
+                    await release.Task;
+                    return bytes;
+                }))
+            .ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (Volatile.Read(ref entered) < limit) await Task.Delay(10, timeout.Token);
+        await Task.Delay(50);
+        Assert.Equal(limit, Volatile.Read(ref entered));
+        release.SetResult();
+        var results = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.All(results, result => Assert.Equal(expected["thumbnail"], result));
+        Assert.Equal(total, Volatile.Read(ref entered));
+    }
+
+    [Fact]
     public async Task SharedOriginalVariantsRenderOncePerParent()
     {
         using var image = RasterFixture.Create(500, 300);
@@ -332,7 +364,7 @@ public sealed class ImageVariantTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
-    private sealed class ResolvingStore(string readKey) : IOssService, IOssPathResolver
+    private sealed class ResolvingStore(string readKey, bool identity = false) : IOssService, IOssPathResolver
     {
         public Dictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
         public string ReadKey { get; } = readKey;
@@ -348,13 +380,13 @@ public sealed class ImageVariantTests
         public Task<string> ResolveReadKeyAsync(string handle, CancellationToken ct = default)
         {
             Interlocked.Increment(ref ResolveReadCalls);
-            return Task.FromResult(ReadKey);
+            return Task.FromResult(identity ? handle : ReadKey);
         }
 
         public Task<string> ResolveWriteKeyAsync(string handle, CancellationToken ct = default)
         {
             Interlocked.Increment(ref ResolveWriteCalls);
-            return Task.FromResult(WriteKey);
+            return Task.FromResult(identity ? handle : WriteKey);
         }
 
         public Task<Stream?> OpenReadResolvedAsync(string key, CancellationToken ct = default)

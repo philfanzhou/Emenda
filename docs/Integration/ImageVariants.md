@@ -41,7 +41,7 @@ Portal 负责浏览器访问入口和学生、教师的权限检查。旧图沿�
 
 ## Concurrent reads
 
-On a cache miss, requests for the same stored parent share one render flight across sizes: the first caller renders and stores every size, and the waiters receive the same rendered variants instead of rendering again. Unrelated parents never wait on each other. Cache hits bypass the flights. Up to four display image decodes can run per process, limited by processor count. Private images still use their original publication and ownership rules.
+On a cache miss, requests for the same stored parent share one render flight across sizes: the first caller renders and stores every size, and the waiters receive the same rendered variants instead of rendering again. Unrelated parents do not serialize on a global lock, but a bounded set of render flights (parent read, decode, encode and cache store) runs per process, limited by processor count, so a burst of distinct parents cannot start unbounded concurrent downloads and renders. Cache hits bypass the flights. Up to four display image decodes can run per process, limited by processor count. Private images still use their original publication and ownership rules.
 
 ## Immutable image revalidation
 

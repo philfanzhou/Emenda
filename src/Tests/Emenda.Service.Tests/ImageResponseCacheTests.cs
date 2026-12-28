@@ -1,6 +1,9 @@
+using System.Net;
 using Emenda.Common.Oss;
 using Emenda.Host;
 using Emenda.Host.Services.Extraction;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 
@@ -34,6 +37,60 @@ public sealed class ImageResponseCacheTests
         Assert.False(ExtractionEndpoints.NotModified(http, tag));
         http.Request.Headers.IfNoneMatch = "";
         Assert.False(ExtractionEndpoints.NotModified(http, tag));
+    }
+
+    [Fact]
+    public async Task ImmutableImageErrorsStayUncachedAndMatchingTagsRevalidateWithoutARead()
+    {
+        const string tag = "\"immutable-tag\"";
+        var reads = 0;
+        ExtractionService.PreparedImage Prepare(Func<CancellationToken, Task<(byte[] Bytes, string ContentType)>> read) =>
+            new(tag, read);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        var app = builder.Build();
+        var group = app.MapGroup("/images");
+        ExtractionEndpoints.MapErrors(group);
+        group.MapGet("/ok", (HttpContext http, CancellationToken ct) => ExtractionEndpoints.ImmutableImage(http,
+            Prepare(token => { Interlocked.Increment(ref reads); return Task.FromResult((new byte[] { 1, 2, 3 }, "image/png")); }), ct));
+        group.MapGet("/fail", (HttpContext http, CancellationToken ct) => ExtractionEndpoints.ImmutableImage(http,
+            Prepare(_ => { Interlocked.Increment(ref reads); throw new IOException("storage unavailable"); }), ct));
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{new Uri(app.Urls.Single()).Port}") };
+            using (var conditional = new HttpRequestMessage(HttpMethod.Get, "/images/ok"))
+            {
+                conditional.Headers.TryAddWithoutValidation("If-None-Match", tag);
+                using var notModified = await client.SendAsync(conditional);
+                Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+                Assert.Equal(0, Volatile.Read(ref reads));
+                Assert.True(notModified.Headers.CacheControl?.Private);
+                Assert.Equal(TimeSpan.FromDays(1), notModified.Headers.CacheControl?.MaxAge);
+                Assert.Equal(tag, notModified.Headers.ETag?.ToString());
+            }
+            using (var failed = await client.GetAsync("/images/fail"))
+            {
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+                Assert.Equal(1, Volatile.Read(ref reads));
+                Assert.True(failed.Headers.CacheControl?.NoStore);
+                Assert.Null(failed.Headers.ETag);
+                Assert.Contains("storage_unavailable", await failed.Content.ReadAsStringAsync());
+            }
+            using (var ok = await client.GetAsync("/images/ok"))
+            {
+                Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+                Assert.Equal(2, Volatile.Read(ref reads));
+                Assert.True(ok.Headers.CacheControl?.Private);
+                Assert.Equal(TimeSpan.FromDays(1), ok.Headers.CacheControl?.MaxAge);
+                Assert.Equal(tag, ok.Headers.ETag?.ToString());
+            }
+        }
+        finally
+        {
+            await app.StopAsync();
+            await app.DisposeAsync();
+        }
     }
 
     [Fact]

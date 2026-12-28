@@ -78,7 +78,7 @@ public static partial class ExtractionEndpoints
         return app;
     }
 
-    private static void MapErrors(RouteGroupBuilder group)
+    internal static void MapErrors(RouteGroupBuilder group)
     {
         group.AddEndpointFilter(async (context, next) =>
         {
@@ -268,14 +268,20 @@ public static partial class ExtractionEndpoints
     }
 
     // Versioned crop and revision addresses are immutable. Authorization and identity lookup happen
-    // first; a matching If-None-Match then returns 304 before any object storage read.
+    // first; a matching If-None-Match then returns 304 before any object storage read. The immutable
+    // cache policy and ETag are written only after the read succeeds, so error responses stay uncached.
     internal static async Task<IResult> ImmutableImage(HttpContext http, Emenda.Host.Services.Extraction.ExtractionService.PreparedImage image, CancellationToken ct)
     {
-        http.Response.Headers.CacheControl = ImmutableImageCacheControl;
         var tag = new EntityTagHeaderValue(image.ETag);
+        if (NotModified(http, tag))
+        {
+            http.Response.Headers.CacheControl = ImmutableImageCacheControl;
+            http.Response.GetTypedHeaders().ETag = tag;
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+        var content = await image.Read(ct);
         http.Response.GetTypedHeaders().ETag = tag;
-        if (NotModified(http, tag)) return Results.StatusCode(StatusCodes.Status304NotModified);
-        return Image(http, await image.Read(ct));
+        return Image(http, content);
     }
 
     internal static bool NotModified(HttpContext http, EntityTagHeaderValue tag) =>

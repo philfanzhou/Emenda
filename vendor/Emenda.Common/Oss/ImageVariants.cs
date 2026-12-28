@@ -22,9 +22,21 @@ public interface IImageVariantParent
 /// </remarks>
 public static class ImageVariants
 {
-    // Bounds simultaneous decodes. Render flights are single per parent instead of a shared
-    // slot array, so unrelated parents never wait on each other's network I/O.
+    // Bounds simultaneous decodes.
     private static readonly SemaphoreSlim Decoders = new(Math.Clamp(Environment.ProcessorCount, 1, 4));
+    // Bounds complete render flights (parent read, decode, encode and cache store) across distinct
+    // parents. Separate from Decoders so a flight waiting on storage never holds a decode slot.
+    private static readonly int FlightSlots = Math.Clamp(Environment.ProcessorCount, 1, 4);
+    private static readonly SemaphoreSlim Flights = new(FlightSlots);
+
+    internal static int MaxConcurrentFlights => FlightSlots;
+
+    private static async Task<T> RunFlightAsync<T>(Func<Task<T>> action)
+    {
+        await Flights.WaitAsync();
+        try { return await action(); }
+        finally { Flights.Release(); }
+    }
 
     public const string Full = "full";
     public const string Thumbnail = "thumbnail";
@@ -200,14 +212,14 @@ public static class ImageVariants
             throw new ArgumentException("A variant size is required.", nameof(size));
         var readKey = await ResolveReadKeyAsync(oss, parentPath, ct);
         if (await TryReadKeyAsync(oss, readKey, normalized, ct) is { } cached) return cached;
-        var variants = await SingleFlight.RunAsync(oss, "variant:" + readKey, async () =>
+        var variants = await SingleFlight.RunAsync(oss, "variant:" + readKey, () => RunFlightAsync(async () =>
         {
             var parentBytes = await verifiedParent(CancellationToken.None);
             var rendered = await RenderAsync(parentBytes, CancellationToken.None);
             try { await StoreRenderedAsync(oss, parentPath, rendered, CancellationToken.None, readKey); }
             catch (Exception) { /* The cache stays empty. A later read or the backlog retries. */ }
             return rendered;
-        }, ct);
+        }), ct);
         return variants[normalized];
     }
 
@@ -217,8 +229,8 @@ public static class ImageVariants
     /// </summary>
     public static Task<Dictionary<string, byte[]>> RenderOnceAsync(IOssService oss, string parentPath,
         Func<CancellationToken, Task<byte[]>> verifiedParent, CancellationToken ct = default) =>
-        SingleFlight.RunAsync(oss, "render:" + parentPath, async () =>
-            await RenderAsync(await verifiedParent(CancellationToken.None), CancellationToken.None), ct);
+        SingleFlight.RunAsync(oss, "render:" + parentPath, () => RunFlightAsync(async () =>
+            await RenderAsync(await verifiedParent(CancellationToken.None), CancellationToken.None)), ct);
 
     /// <summary>Removes every variant of a parent (all content versions for extraction objects).</summary>
     public static async Task DiscardAsync(IOssService oss, string parentPath, CancellationToken ct = default)
