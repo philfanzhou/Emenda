@@ -18,8 +18,15 @@
     <EmbeddedResource Include="Mcp/emenda.v1.json" LogicalName="Emenda.Mcp.Provider.v1" />
     <Content Remove="Mcp/emenda.v1.json" />
     <EmbeddedResource Include="Mcp/emenda.exam.v1.json" LogicalName="Emenda.Mcp.Exam.v1" />
+    <EmbeddedResource Include="Mcp/emenda.exam-record.v1.json" LogicalName="Emenda.Mcp.ExamRecord.v1" />
     <Content Remove="Mcp/emenda.exam.v1.json" />
     <Content Remove="Mcp/Skills/**/*" />
+    <Content Remove="Mcp/LegacyTeaching/**/*" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-analysis/SKILL.md" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-analysis/manifest.json" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-exam-analysis/references/checklist.md" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-mistake-analysis/SKILL.md" />
+    <EmbeddedResource Include="Mcp/LegacyTeaching/emenda-mistake-analysis/manifest.json" />
     <TeachingSkill Include="Mcp/Skills/emenda-mistake-summary/SKILL.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-mistake-summary/references/comparison.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-mistake-summary/manifest.json" />
@@ -29,6 +36,11 @@
     <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/references/report.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/SKILL.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-exam-analysis/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-records/SKILL.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-records/manifest.json" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-records/references/capture.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-records/references/examples.md" />
+    <TeachingSkill Include="Mcp/Skills/emenda-exam-records/references/rules.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-exam-grading/SKILL.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-exam-grading/manifest.json" />
     <TeachingSkill Include="Mcp/Skills/emenda-exam-annotation/SKILL.md" />

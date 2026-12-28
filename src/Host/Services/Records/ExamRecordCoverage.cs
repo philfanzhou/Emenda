@@ -37,12 +37,16 @@ internal static class ExamRecordCoverageAnalyzer
     private static ExamRecordCoverageSlice ComputePages(JsonObject document, ExamRecordValidationContext context)
     {
         var pageIds = new List<string>();
+        var descriptors = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         if (ExamRecordJson.Arr(document["pages"]) is { } pages)
         {
             foreach (var page in pages)
             {
                 if (ExamRecordJson.Obj(page) is { } pageObject && ExamRecordJson.Str(pageObject["pageId"]) is { } pageId)
+                {
                     pageIds.Add(pageId);
+                    descriptors[pageId] = pageObject;
+                }
             }
         }
         var cited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -51,7 +55,10 @@ internal static class ExamRecordCoverageAnalyzer
             foreach (var descriptor in evidence)
             {
                 if (ExamRecordJson.Obj(descriptor) is { } descriptorObject
-                    && ExamRecordJson.Str(descriptorObject["pageId"]) is { } pageId)
+                    && ExamRecordJson.Str(descriptorObject["pageId"]) is { } pageId
+                    && descriptors.TryGetValue(pageId, out var page)
+                    && (page["sourceVersion"] is null || JsonNode.DeepEquals(page["sourceVersion"], descriptorObject["sourceVersion"]))
+                    && (page["digest"] is null || JsonNode.DeepEquals(page["digest"], descriptorObject["sourceDigest"])))
                     cited.Add(pageId);
             }
         }

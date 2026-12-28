@@ -105,6 +105,24 @@ Each question has questionId, statement, studentAnswer (the final answer on the 
 
 The compact result contains version, submitted and pending counts. Incorrect and uncertain judgments enter review with one verified picture and display variants. No pending item IDs or image bytes are returned on submission. Retry a busy analysis with the same request after checking the receipt. Reload the version after a conflict and inspect the original when a crop is too small to preserve detail.
 
+### Optional record association
+
+The same string payload accepts one optional top-level `"recordReference":{"stableId":"<position>","revision":1}` for **one direct candidate**. The outer descriptor and candidate-only result are unchanged. The gateway must check both `emenda_submit_exam_mistakes` and `emenda_save_exam_record` in the same current grant before signing the direct payload. Enable this feature only with that gateway. Emenda binds the signed operation, learner, subject and exam, applies both write fences and checks the current private revision under the exam lock. Neither write grants private read. Staged requests are still supported without references. A staged commit carrying a reference and a staged lookup of a compound receipt are denied.
+
+Use `emenda-mistake-analysis` 1.1.0 with the optional shared record guide. Capture only observed parts, preserving correct siblings and unknown areas. A whole-question outcome establishes no unobserved blank, attempt or coverage. Record capture can finish without any candidate. Submission never performs review or confirmation.
+
+The additional `recordAssociation` contains only `state`, plus `code: "record_reference_rejected"` on rejection. A malformed, foreign, retired or stale target gets the same rejection and creates no candidate. A valid selection with conflicting readings, ambiguous support, missing evidence or unresolved alignment stays `pending` in the submission receipt without a link. Otherwise the service verifies the candidate against the current source, resolves the extraction question to a pending business item (`candidate`) or confirmed item (`mistake`) and appends one evidence-backed link in a new immutable revision, returning `linked`. The link targets the item UUID and records the observed extraction version. No answer, marking, catalog target or coverage is rewritten. Initial and subsequent delegated submissions and association retries require no AI Tutor configuration.
+
+The authorized `get_exam_record` questions view keeps the stored slice intact. An optional top-level `linkDrift` array marks historical associations whose target has changed state or disappeared, with entries such as `{"pointer":"/slice/0/responsePositions/0/externalLinks/0","state":"superseded"}`. Never present these as current associations. A later authorized capture matching that position records a service-authored correction with `supersedes` and the previous value. Confirmation changes the link kind to `mistake`. Rejection, withdrawal or disappearance retires the link with status `superseded`. A read or review by itself cannot change any private revision.
+
+| Situation | Action |
+| --- | --- |
+| Candidate already pending or confirmed in an open job | Refresh the fingerprint and both versions. Reuse the question UUID, exact regions, outcome and answer content. A validated link-only retry submits zero new questions. An existing equivalent link adds no revision. |
+| Lost reply or interrupted publication | Reissue the identical direct request with the original request ID. The operation receipt, candidate and new link commit together. If capture already succeeded, retry only submission. If legacy submission already succeeded, capture independently and retry only the association. |
+| Fresh ID from another agent | Check pending and reviewed questions under the same lock. A region set covered by near-identical regions on the same sources (intersection at least 80% of the larger rectangle for each pair) raises a duplicate conflict even after rewording. Geometry can block a duplicate and never grants a link. |
+| Rejected, withdrawn, deleted or archived | Retain historical evidence and the revision-pinned business identity. Do not restore the business item or treat the link as current approval. Retained withdrawal receipts also block reintroduction. An archived job cannot be reopened. |
+| Split, relinked, changed catalog or retired source | Never copy an old position link to split children or transfer it to a new business ID. Recheck current evidence and resolve the new target explicitly. A catalog change cannot change a recorded answer or review. Only independently authorized retained evidence survives removal. |
+
 Use `list_exam_mistakes` with `{}` and then `{"cursor":"<nextCursor>"}`. It returns up to 20 confirmed records scoped to the paper, including evidence and the final answer. It remains available after task archival. A cursor outside this set is invalid.
 
 ## Scoped review and recovery
@@ -133,23 +151,42 @@ Use `{"replace":{"before":"old paragraph","after":"revised paragraph"}}` as the 
 
 Drafts may have unresolved references. Correct findings using their code, severity, field, line, column and recovery guidance. Re-read the current draft after a conflict and explicitly reapply intended changes. Only publication makes the new version visible to learners. Publication checks the same domain rules even when the client omitted validation. Resource handles always require fresh permissions for the corresponding read.
 
-## Exam teaching release 1.0.0
+## Exam teaching packages
 
-All five exam packages target contract v1. Emenda authored the examples from synthetic problems. No uploaded papers, student identifiers, executable files or credentials are included. Chapter order and titles are suggestions only. The four subject guides live with the mistake analysis skill. Each guide carries version 1.0.0.
+The five existing exam packages and the optional private record guide target contract v1. Emenda authored the examples from synthetic problems. No uploaded papers, student identifiers, executable files or credentials are included. Chapter order and titles are suggestions only. The four subject guides live with the mistake analysis skill. Each guide carries version 1.0.0.
 
 | Package | Minimum visible gateway permissions | Manifest SHA-256 |
 | --- | --- | --- |
-| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f` |
+| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) 1.1.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28` |
 | [emenda-exam-grading](../../src/Host/Mcp/Skills/emenda-exam-grading/SKILL.md) | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
 | [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
 | [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472` |
 | [emenda-mistake-review](../../src/Host/Mcp/Skills/emenda-mistake-review/SKILL.md) | `emenda_get_exam_review` | `d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024` |
+| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `093d221e8df3bda9a70c407329c117cd9d885e70adff252340a1da488f5659b5` |
 
-The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package suppresses the exam set and leaves the original summary skill available. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
+The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package is omitted independently. The legacy analysis context reports the availability of its original set, without disclosing whether private guidance is present. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
 
 After publishing the Host, copy the complete selected folder under `Mcp/Skills/` for local use. Preserve LF, UTF-8 and names. Verify the manifest against the table, then verify each listed file. Reject extra paths and unsupported actions. Native and tool-only transports use the same gateway package reader and release digest. Update the gateway admission list in a separately reviewed change when releasing new versions. A local copy never supplies credentials or bypasses the gateway.
 
-For release verification run `TeachingBundleTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.
+For release verification run `TeachingBundleTests`, `ExamRecordGuideTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.
+
+During the coordinated release, keep the 1.0.0 exam and mistake workflow manifests and changing files embedded under `Mcp/LegacyTeaching`. List their verified digest URIs alongside current files. Shared bytes appear once. Unchanged references must still match the earlier manifest. A gateway with an old policy can fetch the original version by exact URI. The current local installation directory contains only the active version. The private guide additionally requires the provider's exam record capability to be enabled.
+
+### Private record release inputs
+
+The exam workflow 1.1.0 adds optional record read, validate and save actions without changing the minimum grants. The previous 1.0.0 manifest remains available at `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f`. The legacy context availability version remains 1.0.0. Clients select each workflow by its published manifest version and digest. Follow the [full-paper checklist](../../src/Host/Mcp/Skills/emenda-exam-analysis/references/checklist.md) to collect once, verify individual outcomes and hand off any incomplete work.
+
+The [manifest](../../src/Host/Mcp/Skills/emenda-exam-records/manifest.json) pins the capture guide, protocol, examples and [rule index](../../src/Host/Mcp/Skills/emenda-exam-records/references/rules.md). The document uses [format 1](../design/ExamRecords.v1.schema.json). Check its independent [catalogue version and digest](../design/ExamRecordRuleCatalogue.md) against the executable catalogue. Each entry names the responsible layer, trigger, evidence, expected finding, repair and contrasting fixtures. `ExamRecordGuideTests` verifies every entry and the consumer policy fixture.
+
+For gateway admission pin the manifest above as `emenda-exam-records` 1.0.0. Its only required capability is `emenda_get_exam_record`. Optional `emenda_validate_exam_record` and `emenda_save_exam_record` retain their own grants. Validation also requires private read. Do not add any of these as a prerequisite of an existing workflow. R06 coordinates the final gateway policy and rollout after the individual workflow releases.
+
+| Client situation | Expected behavior |
+| --- | --- |
+| Native Skills, fallback tools or a local package | Verify the same manifest and listed file bytes. Tool-only clients use `list_skills`, `get_skill` and `get_skill_reference`. Look up a result by its full rule ID in `references/rules.md`. |
+| Compatible text update | Increment the package version and refresh the file and manifest pins on both sides. Older records retain their recorded guidance. No revision is created solely for a guide update. |
+| Supported catalogue and omitted guide pin | Read the available version in `versions.guidanceBundle`. If the optional package cannot be verified the offer is null. The provider still applies the rules. |
+| Unsupported catalogue or stale explicit pin | Stop on `incompatible_rules` or `incompatible_guidance` and refresh the affected compatibility input. Explicit null requests a missing offer. Never remove a failing pin as a workaround. |
+| Legacy client without record grants | Keep grading, intake and reporting on their existing paths. Do not probe the private record, stage a write or infer its existence. |
 
 ## Validation findings
 
@@ -203,3 +240,24 @@ Leave legacy archive routes and existing review workflows under their current po
 Observe meter `Emenda.Exams`, counter `emenda.exam.events`, single tag `outcome`. Denied and Conflict count rejections in delegated dispatch and the private report group. Ready, RenderFailed and Incomplete count worker completion attempts. Abandoned jobs may have no worker event. Independently reconcile with `SELECT state,count(*) FROM exam_export GROUP BY state` on an authorized isolated database. Never export actor, student, request keys, input, report text, digests or artifact data as metric labels.
 
 Run BackupRestorePostgresTests for the schema 44 upgrade, pg_dump and fresh restore with a separately copied synthetic original, draft and publication replay under a write fence and rendering against restored bytes. Run ExamReviewPostgresTests and ExamExportPostgresTests for accepted review replay, injected render failure, queued work, cohort withdrawal and recovery. Verify real object-store backup and retention separately before any live pilot.
+## Optional private exam records
+
+With the existing exam caller and exam operations enabled, `Emenda:Mcp:ExamRecords` opts the private provider into the additive record handlers. Leave it off until matching gateway admission is ready. The legacy context has no private record fields. `get_exam_record` follows [the record contract](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/integrations/exam-record.md). Use an independent read grant. A summary reports the archive baseline, declared coverage and outstanding work. An empty archive record creates no state.
+
+The validation step in the read work plan includes a static question fragment for an individually awarded mark. For page-only evidence, save the positions and read back resolved identities before submitting scores. Keep the printed anchors, insert the observed `originalMarking` array on its position and the matching `scoreGroups` array on its question. Use `value` for the mark and `earned` for the group. They describe one contribution. Never copy the sample IDs or values as defaults. A joint award has one shared membership and cannot be split by this example.
+
+Use `view=questions` and `view=pages` with the returned revision and opaque cursor. The page slice also carries record context, times and the evidence descriptors that correspond to those pages. Their availability and approximation fields are projections. Page source versions bind the archive position, pixels, orientation, score token, annotation token and extraction result version. Refresh changed material before further capture. Reads keep stored rules and coverage pinned to their original snapshot.
+
+### Private record preflight
+
+The independently delegated `validate_exam_record` operation requires a gateway grant for both private read and validation. It accepts `expectedRevision`, `baselineDigest`, `formatVersion`, `delta` and optional `compatibility`. Keep previews within the direct envelope and split long inputs at complete question boundaries. No staging occurs. A rejected preview reports versioned findings without a proposed snapshot. Successful previews include scoped changes, provisional reference outcomes, group suggestions and remaining gaps. The next commit must re-read its sources. Arbitrary crop identifiers cannot establish verified evidence.
+
+### Saving a scoped record
+
+After admitting all three record operations, enable `Emenda:Mcp:ExamRecordWrites` separately for writes. If an exam pilot section is configured it must also enable `Records` for the selected learners. An authorized actor can look up its own completed receipt while new writes are fenced. Switching off the entire capability also disables lookup.
+
+Send a direct preflight-shaped change with a unique `requestKey`. Preserve that key and envelope request ID across all dispatches. A direct retry must have the identical payload digest. The exam lock covers source verification, the shared proposal, storage and the receipt. The response includes the submitted scope and reference mapping, scoped score reconciliation, gap information and redacted diagnostics. It contains no answer text. Use an authorized read to inspect the full result.
+
+For staged capture, begin with the expected revision, format, baseline digest, total UTF-8 byte length, SHA-256 and optional compatibility. Send indexed parts of the delta object alone (24,576 raw bytes except the last). Commit with the complete digest. The stored session pins the request, rule and package versions and material baseline. Commit checks current access and repeats reconciliation after checking every byte. A denied commit at the provider discards its pending upload. A revoked gateway grant cannot reach the provider. Any stranded upload remains bound to that grant until expiry and cleanup. Do not send model credentials, call extraction or modify an official grade to save a response.
+
+Run the isolated PostgreSQL suites matching `ExamRecordCommitPostgresTests`, `ExamRecordPreflightPostgresTests` and `ExamRecordReadPostgresTests`. To roll back admission, disable new gateway writes, reconcile lost replies while authorized, disable gateway record discovery, then turn off provider record serving. Leave the immutable history in place.

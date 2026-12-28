@@ -85,6 +85,15 @@ public sealed class ExamExportPostgresTests
         Assert.Equal(1, (await jobs.ChoicesAsync(owner, default)).Published);
         var input = new Request("published", 1, Guid.NewGuid());
         var receipt = await jobs.StartAsync(owner, input, default);
+        // A separately authorized capture between queueing and rendering must neither
+        // invalidate the published report nor introduce its private answers into the PDF.
+        const string secret = "privateOnlyResponse";
+        var published = await f.Data("get_exam_report", new { revision = 1 });
+        var archive = await f.Data("get_exam", new { });
+        var stableId = await ExamCandidatesPostgresTests.Capture(database, f, secret);
+        Assert.True(JsonElement.DeepEquals(published, await f.Data("get_exam_report", new { revision = 1 })));
+        Assert.True(JsonElement.DeepEquals(archive, await f.Data("get_exam", new { })));
+        Assert.False((await jobs.ChoicesAsync(owner, default)).Compilation);
         Assert.Equal(receipt, await jobs.StartAsync(owner, input, default));
         await Assert.ThrowsAsync<ExtractionException>(() => jobs.StartAsync(owner, input with { Revision = 2 }, default));
         var id = receipt.JobId;
@@ -96,6 +105,11 @@ public sealed class ExamExportPostgresTests
         Assert.Equal(status.Sha256, Payload.HashBytes(pdf));
         using var rendered = PdfDocument.Open(pdf);
         Assert.Contains("40/40", rendered.GetPage(1).Text);
+        Assert.All(rendered.GetPages(), page =>
+        {
+            Assert.DoesNotContain(secret, page.Text);
+            Assert.DoesNotContain(stableId, page.Text);
+        });
         foreach (var other in new[] { owner with { Binding = Guid.NewGuid() }, owner with { Channel = "mcp" },
             owner with { Access = owner.Access with { Student = Guid.NewGuid().ToString() } },
             owner with { Access = owner.Access with { Subject = 3 } },

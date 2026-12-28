@@ -22,11 +22,12 @@ internal sealed partial class ExamRecordStore
             """).SingleAsync(ct);
 
     internal async Task<ExamRecordStagingSession> BeginAsync(ExamRecordAccess access, ExamRecordStagingBegin begin,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? binding = null)
     {
         ExamRecordValidation.ValidateAccess(access);
         ExamRecordValidation.ValidateBegin(begin);
         var baseVersion = ExamRecordValidation.EncodeBaseVersion(begin.ExpectedRevision, begin.FormatVersion);
+        if (binding != null) baseVersion += ":" + binding;
         var operationId = ExamRecordValidation.OperationId(access, begin.RequestKey);
         var scopeHash = ExamRecordValidation.ScopeHash(access, begin.RequestKey, baseVersion, begin.RequestDigest);
         await using var transaction = db.Database.CurrentTransaction is null
@@ -141,6 +142,19 @@ internal sealed partial class ExamRecordStore
         if (!string.Equals(row.Digest, requestDigest, StringComparison.Ordinal))
             throw new ExamRecordException("digest_mismatch", 409);
         var (expectedRevision, formatVersion) = ExamRecordValidation.DecodeBaseVersion(row.BaseVersion);
+        var bytes = await AssembleAsync(access, operationId, row, ct);
+        string body;
+        try { body = ExamRecordValidation.Utf8.GetString(bytes); }
+        catch (DecoderFallbackException) { throw new ExamRecordException("invalid_record"); }
+        ExamRecordValidation.ValidateBody(body, formatVersion);
+        var receipt = await PersistAsync(access, requestKey, operationId, expectedRevision, formatVersion, body,
+            row.Digest, row.Scope, row.BaseVersion!, row.Length, now, true, ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return receipt;
+    }
+
+    private async Task<byte[]> AssembleAsync(ExamRecordAccess access, Guid operationId, OperationRow row, CancellationToken ct)
+    {
         var parts = await db.Database.SqlQuery<PartRow>($"""
             SELECT part_no AS "Number", content AS "Content" FROM exam_operation_part
             WHERE caller={access.Caller} AND request_id={operationId} ORDER BY part_no
@@ -158,13 +172,6 @@ internal sealed partial class ExamRecordStore
         if (offset != row.Length ||
             !string.Equals(ExamRecordValidation.Hash(bytes), row.Digest, StringComparison.Ordinal))
             throw new ExamRecordException("digest_mismatch", 409);
-        string body;
-        try { body = ExamRecordValidation.Utf8.GetString(bytes); }
-        catch (DecoderFallbackException) { throw new ExamRecordException("invalid_record"); }
-        ExamRecordValidation.ValidateBody(body, formatVersion);
-        var receipt = await PersistAsync(access, requestKey, operationId, expectedRevision, formatVersion, body,
-            row.Digest, row.Scope, row.BaseVersion!, row.Length, now, true, ct);
-        if (transaction is not null) await transaction.CommitAsync(ct);
-        return receipt;
+        return bytes;
     }
 }

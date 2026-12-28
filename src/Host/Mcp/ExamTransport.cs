@@ -54,6 +54,8 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
         Authorize(call);
         if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
         var stage = input.TryGetProperty("stage", out _) ? Text(input, "stage") : null;
+        var referenced = call.Operation == "submit_exam_mistakes" && input.TryGetProperty("recordReference", out _);
+        if (referenced) ExamCandidateAssociation.Authorize(config, call);
         if (stage != null && input.EnumerateObject().Count() != (stage switch
             { "part" or "begin" => 4, "receipt" or "commit" => 2, _ => -1 }))
             throw new ExtractionException("invalid_stage");
@@ -103,9 +105,16 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
             if (row.Receipt != null)
             {
                 Authorize(call);
+                if (referenced) ExamCandidateAssociation.Authorize(config, call);
                 if (!handler.Authorized(call)) throw new ExtractionException("invalid_delegation", 403);
                 if (stage == "part") throw new ExtractionException("already_committed", 409);
-                return JsonSerializer.Deserialize<JsonElement>(row.Receipt);
+                var receipt = JsonSerializer.Deserialize<JsonElement>(row.Receipt);
+                // A staged receipt request proves only candidate authority. Reissue the exact
+                // direct request so the gateway can recheck both capabilities before replay.
+                if (stage != null && call.Operation == "submit_exam_mistakes" &&
+                    receipt.GetProperty("data").TryGetProperty("recordAssociation", out _))
+                    throw new ExtractionException("record_unavailable", 403);
+                return receipt;
             }
             if (row.Expired) throw new ExtractionException("upload_expired", 410);
         }
@@ -114,6 +123,7 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
         void CheckPilot()
         {
             if (stage != "receipt") ExamPilot.RequireWrite(config, call.Student, call.Operation);
+            if (referenced) ExamCandidateAssociation.Authorize(config, call);
         }
         CheckPilot();
         object data;
@@ -125,6 +135,8 @@ internal sealed class ExamTransport(MistakeDbContext db, IConfiguration config)
             if (stage == "commit")
             {
                 input = await AssembleAsync(db, call, row!, ct);
+                if (call.Operation == "submit_exam_mistakes" && input.TryGetProperty("recordReference", out _))
+                    throw new ExtractionException("record_unavailable", 403);
                 if (await handler.BaseVersionAsync(call, ct) != row!.Version)
                     throw new ExtractionException("base_version_changed", 409);
             }

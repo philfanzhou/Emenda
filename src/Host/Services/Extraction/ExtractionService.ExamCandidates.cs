@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Emenda.Common.Oss;
+using Emenda.Domain.Models;
 using Emenda.Database;
 using Emenda.Database.Entities;
 using Emenda.Host.Services.Images;
@@ -11,7 +14,9 @@ public sealed partial class ExtractionService
 {
     internal sealed record ExamCandidate(Guid QuestionId, string Statement, string? StudentAnswer, string ReferenceAnswer,
         string Explanation, string Evidence, string Outcome, List<ExtractionRegion> Regions, int? Grade = null);
-    internal sealed record CandidateRequest(int ExpectedVersion, string Fingerprint, List<ExamCandidate> Questions);
+    internal sealed record CandidateRequest(int ExpectedVersion, string Fingerprint, List<ExamCandidate> Questions,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement RecordReference = default);
+    internal sealed record CandidateResult(int Version, int Submitted, int Pending, [property: JsonIgnore] Guid? QuestionId);
     private sealed record Binding(Guid? Job, Guid[] Pages, int? Result);
 
     private static Guid StagingKey(Guid jobId) => Payload.Identity($"exam-candidates:{jobId:N}");
@@ -51,7 +56,7 @@ public sealed partial class ExtractionService
         return drafts;
     }
 
-    internal async Task<object> SubmitExamCandidatesAsync(MistakeDbContext db, ExtractionAccess access,
+    internal async Task<CandidateResult> SubmitExamCandidatesAsync(MistakeDbContext db, ExtractionAccess access,
         string student, Guid exam, int subject, Guid request, CandidateRequest input, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction == null || db.CallerScope != access.Caller || access.Administrator)
@@ -103,7 +108,10 @@ public sealed partial class ExtractionService
                 await RequireIdleAsync(db, id, ct);
                 await EnsureKeyAvailableAsync(db, id, request, ct);
             }
-            else previous = await RequireRevisionReadyAsync(db, id, job, request, input.ExpectedVersion, null, ct);
+            // Delegated questions are already analyzed. A later batch or link-only retry
+            // needs the same concurrency checks as an automated revision, without a model.
+            else previous = await RequireRevisionReadyAsync(db, id, job, request, input.ExpectedVersion, null, ct,
+                requiresAnalysis: false);
         }
         var sources = Sources(job);
         if (sources.Count != pages.Length || sources.Where((s, i) => s.Sha256 != pages[i].Sha256 ||
@@ -112,6 +120,35 @@ public sealed partial class ExtractionService
             throw new ExtractionException("analysis_binding_changed", 409);
 
         var additions = MapCandidates(input, subject, sources, binding.Pages);
+        var referenced = input.RecordReference.ValueKind != JsonValueKind.Undefined;
+        if (previous != null)
+        {
+            // A fresh agent question id does not mean a fresh response. Check the locked
+            // extraction history, including questions removed from the current snapshot.
+            if (referenced && additions is [var draft] &&
+                previous.Questions.SingleOrDefault(q => q.Question.Id == draft.Id) is { } prior &&
+                prior.Question.Regions.SequenceEqual(draft.Regions) &&
+                prior.Question.Statement == draft.Statement && prior.Question.StudentAnswer == draft.StudentAnswer &&
+                prior.Question.Outcome == draft.Outcome && prior.Question.ReferenceAnswer == draft.ReferenceAnswer &&
+                !prior.ItemDeleted && prior.ItemId is Guid itemId &&
+                await db.MistakeItems.AnyAsync(i => i.Id == itemId && i.StudentId == student &&
+                    i.SourceExamId == exam && i.Subject == subject &&
+                    (i.ReviewStatus == (int)ReviewStatus.PendingReview || i.ReviewStatus == (int)ReviewStatus.Confirmed), ct))
+                return new(job.Version, 0, 0, draft.Id);
+            if (previous.Questions.Any(q => additions.Any(d => CandidateOverlap(d, q.Question))))
+                throw new ExtractionException("duplicate_question", 409);
+            // Extraction intentionally clears old snapshots. Withdrawal receipts retain the
+            // removed question independently, even after the pending item itself was erased.
+            await foreach (var removed in db.ExtractionRevisions.Where(r => r.JobId == id && r.WithdrawalJson != null)
+                .Select(r => r.WithdrawalJson).AsAsyncEnumerable().WithCancellation(ct))
+            {
+                var withdrawn = Payload.Read<ExtractionQuestionView>(removed!);
+                if (additions.Any(d => CandidateOverlap(d, withdrawn.Question)))
+                    throw new ExtractionException("duplicate_question", 409);
+            }
+        }
+        if (additions.Where((d, index) => additions.Take(index).Any(q => CandidateOverlap(d, q))).Any())
+            throw new ExtractionException("duplicate_question", 409);
         var ids = additions.Select(q => q.Id).ToArray();
         if (await db.ExtractionQuestions.AnyAsync(q => ids.Contains(q.Id), ct))
             throw new ExtractionException("duplicate_question", 409);
@@ -137,6 +174,23 @@ public sealed partial class ExtractionService
         await PublishRevisionAsync(db, job, new(combined), previous, request, Payload.HashJson(input), access.Actor,
             "exam_candidate_submission", "delegated", ct,
             retainedQuestions: previous?.Questions.Select(q => q.Question.Id).ToHashSet());
-        return new { version = job.Version, submitted = additions.Count, pending = additions.Count(Rules.Collected) };
+        return new(job.Version, additions.Count, additions.Count(Rules.Collected),
+            referenced && additions is [var linked] && Rules.Collected(linked) ? linked.Id : null);
+    }
+
+    // Treat near-identical sets of page regions as a conflict even if the wording changed.
+    // This is a veto only. Geometry alone can never create an association.
+    internal static bool CandidateOverlap(ExtractionQuestionDraft draft, ExtractionQuestionDraft previous)
+    {
+        static bool Same(ExtractionRegion a, ExtractionRegion b)
+        {
+            if (a.SourceId != b.SourceId) return false;
+            var overlap = Math.Max(0, Math.Min(a.X1, b.X1) - Math.Max(a.X0, b.X0)) *
+                          Math.Max(0, Math.Min(a.Y1, b.Y1) - Math.Max(a.Y0, b.Y0));
+            return overlap >= 0.8 * Math.Max((a.X1 - a.X0) * (a.Y1 - a.Y0), (b.X1 - b.X0) * (b.Y1 - b.Y0));
+        }
+        return draft.Regions.Count > 0 && previous.Regions.Count > 0 &&
+            (draft.Regions.All(a => previous.Regions.Any(b => Same(a, b))) ||
+             previous.Regions.All(a => draft.Regions.Any(b => Same(a, b))));
     }
 }

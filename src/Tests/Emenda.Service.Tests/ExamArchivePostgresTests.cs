@@ -15,7 +15,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Emenda.Service.Tests;
 
-internal sealed class ExamMcpFixture(PostgresTestDatabase database)
+internal sealed class ExamMcpFixture(PostgresTestDatabase database, bool configured = true)
 {
     internal readonly ExamDelegation Call = new("portal", Guid.NewGuid().ToString(), Guid.NewGuid(), Guid.NewGuid(),
         Guid.NewGuid(), 2, "", Guid.NewGuid(), Guid.NewGuid(), "");
@@ -27,7 +27,8 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
 
     internal ExtractionService Service() => new(Options, new LayoutObjectStore(Options, database.Files),
         Moq.Mock.Of<IQuestionAnalysisClient>(), Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
-        Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
+        Microsoft.Extensions.Options.Options.Create(configured ? TestExtraction.Configured() : new ExtractionOptions()),
+        NullLogger<ExtractionService>.Instance);
 
     internal async Task SeedAsync()
     {
@@ -64,6 +65,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
         var service = Service();
         var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
         var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service, new ExamTeaching()),
+            new ExamRecordHandler(db, Config),
             new ExamCandidatesHandler(db, service), new ExamReviewHandler(db, service, domain, Config),
             new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config),
             new ExamExportHandler(new(db, new(db, new(db), new(db)), new(db), new(db), service, Config), Config)]);
@@ -96,7 +98,7 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database)
     }
 }
 
-public sealed class ExamArchivePostgresTests
+public sealed partial class ExamArchivePostgresTests
 {
     [Fact]
     public async Task ContextAndConcurrentEditsStayOnOneAuthorizedArchive()

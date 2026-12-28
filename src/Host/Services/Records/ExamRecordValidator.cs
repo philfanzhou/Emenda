@@ -57,7 +57,12 @@ public static partial class ExamRecordValidator
     /// Validates a complete proposed snapshot against an optional authorized baseline. Every finding
     /// carries the catalogue version and digest; coverage and reconciliation are always returned.
     /// </summary>
-    public static ExamRecordValidationResult Validate(JsonObject? baseline, JsonObject proposed, ExamRecordValidationContext? context = null)
+    public static ExamRecordValidationResult Validate(JsonObject? baseline, JsonObject proposed, ExamRecordValidationContext? context = null) =>
+        ValidateSnapshot(baseline, proposed, context, retainHistoricalSources: false);
+
+    // Only the merge path has already checked all incoming citations (including read-base IDs).
+    internal static ExamRecordValidationResult ValidateSnapshot(JsonObject? baseline, JsonObject proposed,
+        ExamRecordValidationContext? context, bool retainHistoricalSources)
     {
         ArgumentNullException.ThrowIfNull(proposed);
         context ??= ExamRecordValidationContext.Empty;
@@ -76,7 +81,8 @@ public static partial class ExamRecordValidator
             "/source/evidence",
             declaredPages,
             context,
-            hits);
+            hits,
+            retainHistoricalSources ? baseline?["source"]?["evidence"] as JsonArray : null);
         foreach (var (factPointer, fact) in AllFacts(proposed, ""))
             InspectFact(fact, factPointer, evidence.Ids, baselineInfo, context, hits);
         ValidateRecordContext(proposed, hits);
@@ -626,7 +632,8 @@ public static partial class ExamRecordValidator
         string arrayPointer,
         Dictionary<Guid, JsonObject> declaredPages,
         ExamRecordValidationContext context,
-        List<ExamRecordRuleHit> hits)
+        List<ExamRecordRuleHit> hits,
+        JsonArray? archived = null)
     {
         var info = new EvidenceInfo();
         if (ExamRecordJson.Arr(evidenceNode) is not { } array)
@@ -648,6 +655,9 @@ public static partial class ExamRecordValidator
             else
                 validId = id;
 
+            // Historical descriptors remain byte-for-byte attributable even after page retirement.
+            // The merge appends to the evidence array and never reorders or mutates prior entries.
+            var retained = archived != null && index < archived.Count && JsonNode.DeepEquals(archived[index], descriptor);
             Guid? pageGuid = null;
             var pageIdText = ExamRecordJson.Str(descriptor["pageId"]);
             if (pageIdText is null || !Guid.TryParse(pageIdText, out var parsedPage))
@@ -657,9 +667,9 @@ public static partial class ExamRecordValidator
             else
             {
                 pageGuid = parsedPage;
-                if (context.AuthorizedPages is not null && !context.AuthorizedPages.ContainsKey(parsedPage))
+                if (!retained && context.AuthorizedPages is not null && !context.AuthorizedPages.ContainsKey(parsedPage))
                     hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.ForeignReference, descriptorPointer + "/pageId", Details: Details(("reason", "page_outside_authorized_scope"), ("pageId", pageIdText))));
-                if (!declaredPages.ContainsKey(parsedPage))
+                if (!retained && !declaredPages.ContainsKey(parsedPage))
                     hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.ForeignReference, descriptorPointer + "/pageId", Details: Details(("reason", "page_not_declared_or_foreign"), ("pageId", pageIdText))));
             }
 
@@ -715,7 +725,7 @@ public static partial class ExamRecordValidator
                 }
             }
 
-            if (locatorKind == "verified_crop" && regionGuid is { } regionId && context.AuthorizedRegions is not null)
+            if (!retained && locatorKind == "verified_crop" && regionGuid is { } regionId && context.AuthorizedRegions is not null)
             {
                 if (!context.AuthorizedRegions.TryGetValue(regionId, out var authorizedRegion))
                 {
@@ -728,7 +738,7 @@ public static partial class ExamRecordValidator
                 }
             }
 
-            if (pageGuid is { } pageGuidValue && digestValid && sourceDigest is not null)
+            if (!retained && pageGuid is { } pageGuidValue && digestValid && sourceDigest is not null)
             {
                 if (declaredPages.TryGetValue(pageGuidValue, out var page))
                 {
@@ -809,7 +819,7 @@ public static partial class ExamRecordValidator
 
         if (origin == "human_confirmation" && role is not null && role != "teacher")
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.FalseConfirmation, factPointer + "/recordedBy", Details: Details(("reason", "human_confirmation_requires_teacher"), ("role", role))));
-        if (origin == "correction" && role is "agent" or "learner")
+        if (origin == "correction" && (role == "learner" || role == "agent" && status != "unverified"))
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.FalseConfirmation, factPointer + "/recordedBy", Details: Details(("reason", "correction_not_authorized"), ("role", role))));
         if (isExternalLink && role is not null && role != "service")
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.FalseConfirmation, factPointer + "/recordedBy", Details: Details(("reason", "external_link_requires_service"), ("role", role))));
@@ -843,14 +853,19 @@ public static partial class ExamRecordValidator
                 var supersedesEvidence = StringArray(supersedes["evidence"]);
                 if (path is null || !path.StartsWith('/') || path.Length > 512 || supersedesEvidence.Count == 0)
                     hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.CorrectionRequiresSupersedes, supersedesPointer, Details: Details(("reason", "incomplete_supersedes"), ("path", path), ("evidenceCount", supersedesEvidence.Count))));
-                if (path is not null && path.StartsWith('/') && baseline.Document is not null)
+                // A retained correction still points at the revision where it first took effect.
+                // Only a newly authored correction refers to the immediately preceding body.
+                if (path is not null && path.StartsWith('/') && baseline.Document is not null &&
+                    !JsonNode.DeepEquals(fact, ExamRecordJson.ResolvePointer(baseline.Document, factPointer)))
                 {
                     var resolved = ExamRecordJson.ResolvePointer(baseline.Document, path);
                     if (resolved is null)
                     {
                         hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidCorrection, supersedesPointer + "/path", Details: Details(("reason", "path_missing_in_base"), ("path", path))));
                     }
-                    else if (supersedes.TryGetPropertyValue("previousValue", out var previousValue) && previousValue is not null && !JsonNode.DeepEquals(previousValue, resolved))
+                    else if (supersedes.TryGetPropertyValue("previousValue", out var previousValue) && previousValue is not null &&
+                             !JsonNode.DeepEquals(previousValue, resolved) &&
+                             !JsonNode.DeepEquals(previousValue, (resolved as JsonObject)?["value"]))
                     {
                         hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidCorrection, supersedesPointer + "/previousValue", Details: Details(("reason", "previous_value_mismatch"), ("path", path))));
                     }
@@ -874,7 +889,9 @@ public static partial class ExamRecordValidator
 
         if (isExternalLink)
         {
-            if (status != "verified")
+            var retired = status == "superseded" && role == "service" && origin == "correction" &&
+                ExamRecordJson.Str(ExamRecordJson.Obj(fact["value"])?["kind"]) is "candidate" or "mistake";
+            if (status != "verified" && !retired)
                 hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnverifiedExternalLink, factPointer, Details: Details(("status", status))));
             if (ExamRecordJson.Obj(fact["value"]) is { } target)
             {

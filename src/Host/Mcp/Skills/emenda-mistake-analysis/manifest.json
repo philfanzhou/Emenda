@@ -1,6 +1,6 @@
 {
   "name": "emenda-mistake-analysis",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimumProviderVersion": 1,
   "requiredCapabilities": [
     "emenda_get_exam_page"
@@ -25,7 +25,7 @@
     },
     {
       "path": "SKILL.md",
-      "sha256": "fa8bccb3eb81dd4c69e8f23f148b8e8b2967aea35b5beb19d6a26c4a92d8859d"
+      "sha256": "180317f9f8e3d338b04f2a3fdf93ef46eec595495aa84ab1b7dedabe8d0a2769"
     }
   ]
 }

@@ -8,13 +8,17 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Current MCP access](./Integration/MCP.md)
 - [Target paper workflow, Markdown revisions and complete PDF](./design/ExamAnalysis.md)
 - [Proposed provider operations, permissions and teaching skills](./Integration/ExamAnalysisProvider.md)
+- [Historical exam capture rehearsal and recovery decisions](./Integration/ExamRecordHistoricalCapture.md)
 - [Private exam record schema, evidence rules and compatibility](./design/ExamRecords.md)
 - [Private exam record JSON Schema, formatVersion 1](./design/ExamRecords.v1.schema.json)
 - [Private exam record synthetic examples](./design/ExamRecordsExamples.md)
+- [Private exam record regression and evaluator-only answer key](./design/ExamRecordRegression.md)
+- [Independent record-only MCP readback and case matrix](./Integration/ExamRecordReadback.md)
 - [Private exam record identity, alignment, precedence and authority](./design/ExamRecordIdentity.md)
 - [Private exam record identity decision tables and expected matches](./design/ExamRecordIdentityExamples.md)
 - [Private exam record matcher implementation and criterion traceability](./design/ExamRecordMatcher.md)
 - [Private exam record rule catalogue, coverage and score reconciliation](./design/ExamRecordRuleCatalogue.md)
+- [Scoped record reconciliation and field authority](./design/ExamRecordReconciliation.md)
 
 ## Authoritative product documentation
 

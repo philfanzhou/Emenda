@@ -103,6 +103,8 @@ public static class ImageVariants
         Stream? stream;
         try
         {
+            // One read answers both questions: OpenReadAsync returns null for a missing object,
+            // so there is no separate existence request before it.
             stream = oss is IOssPathResolver resolver
                 ? await resolver.OpenReadResolvedAsync(path, ct)
                 : await oss.OpenReadAsync(path, ct);
