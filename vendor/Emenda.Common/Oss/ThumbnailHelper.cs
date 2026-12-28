@@ -9,6 +9,8 @@ namespace Emenda.Common.Oss;
 /// </summary>
 public static class ThumbnailHelper
 {
+    private const int MaxParentBytes = 64 * 1024 * 1024;
+
     /// <summary>支持的缩略图尺寸及最大像素（唯一定义见 <see cref="ImageVariants.Sizes"/>）</summary>
     public static readonly IReadOnlyDictionary<string, int> SizeMap =
         ImageVariants.Sizes.ToDictionary(s => s.Size, s => s.MaxPixel);
@@ -52,38 +54,48 @@ public static class ThumbnailHelper
 
     /// <summary>
     /// 检查缓存→生成（一次解码生成全部尺寸）→返回预签名 URL。size 必须是 <see cref="ImageVariants.Sizes"/> 之一。
+    /// One render runs per parent; concurrent misses share it and cache hits never wait on it.
     /// </summary>
     public static async Task<(string url, int expirySeconds)> GetOrGenerateThumbnailAsync(
         string objectPath,
         string size,
         IOssService ossService,
         int expirySeconds = 3600,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        CancellationToken ct = default)
     {
         if (ImageVariants.Normalize(size) is not { } normalized || normalized == ImageVariants.Full)
             throw new ArgumentException("Unsupported thumbnail size.", nameof(size));
-        if (ossService is IImageVariantParent locations) objectPath = await locations.GetVariantParentAsync(objectPath, default);
-        var thumbnailPath = GetThumbnailPath(objectPath, normalized);
+        ct.ThrowIfCancellationRequested();
+        var resolver = ossService as IOssPathResolver;
+        string parentKey;
+        if (resolver is not null) parentKey = await resolver.ResolveReadKeyAsync(objectPath, ct);
+        else if (ossService is IImageVariantParent locations) parentKey = await locations.GetVariantParentAsync(objectPath, ct);
+        else parentKey = objectPath;
+        var thumbnailPath = GetThumbnailPath(parentKey, normalized);
 
         // 检查缓存
-        if (await ossService.ObjectExistsAsync(thumbnailPath))
-        {
-            var cachedUrl = await ossService.GetPresignedUrlAsync(thumbnailPath, expirySeconds);
-            return (cachedUrl, expirySeconds);
-        }
+        if (await VariantExistsAsync(ossService, resolver, thumbnailPath, ct))
+            return (await SignAsync(ossService, resolver, thumbnailPath, expirySeconds), expirySeconds);
 
-        // 生成缩略图
-        logger?.LogDebug("Generating missing {Size} image variant", normalized);
-        byte[] original;
-        await using (var originalStream = await ossService.DownloadAsync(objectPath))
-        using (var memory = new MemoryStream())
+        // 生成缩略图：同一父图的并发缺失只执行一次。
+        await SingleFlight.RunAsync(ossService, "thumbnail:" + parentKey, async () =>
         {
-            await originalStream.CopyToAsync(memory);
-            original = memory.ToArray();
-        }
-        var (stored, _) = await ImageVariants.StoreAsync(ossService, objectPath, original);
-        if (!stored) throw new FileNotFoundException("Original image was removed while generating its thumbnail.");
-        var thumbnailUrl = await ossService.GetPresignedUrlAsync(thumbnailPath, expirySeconds);
-        return (thumbnailUrl, expirySeconds);
+            logger?.LogDebug("Generating missing {Size} image variant", normalized);
+            await using var originalStream = await ossService.OpenReadAsync(objectPath, CancellationToken.None)
+                ?? throw new FileNotFoundException("Original image was removed while generating its thumbnail.", objectPath);
+            var original = await ImageBytes.ReadAsync(originalStream, MaxParentBytes, CancellationToken.None)
+                ?? throw new InvalidDataException("Thumbnail parent exceeds its size budget.");
+            var (stored, _) = await ImageVariants.StoreAsync(ossService, objectPath, original, CancellationToken.None);
+            if (!stored) throw new FileNotFoundException("Original image was removed while generating its thumbnail.");
+            return true;
+        }, ct);
+        return (await SignAsync(ossService, resolver, thumbnailPath, expirySeconds), expirySeconds);
     }
+
+    private static async Task<bool> VariantExistsAsync(IOssService ossService, IOssPathResolver? resolver, string path, CancellationToken ct) =>
+        resolver is not null ? await resolver.ObjectExistsResolvedAsync(path, ct) : await ossService.ObjectExistsAsync(path).WaitAsync(ct);
+
+    private static async Task<string> SignAsync(IOssService ossService, IOssPathResolver? resolver, string path, int expirySeconds) =>
+        resolver is not null ? await resolver.GetPresignedUrlResolvedAsync(path, expirySeconds) : await ossService.GetPresignedUrlAsync(path, expirySeconds);
 }

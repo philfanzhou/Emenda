@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Emenda.Host.Services.Images;
 
 // Job manifests and historical API handles are immutable. Only this boundary translates them to bucket keys.
-internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> options, IImageObjectStore objects) : IOssService, IImageVariantParent, IStreamingObjectReader
+internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> options, IImageObjectStore objects) : IOssService, IImageVariantParent, IStreamingObjectReader, IOssPathResolver
 {
     private const string MistakesPrefix = "mistakes/";
     private const string ExamPapersPrefix = "emenda/exam-papers/";
@@ -27,27 +27,29 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
         return await Locations(db).Where(l => l.Handle == handle && l.Ready).Select(l => l.Target).SingleOrDefaultAsync(ct) ?? handle;
     }
 
-    private async Task<string> ResolveAsync(string handle, bool write)
+    private async Task<string> ResolveAsync(string handle, bool write, CancellationToken ct = default) =>
+        (await ResolveCoreAsync(handle, write, ct)).Key;
+
+    private async Task<(string Key, bool Mapped)> ResolveCoreAsync(string handle, bool write, CancellationToken ct = default)
     {
         ImageLayout.Variant(handle, out var parents, out var size);
         if (handle.StartsWith(ExamPapersPrefix, StringComparison.Ordinal))
             parents = parents.Select(ImageLayout.FlatExamPage).ToArray();
         await using var db = new MistakeDbContext(options);
-        var row = await Locations(db).Where(l => parents.Contains(l.Handle)).OrderBy(l => l.Handle).FirstOrDefaultAsync();
-        if (row == null) return ImageLayout.DefaultKey(handle);
+        var row = await Locations(db).Where(l => parents.Contains(l.Handle)).OrderBy(l => l.Handle).FirstOrDefaultAsync(ct);
+        if (row == null) return (ImageLayout.DefaultKey(handle), false);
         var parent = write || row.Ready ? row.Target : row.Source!;
-        return size == null ? parent : ImageVariants.PathFor(parent, size);
+        return (size == null ? parent : ImageVariants.PathFor(parent, size), true);
     }
 
     // A reader can resolve the old address just before the verified cutover retires it.
     private async Task<T> ReadAsync<T>(string handle, Func<string, Task<T>> read)
     {
-        var path = await ResolveAsync(handle, false);
+        var (path, mapped) = await ResolveCoreAsync(handle, false);
         try { return await read(path); }
-        catch (Exception) when (path != handle || handle.StartsWith(MistakesPrefix, StringComparison.Ordinal) ||
-            handle.StartsWith(ExamPapersPrefix, StringComparison.Ordinal))
+        catch (Exception) when (mapped)
         {
-            var current = await ResolveAsync(handle, false);
+            var (current, _) = await ResolveCoreAsync(handle, false);
             if (current == path) throw;
             return await read(current);
         }
@@ -99,6 +101,34 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     }
 
     public Task<Stream> DownloadAsync(string path) => ReadAsync(path, objects.DownloadAsync);
+
+    // Opens a live object stream for HTTP forwarding without buffering the whole object first.
+    public async Task<Stream?> OpenReadAsync(string handle, CancellationToken ct = default)
+    {
+        var (key, mapped) = await ResolveCoreAsync(handle, false, ct);
+        var stream = await objects.OpenReadAsync(key, ct);
+        if (stream != null || !mapped) return stream;
+        var (current, _) = await ResolveCoreAsync(handle, false, ct);
+        return current != key ? await objects.OpenReadAsync(current, ct) : null;
+    }
+
+    public Task<string> ResolveReadKeyAsync(string handle, CancellationToken ct = default) => ResolveAsync(handle, false, ct);
+    public Task<string> ResolveWriteKeyAsync(string handle, CancellationToken ct = default) => ResolveAsync(handle, true, ct);
+    public Task<Stream?> OpenReadResolvedAsync(string key, CancellationToken ct = default) => objects.OpenReadAsync(key, ct);
+    public Task<bool> ObjectExistsResolvedAsync(string key, CancellationToken ct = default) => objects.ObjectExistsOrThrowAsync(key, ct);
+    public Task<string> GetPresignedUrlResolvedAsync(string key, int expirySeconds = 3600) => objects.GetPresignedUrlAsync(key, expirySeconds);
+
+    public async Task<string> UploadResolvedAsync(byte[] data, string key, string contentType, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        // An unresolved crop key must not bypass its registered student and image address.
+        if (key.StartsWith(ImageLayout.Jobs, StringComparison.Ordinal) && key.Contains(VersionsSegment, StringComparison.Ordinal))
+            throw new InvalidDataException("A crop write requires its registered student and image address.");
+        var actual = await PutAsync(objects, key, data, contentType);
+        if (actual != key) throw new IOException("Image address mismatch.");
+        return actual;
+    }
+
     public Task<long?> GetObjectSizeAsync(string path, CancellationToken ct) =>
         ReadAsync<long?>(path, key => objects is IStreamingObjectReader reader
             ? reader.GetObjectSizeAsync(key, ct)
@@ -117,13 +147,16 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
     }
     public async Task<bool> ObjectExistsOrThrowAsync(string path, CancellationToken ct)
     {
-        var key = await ResolveAsync(path, false);
+        var (key, mapped) = await ResolveCoreAsync(path, false, ct);
         if (await objects.ObjectExistsOrThrowAsync(key, ct)) return true;
-        var current = await ResolveAsync(path, false);
-        return key != current && await objects.ObjectExistsOrThrowAsync(current, ct);
+        if (!mapped) return false;
+        var (current, _) = await ResolveCoreAsync(path, false, ct);
+        return current != key && await objects.ObjectExistsOrThrowAsync(current, ct);
     }
 
-    public async Task<bool> DeleteAsync(string path) => await objects.DeleteAsync(await ResolveAsync(path, true));
+    public Task<bool> DeleteAsync(string path) => DeleteAsync(path, CancellationToken.None);
+    public async Task<bool> DeleteAsync(string path, CancellationToken ct) =>
+        await objects.DeleteAsync(await ResolveAsync(path, true, ct), ct);
     public Task<bool> DeleteIfExistsAsync(string path) => DeleteAsync(path);
     public Task<string> GetPresignedUrlAsync(string path, int expirySeconds = 3600) =>
         ReadAsync(path, key => objects.GetPresignedUrlAsync(key, expirySeconds));

@@ -65,6 +65,8 @@ public sealed partial class ExtractionService(
     }
 
     private sealed record UploadImageIdentity(string ContentType, string Hash);
+    private sealed record SnapshotRow(Guid JobId, string SnapshotJson);
+    private sealed record ReanalysisStatusRow(Guid JobId, string Status);
 
     private static string LegacyPayloadHash(string studentId, int grade, List<UploadImageIdentity> images) =>
         Payload.HashJson(new { StudentId = studentId, Grade = grade, Images = images });
@@ -255,9 +257,60 @@ public sealed partial class ExtractionService(
         var query = db.ExtractionJobs.Where(j => access.Administrator || (j.Caller == owner && j.Status != "Archived"));
         if (!string.IsNullOrWhiteSpace(studentId)) query = query.Where(j => j.StudentId == studentId);
         var jobs = await query.OrderByDescending(j => j.CreatedAt).ThenBy(j => j.Id).Skip((page - 1) * PageSize).Take(PageSize).ToListAsync(ct);
-        var views = new List<ExtractionJobView>();
-        foreach (var job in jobs) views.Add(await ViewAsync(db, job, null, ct));
-        return views;
+        if (jobs.Count == 0) return [];
+        var jobIds = jobs.Select(j => j.Id).ToArray();
+        var versioned = jobs.Where(j => j.Version > 0).ToArray();
+        var versionedIds = versioned.Select(j => j.Id).ToArray();
+
+        // Load the page's view inputs with a fixed number of set-based statements; the previous per-job
+        // ViewAsync loop cost about four round trips per job inside this transaction.
+        var snapshotRows = versioned.Length == 0 ? [] : await db.Database.SqlQuery<SnapshotRow>($"""
+            SELECT r.job_id AS "JobId", r.snapshot_json::text AS "SnapshotJson"
+            FROM extraction_revision r
+            JOIN unnest({versionedIds}::uuid[], {versioned.Select(j => j.Version).ToArray()}::int[]) AS v(job_id, version)
+                ON r.job_id = v.job_id AND r.version = v.version
+            """).ToListAsync(ct);
+        var snapshotJson = snapshotRows.ToDictionary(row => row.JobId, row => row.SnapshotJson);
+        var rawSnapshots = versioned.ToDictionary(job => job.Id, job => Payload.Read<ExtractionSnapshot>(
+            snapshotJson.TryGetValue(job.Id, out var json) ? json : throw new InvalidOperationException("Extraction snapshot is missing.")));
+        var itemIds = rawSnapshots.Values.SelectMany(s => s.Questions).Where(q => q.ItemId.HasValue)
+            .Select(q => q.ItemId!.Value).Distinct().ToArray();
+        var existingItems = itemIds.Length == 0 ? [] : (await db.MistakeItems.AsNoTracking()
+            .Where(item => itemIds.Contains(item.Id)).Select(item => item.Id).ToListAsync(ct)).ToHashSet();
+        var questionIds = rawSnapshots.Values.SelectMany(s => s.Questions).Select(q => q.Question.Id).Distinct().ToArray();
+        var pendingSupplements = questionIds.Length == 0 ? [] : await db.ExtractionSupplements.AsNoTracking()
+            .Where(supplement => questionIds.Contains(supplement.QuestionId) && supplement.Status == "Requested").ToListAsync(ct);
+        var supplementByQuestion = pendingSupplements.ToDictionary(supplement => supplement.QuestionId);
+        var snapshots = rawSnapshots.ToDictionary(pair => pair.Key, pair => new ExtractionSnapshot(pair.Value.Questions.Select(q =>
+        {
+            var current = q.ItemId.HasValue && !existingItems.Contains(q.ItemId.Value)
+                ? q with { ItemDeleted = true, Images = [], PrimaryImage = null, ImageWarning = null } : q;
+            return current with { Supplement = supplementByQuestion.TryGetValue(q.Question.Id, out var supplement)
+                ? SupplementView(supplement) : null };
+        }).ToList()));
+        var versionRows = await db.ExtractionRevisions.AsNoTracking().Where(revision => jobIds.Contains(revision.JobId))
+            .OrderByDescending(revision => revision.Version)
+            .Select(revision => new { revision.JobId, revision.Version, revision.RequestKey, revision.Actor,
+                revision.Reason, revision.Model, revision.CreatedAt }).ToListAsync(ct);
+        var versionsByJob = versionRows.GroupBy(row => row.JobId).ToDictionary(group => group.Key,
+            group => group.OrderByDescending(row => row.Version).Select(row => new ExtractionVersionView(row.Version,
+                row.RequestKey, row.Actor, row.Reason, row.Model, row.CreatedAt)).ToList());
+        var activities = versionedIds.Length == 0 ? [] : await db.Database.SqlQuery<ReanalysisStatusRow>($"""
+            SELECT DISTINCT ON (p.job_id) p.job_id AS "JobId", p.status AS "Status"
+            FROM extraction_proposal p
+            WHERE p.job_id = ANY({versionedIds})
+              AND (p.status LIKE {ReanalysisPrefix + "%"} OR p.status LIKE {AdjustmentPrefix + "%"})
+            ORDER BY p.job_id, p.created_at DESC, p.id DESC
+            """).ToListAsync(ct);
+        var activityByJob = activities.ToDictionary(row => row.JobId, row => ParseReanalysisStatus(row.Status));
+
+        return jobs.Select(job =>
+        {
+            var viewSnapshot = job.Version == 0 ? new ExtractionSnapshot([]) : snapshots[job.Id];
+            var activity = job.Version > 0 && activityByJob.TryGetValue(job.Id, out var status) ? status : default;
+            return ComposeView(job, job.Version, false, viewSnapshot,
+                versionsByJob.TryGetValue(job.Id, out var versions) ? versions : [], activity);
+        }).ToList();
     }
 
     public async Task<ExtractionJobView> GetAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)
@@ -309,7 +362,12 @@ public sealed partial class ExtractionService(
         var versions = await db.ExtractionRevisions.AsNoTracking().Where(r => r.JobId == job.Id).OrderByDescending(r => r.Version)
             .Select(r => new ExtractionVersionView(r.Version, r.RequestKey, r.Actor, r.Reason, r.Model, r.CreatedAt)).ToListAsync(ct);
         var activity = job.Version > 0 ? await LatestReanalysisStatusAsync(db, job.Id, ct) : default;
-        return new(job.Id, job.StudentId, job.Grade ?? 0, job.Status, selected, job.Attempt, job.ErrorCode,
+        return ComposeView(job, selected, superseded, snapshot, versions, activity);
+    }
+
+    private static ExtractionJobView ComposeView(ExtractionJobEntity job, int selected, bool superseded,
+        ExtractionSnapshot snapshot, List<ExtractionVersionView> versions, (string? Status, string? Scope) activity) =>
+        new(job.Id, job.StudentId, job.Grade ?? 0, job.Status, selected, job.Attempt, job.ErrorCode,
             job.CreatedAt, job.UpdatedAt, Sources(job), snapshot.Questions.Where(q => !q.Question.Dismissed).ToList(), versions)
         {
             ArchivedAt = job.ArchivedAt,
@@ -317,7 +375,12 @@ public sealed partial class ExtractionService(
             Superseded = superseded,
             DismissedQuestions = snapshot.Questions.Where(q => q.Question.Dismissed).ToList()
         };
-    }
+
+    private static (string? Status, string? Scope) ParseReanalysisStatus(string? status) =>
+        status is null ? (null, null)
+        : status.StartsWith(AdjustmentPrefix, StringComparison.Ordinal)
+            ? (status[AdjustmentPrefix.Length..], "question")
+            : (status[ReanalysisPrefix.Length..], "upload");
 
     public async Task<ExtractionJobView> StartAsync(ExtractionAccess access, Guid id, CancellationToken ct = default)
     {

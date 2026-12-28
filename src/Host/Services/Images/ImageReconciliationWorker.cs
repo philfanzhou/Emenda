@@ -45,6 +45,7 @@ internal sealed partial class ExtractionReconciler(MistakeDbContext db, IExtract
 {
     internal static readonly TimeSpan Observation = TimeSpan.FromDays(7);
     private const int MaxFiles = 40;
+    private const int ReconciliationChunkSize = 500;
     private const long MaxImageBytes = 12 * 1024 * 1024;
     private const long MaxPassBytes = 32 * 1024 * 1024;
     private const string Physical = "emenda/analysis-jobs/";
@@ -83,6 +84,9 @@ internal sealed partial class ExtractionReconciler(MistakeDbContext db, IExtract
 
     private sealed record Receipt(Guid Job, DateTimeOffset Deleted);
 
+    private sealed record InsertRow(Guid Id, Guid Job, string Path, string ETag, long Length,
+        DateTimeOffset Modified, DateTimeOffset FirstSeen, string Status);
+
     private async Task<int> ScanAsync(bool automatic, CancellationToken ct)
     {
         var listed = await files.ListAsync(ct);
@@ -103,32 +107,34 @@ internal sealed partial class ExtractionReconciler(MistakeDbContext db, IExtract
         var attempts = 0;
         long budget = MaxPassBytes;
         var due = new List<(ObservationRow Row, ExtractionFile File, Guid Job)>();
-        foreach (var file in listed)
+        foreach (var chunk in listed.Chunk(ReconciliationChunkSize))
         {
-            ct.ThrowIfCancellationRequested();
-            if (Identify(file.Key) is not { } owner || protectedJobs.Contains(owner.Job)) continue;
-            var eligible = owner.Recognized && deleted.TryGetValue(owner.Job, out var receipt) &&
-                file.Modified <= receipt.Deleted &&
-                file.Length is > 0 and <= MaxImageBytes && file.Modified <= now;
-            var status = eligible ? "waiting" : "review";
-            if (eligible) waiting++; else review++;
-            if (!previous.Remove(file.Key, out var row) || row.Status != status || row.ETag != file.ETag ||
-                row.Modified != file.Modified || row.Length != file.Length)
+            var forgets = new List<ObservationRow>();
+            var inserts = new List<InsertRow>();
+            var touches = new List<Guid>();
+            foreach (var file in chunk)
             {
-                if (row != null) await ForgetAsync(row, ct);
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    INSERT INTO image_reconciliation(id,scope,path,job_id,etag,length,modified,first_seen,last_seen,status)
-                    VALUES({Guid.NewGuid()},{files.Scope},{file.Key},{owner.Job},{file.ETag},{file.Length},{file.Modified},{now},{now},{status})
-                    """, ct);
-                continue;
+                ct.ThrowIfCancellationRequested();
+                if (Identify(file.Key) is not { } owner || protectedJobs.Contains(owner.Job)) continue;
+                var eligible = owner.Recognized && deleted.TryGetValue(owner.Job, out var receipt) &&
+                    file.Modified <= receipt.Deleted &&
+                    file.Length is > 0 and <= MaxImageBytes && file.Modified <= now;
+                var status = eligible ? "waiting" : "review";
+                if (eligible) waiting++; else review++;
+                if (!previous.Remove(file.Key, out var row) || row.Status != status || row.ETag != file.ETag ||
+                    row.Modified != file.Modified || row.Length != file.Length)
+                {
+                    if (row != null) forgets.Add(row);
+                    inserts.Add(new(Guid.NewGuid(), owner.Job, file.Key, file.ETag, file.Length, file.Modified, now, status));
+                    continue;
+                }
+                touches.Add(row.Id);
+                if (automatic && eligible && now - row.FirstSeen >= Observation && now - file.Modified >= Observation)
+                    due.Add((row, file, owner.Job));
             }
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE image_reconciliation SET last_seen={now} WHERE id={row.Id}
-                """, ct);
-            if (automatic && eligible && now - row.FirstSeen >= Observation && now - file.Modified >= Observation)
-                due.Add((row, file, owner.Job));
+            await ApplyChunkAsync(forgets, inserts, touches, now, ct);
         }
-        foreach (var stale in previous.Values) await ForgetAsync(stale, ct);
+        foreach (var stale in previous.Values.Chunk(ReconciliationChunkSize)) await ForgetAsync(stale, ct);
 
         foreach (var (row, file, job) in due.OrderBy(d => d.Row.FirstSeen))
         {
@@ -150,7 +156,40 @@ internal sealed partial class ExtractionReconciler(MistakeDbContext db, IExtract
         return removed;
     }
 
-    private Task ForgetAsync(ObservationRow row, CancellationToken ct) => row.Saved
-        ? db.Database.ExecuteSqlInterpolatedAsync($"UPDATE image_reconciliation SET status='preserved' WHERE id={row.Id}", ct)
-        : db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM image_reconciliation WHERE id={row.Id} AND backup IS NULL", ct);
+    private async Task ApplyChunkAsync(List<ObservationRow> forgets, List<InsertRow> inserts, List<Guid> touches,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        await ForgetAsync(forgets, ct);
+        if (inserts.Count != 0)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO image_reconciliation(id,scope,path,job_id,etag,length,modified,first_seen,last_seen,status)
+                SELECT x.id,{files.Scope},x.path,x.job_id,x.etag,x.length,x.modified,x.first_seen,x.first_seen,x.status
+                FROM unnest({inserts.Select(r => r.Id).ToArray()}::uuid[],
+                            {inserts.Select(r => r.Job).ToArray()}::uuid[],
+                            {inserts.Select(r => r.Path).ToArray()}::text[],
+                            {inserts.Select(r => r.ETag).ToArray()}::text[],
+                            {inserts.Select(r => r.Length).ToArray()}::bigint[],
+                            {inserts.Select(r => r.Modified).ToArray()}::timestamptz[],
+                            {inserts.Select(r => r.FirstSeen).ToArray()}::timestamptz[],
+                            {inserts.Select(r => r.Status).ToArray()}::text[])
+                    AS x(id,job_id,path,etag,length,modified,first_seen,status)
+                """, ct);
+        if (touches.Count != 0)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE image_reconciliation r SET last_seen={now}
+                FROM unnest({touches.ToArray()}::uuid[]) AS x(id)
+                WHERE r.id=x.id
+                """, ct);
+    }
+
+    private async Task ForgetAsync(IReadOnlyCollection<ObservationRow> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0) return;
+        var saved = rows.Where(r => r.Saved).Select(r => r.Id).ToArray();
+        var unsaved = rows.Where(r => !r.Saved).Select(r => r.Id).ToArray();
+        if (saved.Length != 0)
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE image_reconciliation SET status='preserved' WHERE id=ANY({saved})", ct);
+        if (unsaved.Length != 0)
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM image_reconciliation WHERE id=ANY({unsaved}) AND backup IS NULL", ct);
+    }
 }

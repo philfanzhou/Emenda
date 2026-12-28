@@ -6,6 +6,68 @@ namespace Emenda.Service.Tests;
 
 public sealed class S3DerivedObjectCleanupTests
 {
+    [Fact]
+    public async Task ObjectFamilyDeleteSendsParentBeforeTheVariantBatch()
+    {
+        var port = HostProcess.GetAvailablePort();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        const string parent = "mistakes/legacy/family/parent.png";
+        var variants = ThumbnailHelper.GetAllThumbnailPaths(parent);
+        var requests = new List<(string Method, string Path, string Body)>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var server = Task.Run(async () =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var context = await listener.GetContextAsync().WaitAsync(stop.Token);
+                    var request = context.Request;
+                    string body;
+                    if (request.QueryString.AllKeys.Contains("location"))
+                        body = "<LocationConstraint xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">us-east-1</LocationConstraint>";
+                    else if (request.HttpMethod == "DELETE")
+                    {
+                        requests.Add((request.HttpMethod, request.Url!.AbsolutePath, ""));
+                        context.Response.StatusCode = 204;
+                        context.Response.Close();
+                        continue;
+                    }
+                    else
+                    {
+                        using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
+                        var payload = await reader.ReadToEndAsync();
+                        requests.Add((request.HttpMethod, request.Url!.AbsolutePath + request.Url.Query, payload));
+                        body = "<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"></DeleteResult>";
+                    }
+                    var bytes = Encoding.UTF8.GetBytes(body);
+                    context.Response.ContentType = "application/xml";
+                    context.Response.ContentLength64 = bytes.Length;
+                    await context.Response.OutputStream.WriteAsync(bytes, stop.Token);
+                    context.Response.Close();
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        });
+        try
+        {
+            using var service = new S3OssService(new() { InternalEndpoint = $"http://127.0.0.1:{port}", BucketName = "test-bucket",
+                AccessKey = "synthetic-access", SecretKey = "synthetic-secret" });
+            Assert.True(await service.DeleteAsync(parent, stop.Token));
+        }
+        finally { stop.Cancel(); await server; listener.Stop(); }
+        var parentIndex = requests.FindIndex(request =>
+            request.Method == "DELETE" && request.Path.EndsWith("/" + parent, StringComparison.Ordinal));
+        var batchIndex = requests.FindIndex(request =>
+            request.Method == "POST" && request.Body.Contains(variants[0], StringComparison.Ordinal));
+        Assert.True(parentIndex >= 0, string.Join(Environment.NewLine, requests.Select(request => request.Method + " " + request.Path)));
+        Assert.True(batchIndex > parentIndex, string.Join(Environment.NewLine, requests.Select(request => request.Method + " " + request.Path)));
+        Assert.All(variants, variant => Assert.Contains($"<Key>{variant}</Key>", requests[batchIndex].Body));
+        Assert.DoesNotContain(variants[0], requests[parentIndex].Path);
+    }
+
     [Theory]
     [InlineData(200, false)]
     [InlineData(403, false)]

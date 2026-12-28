@@ -179,4 +179,31 @@ public sealed class ImageReconciliationPostgresTests
         Assert.Equal(1, await db.Database.SqlQueryRaw<int>(
             "SELECT count(*)::int AS \"Value\" FROM image_location WHERE handle='legacy-handle'").SingleAsync());
     }
+
+    [Fact]
+    public async Task ListingAcrossChunksProducesTheSameTrackedRows()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var store = new Store();
+        var job = await ReceiptAsync(database);
+        var files = Enumerable.Range(0, 503).Select(_ => store.Add(job)).ToArray();
+        Assert.Equal(0, await Pass(database, store));
+        await using (var db = database.CreateContext())
+        {
+            Assert.Equal(files.Length, await db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM image_reconciliation WHERE status='waiting'").SingleAsync());
+            Assert.Equal(files.Length, await db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM image_reconciliation WHERE status='waiting' AND first_seen=last_seen").SingleAsync());
+        }
+        store.Objects[0] = files[0] with { ETag = "\"changed\"" };
+        store.Objects.RemoveAt(1);
+        Assert.Equal(0, await Pass(database, store));
+        await using (var db = database.CreateContext())
+        {
+            Assert.Equal(files.Length - 1, await db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM image_reconciliation WHERE status='waiting'").SingleAsync());
+            Assert.Equal(1, await db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM image_reconciliation WHERE path={files[0].Key}").SingleAsync());
+        }
+    }
 }
