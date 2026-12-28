@@ -169,7 +169,14 @@ public sealed partial class ExamArchivePostgresTests
         var resumed = (await f.InvokeAsync("save_exam_record", later, fresh)).Body;
         Assert.True(resumed.TryGetProperty("receipt", out var next), resumed.GetRawText());
         Assert.Equal(2, next.GetProperty("revision").GetInt32());
-        Assert.Equal(2, (await Summary()).GetProperty("coverage").GetProperty("questions").GetProperty("total").GetInt32());
+        var handoff = await Summary();
+        var coverage = handoff.GetProperty("coverage");
+        Assert.Equal(2, coverage.GetProperty("questions").GetProperty("total").GetInt32());
+        Assert.Equal(2, coverage.GetProperty("answerAreas").GetProperty("total").GetInt32());
+        Assert.Equal(1, coverage.GetProperty("answerAreas").GetProperty("covered").GetInt32());
+        Assert.Contains(handoff.GetProperty("outstanding").EnumerateArray(),
+            gap => gap.GetProperty("pointer").GetString() == "/coverage/answerAreas" &&
+                   gap.GetProperty("kind").GetString() == "pending_review" && gap.GetProperty("count").GetInt32() == 1);
         Assert.Equal(1, (await f.Data("get_exam", new { })).GetProperty("score").GetProperty("earned").GetInt32());
     }
 }
