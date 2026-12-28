@@ -212,3 +212,13 @@ Use `view=questions` and `view=pages` with the returned revision and opaque curs
 ### Private record preflight
 
 The independently delegated `validate_exam_record` operation requires a gateway grant for both private read and validation. It accepts `expectedRevision`, `baselineDigest`, `formatVersion`, `delta` and optional `compatibility`. Keep previews within the direct envelope and split long inputs at complete question boundaries. No staging occurs. A rejected preview reports versioned findings without a proposed snapshot. Successful previews include scoped changes, provisional reference outcomes, group suggestions and remaining gaps. The next commit must re-read its sources. Arbitrary crop identifiers cannot establish verified evidence.
+
+### Saving a scoped record
+
+After admitting all three record operations, enable `Emenda:Mcp:ExamRecordWrites` separately for writes. If an exam pilot section is configured it must also enable `Records` for the selected learners. An authorized actor can look up its own completed receipt while new writes are fenced. Switching off the entire capability also disables lookup.
+
+Send a direct preflight-shaped change with a unique `requestKey`. Preserve that key and envelope request ID across all dispatches. A direct retry must have the identical payload digest. The exam lock covers source verification, the shared proposal, storage and the receipt. The response includes the submitted scope and reference mapping, scoped score reconciliation, gap information and redacted diagnostics. It contains no answer text. Use an authorized read to inspect the full result.
+
+For staged capture, begin with the expected revision, format, baseline digest, total UTF-8 byte length, SHA-256 and optional compatibility. Send indexed parts of the delta object alone (24,576 raw bytes except the last). Commit with the complete digest. The stored session pins the request, rule and package versions and material baseline. Commit checks current access and repeats reconciliation after checking every byte. A denied commit at the provider discards its pending upload. A revoked gateway grant cannot reach the provider. Any stranded upload remains bound to that grant until expiry and cleanup. Do not send model credentials, call extraction or modify an official grade to save a response.
+
+Run the isolated PostgreSQL suites matching `ExamRecordCommitPostgresTests`, `ExamRecordPreflightPostgresTests` and `ExamRecordReadPostgresTests`. To roll back admission, disable new gateway writes, reconcile lost replies while authorized, disable gateway record discovery, then turn off provider record serving. Leave the immutable history in place.
