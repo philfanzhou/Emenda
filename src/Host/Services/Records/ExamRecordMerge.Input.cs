@@ -139,9 +139,23 @@ internal sealed partial class ExamRecordMerge
         };
     }
 
-    private void NormalizeEvidence(JsonObject input, JsonArray stored)
+    private void NormalizeEvidence(JsonObject input, JsonArray stored, ExamRecordValidationContext context)
     {
         var byId = stored.OfType<JsonObject>().ToDictionary(n => Str(n["id"])!, StringComparer.Ordinal);
+        var pages = scope.CurrentPages!.ToDictionary(page => page.PageId, StringComparer.OrdinalIgnoreCase);
+        void CheckPriorCitation(string id)
+        {
+            if (!byId.TryGetValue(id, out var e)) return;
+            if (!pages.TryGetValue(Str(e["pageId"])!, out var page) ||
+                page.Digest != Str(e["sourceDigest"]) ||
+                page.SourceVersion != null && page.SourceVersion != Str(e["sourceVersion"]))
+                Fail(Codes.StaleEvidence, "/delta", new Dictionary<string, object?> { ["evidenceId"] = id });
+            if (e["locator"] is JsonObject locator && Str(locator["kind"]) == "verified_crop" &&
+                context.AuthorizedRegions is { } regions &&
+                (!Guid.TryParse(Str(locator["regionId"]), out var regionId) || !regions.TryGetValue(regionId, out var region) ||
+                 region.CropDigest != Str(locator["cropDigest"]) || region.PageId.ToString() != Str(e["pageId"])))
+                Fail(Codes.StaleAnnotation, "/delta", new Dictionary<string, object?> { ["evidenceId"] = id });
+        }
         var byShape = new Dictionary<string, string>(StringComparer.Ordinal);
         static string Key(JsonObject e)
         {
@@ -187,7 +201,12 @@ internal sealed partial class ExamRecordMerge
             if (node is not JsonObject obj) return;
             if (obj["evidence"] is JsonArray refs)
                 for (var i = 0; i < refs.Count; i++)
-                    if (Str(refs[i]) is { } id && names.TryGetValue(id, out var canonical)) refs[i] = canonical;
+                    if (Str(refs[i]) is { } id)
+                    {
+                        var canonical = names.GetValueOrDefault(id, id);
+                        refs[i] = canonical;
+                        CheckPriorCitation(canonical);
+                    }
             foreach (var child in obj) Rewrite(child.Value);
             if (obj.ContainsKey("origin")) Stamp(obj);
         }

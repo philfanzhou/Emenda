@@ -57,7 +57,12 @@ public static partial class ExamRecordValidator
     /// Validates a complete proposed snapshot against an optional authorized baseline. Every finding
     /// carries the catalogue version and digest; coverage and reconciliation are always returned.
     /// </summary>
-    public static ExamRecordValidationResult Validate(JsonObject? baseline, JsonObject proposed, ExamRecordValidationContext? context = null)
+    public static ExamRecordValidationResult Validate(JsonObject? baseline, JsonObject proposed, ExamRecordValidationContext? context = null) =>
+        ValidateSnapshot(baseline, proposed, context, retainHistoricalSources: false);
+
+    // Only the merge path has already checked all incoming citations (including read-base IDs).
+    internal static ExamRecordValidationResult ValidateSnapshot(JsonObject? baseline, JsonObject proposed,
+        ExamRecordValidationContext? context, bool retainHistoricalSources)
     {
         ArgumentNullException.ThrowIfNull(proposed);
         context ??= ExamRecordValidationContext.Empty;
@@ -76,7 +81,8 @@ public static partial class ExamRecordValidator
             "/source/evidence",
             declaredPages,
             context,
-            hits);
+            hits,
+            retainHistoricalSources ? baseline?["source"]?["evidence"] as JsonArray : null);
         foreach (var (factPointer, fact) in AllFacts(proposed, ""))
             InspectFact(fact, factPointer, evidence.Ids, baselineInfo, context, hits);
         ValidateRecordContext(proposed, hits);
@@ -626,7 +632,8 @@ public static partial class ExamRecordValidator
         string arrayPointer,
         Dictionary<Guid, JsonObject> declaredPages,
         ExamRecordValidationContext context,
-        List<ExamRecordRuleHit> hits)
+        List<ExamRecordRuleHit> hits,
+        JsonArray? archived = null)
     {
         var info = new EvidenceInfo();
         if (ExamRecordJson.Arr(evidenceNode) is not { } array)
@@ -648,6 +655,9 @@ public static partial class ExamRecordValidator
             else
                 validId = id;
 
+            // Historical descriptors remain byte-for-byte attributable even after page retirement.
+            // The merge appends to the evidence array and never reorders or mutates prior entries.
+            var retained = archived != null && index < archived.Count && JsonNode.DeepEquals(archived[index], descriptor);
             Guid? pageGuid = null;
             var pageIdText = ExamRecordJson.Str(descriptor["pageId"]);
             if (pageIdText is null || !Guid.TryParse(pageIdText, out var parsedPage))
@@ -657,9 +667,9 @@ public static partial class ExamRecordValidator
             else
             {
                 pageGuid = parsedPage;
-                if (context.AuthorizedPages is not null && !context.AuthorizedPages.ContainsKey(parsedPage))
+                if (!retained && context.AuthorizedPages is not null && !context.AuthorizedPages.ContainsKey(parsedPage))
                     hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.ForeignReference, descriptorPointer + "/pageId", Details: Details(("reason", "page_outside_authorized_scope"), ("pageId", pageIdText))));
-                if (!declaredPages.ContainsKey(parsedPage))
+                if (!retained && !declaredPages.ContainsKey(parsedPage))
                     hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.ForeignReference, descriptorPointer + "/pageId", Details: Details(("reason", "page_not_declared_or_foreign"), ("pageId", pageIdText))));
             }
 
@@ -715,7 +725,7 @@ public static partial class ExamRecordValidator
                 }
             }
 
-            if (locatorKind == "verified_crop" && regionGuid is { } regionId && context.AuthorizedRegions is not null)
+            if (!retained && locatorKind == "verified_crop" && regionGuid is { } regionId && context.AuthorizedRegions is not null)
             {
                 if (!context.AuthorizedRegions.TryGetValue(regionId, out var authorizedRegion))
                 {
@@ -728,7 +738,7 @@ public static partial class ExamRecordValidator
                 }
             }
 
-            if (pageGuid is { } pageGuidValue && digestValid && sourceDigest is not null)
+            if (!retained && pageGuid is { } pageGuidValue && digestValid && sourceDigest is not null)
             {
                 if (declaredPages.TryGetValue(pageGuidValue, out var page))
                 {

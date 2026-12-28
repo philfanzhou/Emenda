@@ -67,6 +67,10 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
     private ExamRecordMergeResult Plan(JsonObject delta, ExamRecordValidationContext context, JsonObject? guidance)
     {
         var body = scope.BaseRevision == 0 ? EmptyBody() : scope.BaseBody.DeepClone().AsObject();
+        // Reconcile against the current inventory while keeping each earlier descriptor intact.
+        var priorPages = body["pages"]!;
+        if (scope.BaseRevision != 0) body["pages"] = CurrentPages(priorPages.AsArray());
+        var before = body.DeepClone();
         var source = body["source"]!.AsObject();
         var evidence = source["evidence"]!.AsArray();
         var checks = ExamRecordValidator.ValidateChange(body, delta, context);
@@ -77,7 +81,7 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
         }
         InspectInput(delta, "/delta");
         if (_issues.Count > 0) return Reject();
-        NormalizeEvidence(delta, evidence);
+        NormalizeEvidence(delta, evidence, context);
         if (_issues.Count > 0) return Reject();
 
         _match = new ExamRecordMatcher().Match(scope with { BaseBody = body }, new ExamRecordSubmission
@@ -99,14 +103,16 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
             MergeFields(source["recordContext"]!.AsObject(), contextDelta, "/source/recordContext", null);
         var normalized = ApplyContainers(body["questions"]!.AsArray(), Arr(delta["questions"]) ?? [], _match);
         if (_issues.Count > 0) return Reject();
-        var changed = scope.BaseRevision == 0 || !JsonNode.DeepEquals(scope.BaseBody, body);
+        var changed = scope.BaseRevision == 0 || !JsonNode.DeepEquals(before, body);
         if (changed)
         {
             body["rules"] = new JsonObject { ["version"] = ExamRecordRuleCatalogue.Version, ["digest"] = ExamRecordRuleCatalogue.Digest };
             if (guidance is not null) body["guidance"] = guidance.DeepClone();
             body["coverage"] = JsonSerializer.SerializeToNode(ExamRecordValidator.ComputeCoverage(body, context));
         }
-        var result = ExamRecordValidator.Validate(scope.BaseRevision == 0 ? null : scope.BaseBody, body, context);
+        else body["pages"] = priorPages;
+        var result = ExamRecordValidator.ValidateSnapshot(scope.BaseRevision == 0 ? null : scope.BaseBody,
+            body, context, retainHistoricalSources: true);
         if (!result.Accepted)
         {
             _issues.AddRange(result.Findings);
@@ -121,19 +127,28 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
         return new(true, changed, result.Outcome, body, diff, result.Findings, _match, result);
     }
 
-    private JsonObject EmptyBody()
+    private JsonArray CurrentPages(JsonArray previous)
     {
         var pages = new JsonArray();
         foreach (var page in scope.CurrentPages!.OrderBy(p => p.Order))
         {
-            var item = new JsonObject { ["pageId"] = page.PageId, ["order"] = page.Order, ["digest"] = page.Digest };
+            var item = previous.OfType<JsonObject>().FirstOrDefault(p =>
+                Str(p["pageId"]) == page.PageId && Str(p["digest"]) == page.Digest)?.DeepClone().AsObject() ?? new();
+            item["pageId"] = page.PageId;
+            item["order"] = page.Order;
+            item["digest"] = page.Digest;
             if (page.Role is "question" or "answer_card" or "mixed" or "other") item["role"] = page.Role;
             if (page.SourceVersion is not null) item["sourceVersion"] = page.SourceVersion;
             pages.Add(item);
         }
+        return pages;
+    }
+
+    private JsonObject EmptyBody()
+    {
         return new JsonObject
         {
-            ["formatVersion"] = 1, ["pages"] = pages, ["questions"] = new JsonArray(),
+            ["formatVersion"] = 1, ["pages"] = CurrentPages([]), ["questions"] = new JsonArray(),
             ["source"] = new JsonObject { ["recordContext"] = new JsonObject(), ["evidence"] = new JsonArray() }
         };
     }

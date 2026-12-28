@@ -206,6 +206,43 @@ public class ExamRecordMergeTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NewCapturePreservesOldCitationsButCannotReuseAStaleId(bool removed)
+    {
+        var body = Save(Delta());
+        var original = body.DeepClone();
+        var pages = removed ? Fx.CurrentPages().Skip(1).ToArray() :
+            Fx.CurrentPages().Select(p => p with { SourceVersion = "v2" }).ToArray();
+        var scope = Scope(body) with { CurrentPages = pages };
+        var current = pages.First();
+        var context = new ExamRecordValidationContext
+        {
+            AuthorizedPages = pages.ToDictionary(p => Guid.Parse(p.PageId),
+                p => new ExamRecordAuthorizedPage(p.SourceVersion, p.Digest))
+        };
+        var input = new JsonObject
+        {
+            ["evidence"] = new JsonArray(Fx.PageEvidence("now", current.PageId, current.Digest, current.SourceVersion!)),
+            ["questions"] = new JsonArray(new JsonObject
+            {
+                ["ref"] = "next", ["printedNumber"] = Read("9", "now"), ["paperSection"] = Read("A", "now")
+            })
+        };
+        var result = ExamRecordMerge.Apply(scope, Agent, input, Now, context);
+        Assert.True(result.Accepted, JsonSerializer.Serialize(result.Findings));
+        Assert.True(JsonNode.DeepEquals(original, body));
+        Assert.True(JsonNode.DeepEquals(body["source"]!["evidence"]![0], result.Snapshot!["source"]!["evidence"]![0]));
+        Assert.Equal(pages.Length, result.Snapshot!["pages"]!.AsArray().Count);
+        Assert.Equal(1, result.Validation!.Coverage.Pages.Covered);
+        var reuse = Delta();
+        reuse.Remove("evidence");
+        var denied = ExamRecordMerge.Apply(scope, Agent, reuse, Now, context);
+        Assert.False(denied.Accepted);
+        Assert.Contains(denied.Findings, f => f.Code == "stale_evidence");
+    }
+
+    [Theory]
     [InlineData("recordContext")]
     [InlineData("questions")]
     [InlineData("evidence")]
