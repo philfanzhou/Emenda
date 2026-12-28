@@ -92,7 +92,7 @@ internal sealed partial class ExamRecordMerge
         {
             "human_confirmation" => actor.Role != "teacher",
             "original_evidence" => !actor.IsService,
-            "correction" => !actor.IsAuthorizedCorrectionActor,
+            "correction" => !actor.IsAuthorizedCorrectionActor && actor.Role != "agent",
             "transcription" or "review" or "derivation" => false,
             _ => true
         }) Fail(Codes.FalseConfirmation, pointer + "/origin");

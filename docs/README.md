@@ -15,6 +15,7 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Private exam record identity decision tables and expected matches](./design/ExamRecordIdentityExamples.md)
 - [Private exam record matcher implementation and criterion traceability](./design/ExamRecordMatcher.md)
 - [Private exam record rule catalogue, coverage and score reconciliation](./design/ExamRecordRuleCatalogue.md)
+- [Scoped record reconciliation and field authority](./design/ExamRecordReconciliation.md)
 
 ## Authoritative product documentation
 

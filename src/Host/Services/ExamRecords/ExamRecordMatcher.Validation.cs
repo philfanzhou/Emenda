@@ -97,9 +97,10 @@ public sealed partial class ExamRecordMatcher
         {
             var origin = ExamRecordJson.StringMember(fact, "origin");
             var status = ExamRecordJson.StringMember(fact, "status");
-            if (origin is "correction" or "human_confirmation" or "original_evidence" or "review")
+            if (origin is "human_confirmation" or "original_evidence" ||
+                origin is "review" or "correction" && status != "unverified")
             {
-                detail = "an agent records readings only; corrections, human confirmations, reviews and original evidence require the service or an authorized teacher";
+                detail = "agent readings, review suggestions and proposed corrections must remain unverified";
                 return false;
             }
             if (status is "verified")
@@ -118,7 +119,8 @@ public sealed partial class ExamRecordMatcher
         foreach (var fact in ExamRecordJson.Facts(node))
         {
             if (ExamRecordJson.StringMember(fact, "origin") != "correction") continue;
-            if (!_actor.IsAuthorizedCorrectionActor)
+            var proposed = _actor.Role == "agent" && ExamRecordJson.StringMember(fact, "status") == "unverified";
+            if (!_actor.IsAuthorizedCorrectionActor && !proposed)
             {
                 code = ExamRecordRejectionCode.Unauthorized;
                 detail = "only an authorized teacher or the service may record a verified correction";
@@ -169,6 +171,14 @@ public sealed partial class ExamRecordMatcher
             if (target is not JsonObject targetFact || !ExamRecordJson.IsFact(targetFact))
             {
                 detail = "supersedes path does not name a fact in the preceding snapshot";
+                return false;
+            }
+            if (proposed && (existing.Kind != ExamRecordContainerKind.ResponsePosition ||
+                !path.StartsWith(existing.JsonPath + "/response/", StringComparison.Ordinal) ||
+                ExamRecordJson.StringMember(targetFact, "status") != "unverified"))
+            {
+                code = ExamRecordRejectionCode.Unauthorized;
+                detail = "an agent can propose a correction only to an unverified response reading";
                 return false;
             }
             if (supersedes["previousValue"] is { } previous && targetFact["value"] is { } current &&

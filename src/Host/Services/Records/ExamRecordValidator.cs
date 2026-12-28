@@ -809,7 +809,7 @@ public static partial class ExamRecordValidator
 
         if (origin == "human_confirmation" && role is not null && role != "teacher")
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.FalseConfirmation, factPointer + "/recordedBy", Details: Details(("reason", "human_confirmation_requires_teacher"), ("role", role))));
-        if (origin == "correction" && role is "agent" or "learner")
+        if (origin == "correction" && (role == "learner" || role == "agent" && status != "unverified"))
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.FalseConfirmation, factPointer + "/recordedBy", Details: Details(("reason", "correction_not_authorized"), ("role", role))));
         if (isExternalLink && role is not null && role != "service")
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.FalseConfirmation, factPointer + "/recordedBy", Details: Details(("reason", "external_link_requires_service"), ("role", role))));

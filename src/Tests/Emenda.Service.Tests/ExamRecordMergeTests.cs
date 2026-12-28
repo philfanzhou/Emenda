@@ -107,7 +107,14 @@ public class ExamRecordMergeTests
         var third = Save(Delta("B"), revised);
         Assert.True(JsonNode.DeepEquals(Answer(revised), Answer(third)));
         Assert.Single(Pos(third)["observations"]!.AsArray());
-        Assert.False(ExamRecordMerge.Apply(Scope(confirmed), Agent, correction, Now).Accepted);
+        var proposed = Save(correction, confirmed, Agent);
+        Assert.Equal("unverified", Answer(proposed)["status"]!.GetValue<string>());
+        Assert.Equal("blind-a", Answer(proposed)["recordedBy"]!["ref"]!.GetValue<string>());
+        var verified = Save(Delta("B"), confirmed);
+        var confirmAnswer = Delta("B");
+        Answer(confirmAnswer)["origin"] = "human_confirmation";
+        verified = Save(confirmAnswer, verified, Teacher);
+        Assert.False(ExamRecordMerge.Apply(Scope(verified), Agent, correction, Now).Accepted);
         fact["supersedes"]!["path"] = AnswerPath.Replace("finalAnswer", "state");
         Assert.False(ExamRecordMerge.Apply(Scope(confirmed), Teacher, correction, Now).Accepted);
         fact["supersedes"]!["path"] = AnswerPath;
@@ -125,7 +132,7 @@ public class ExamRecordMergeTests
         });
         var body = Save(delta, Save(Delta(null)));
         var addition = Delta(null);
-        Pos(addition)["observations"] = new JsonArray(new JsonObject { ["id"] = "review-1", ["text"] = Read("check credit") });
+        Pos(addition)["observations"] = new JsonArray(new JsonObject { ["id"] = "review-1", ["text"] = Read("check credit", origin: "review") });
         var after = Save(addition, body);
         Assert.True(JsonNode.DeepEquals(Pos(after)["originalMarking"], Pos(body)["originalMarking"]));
         Assert.Equal("blank_answer_line", Pos(after)["response"]!["state"]!["value"]!.GetValue<string>());

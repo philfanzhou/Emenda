@@ -10,7 +10,8 @@ internal sealed partial class ExamRecordMerge
     {
         fact["recordedBy"] = new JsonObject { ["role"] = actor.Role, ["ref"] = actor.Ref };
         fact["recordedAt"] = _timestamp;
-        fact["status"] = Str(fact["origin"]) is "correction" or "human_confirmation" or "original_evidence"
+        fact["status"] = actor.IsAuthorizedCorrectionActor &&
+            Str(fact["origin"]) is "correction" or "human_confirmation" or "original_evidence"
             ? "verified" : "unverified";
     }
 
@@ -110,6 +111,8 @@ internal sealed partial class ExamRecordMerge
             var supersedes = fact["supersedes"]!.AsObject();
             if (prior is null || Str(supersedes["path"]) != pointer ||
                 !JsonNode.DeepEquals(ResolvePointer(scope.BaseBody, pointer), prior) ||
+                !actor.IsAuthorizedCorrectionActor && (position is null || FactStatus(prior) != "unverified" ||
+                    FactOrigin(prior) is "original_evidence" or "human_confirmation") ||
                 !supersedes["evidence"]!.AsArray().Any(id => _fresh.Contains(Str(id)!)))
             {
                 Fail(Codes.InvalidCorrection, pointer);
