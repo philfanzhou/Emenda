@@ -1276,7 +1276,7 @@ public sealed class ExamRecordMatcherTests
     }
 
     [Fact]
-    public void LabelWithAContradictingPaperSectionDoesNotMatchTheLabelledPosition()
+    public void LabelInAnotherPaperSectionDoesNotMatchTheLabelledPosition()
     {
         var scope = Fx.Scope(Fx.BaseBody());
         var questions = Questions(new JsonObject
@@ -1302,7 +1302,7 @@ public sealed class ExamRecordMatcherTests
     }
 
     [Fact]
-    public void LabelWithAContradictingPrintedPathDoesNotMatchTheLabelledPosition()
+    public void LabelUnderAnotherSubpartDoesNotMatchTheLabelledPosition()
     {
         var scope = Fx.Scope(Fx.BaseBody());
         var questions = Questions(new JsonObject
