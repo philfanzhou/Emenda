@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "provider": "emenda",
+  "operations": [
+    {"name":"get_exam_record","version":1,"permission":"emenda_get_exam_record","effect":"read","maxRequestBytes":60000,"timeoutSeconds":45,"inputSchema":{"type":"object","properties":{"examId":{"type":"string","format":"uuid"},"requestId":{"type":"string","format":"uuid"},"payload":{"type":"string","maxLength":48000,"description":"JSON object for the operation, encoded as a string. Omit identity and scope fields."}},"required":["examId","requestId","payload"],"additionalProperties":false}},
+    {"name":"validate_exam_record","version":1,"permission":"emenda_validate_exam_record","effect":"read","maxRequestBytes":60000,"timeoutSeconds":45,"inputSchema":{"type":"object","properties":{"examId":{"type":"string","format":"uuid"},"requestId":{"type":"string","format":"uuid"},"payload":{"type":"string","maxLength":48000,"description":"JSON object for the operation, encoded as a string. Omit identity and scope fields."}},"required":["examId","requestId","payload"],"additionalProperties":false}},
+    {"name":"save_exam_record","version":1,"permission":"emenda_save_exam_record","effect":"write","maxRequestBytes":60000,"timeoutSeconds":45,"inputSchema":{"type":"object","properties":{"examId":{"type":"string","format":"uuid"},"requestId":{"type":"string","format":"uuid"},"payload":{"type":"string","maxLength":48000,"description":"JSON object for the operation, encoded as a string. Omit identity and scope fields."}},"required":["examId","requestId","payload"],"additionalProperties":false}}
+  ]
+}
