@@ -166,6 +166,36 @@ public sealed class CandidateScopeTests
     }
 
     [Fact]
+    public void PreviewReusesOnlyOneVerifiedBindingAndCannotAuthorizeADifferentItem()
+    {
+        var item = Guid.NewGuid();
+        var reference = JsonSerializer.SerializeToElement(new
+        {
+            revision = 2, questionStableId = "q", positions = new[] { new { stableId = "p1" }, new { stableId = "p2" } }
+        });
+        var link = JsonSerializer.SerializeToNode(new
+        {
+            status = "verified", recordedBy = new { role = "service" },
+            value = new { kind = "candidate", targetId = item.ToString("D") }
+        })!;
+        document["questions"]![0]!["externalLinks"] = new JsonArray(link);
+        First["externalLinks"] = new JsonArray(link.DeepClone());
+        var original = document.DeepClone();
+        JsonObject Preview() => ExamCandidateAssociation.PreviewScope(document, reference, 2, pages, candidate);
+        var verified = ExamCandidateAssociation.ResolveScope(document, reference, 2, pages, candidate, item);
+        Assert.NotNull(verified);
+        Assert.True(JsonNode.DeepEquals(verified.Scope, Preview()));
+        Assert.True(JsonNode.DeepEquals(original, document));
+        Assert.Null(ExamCandidateAssociation.ResolveScope(document, reference, 2, pages, candidate));
+        Assert.Null(ExamCandidateAssociation.ResolveScope(document, reference, 2, pages, candidate, Guid.NewGuid()));
+        link["status"] = "superseded";
+        Assert.Equal("rejected", Preview()["state"]!.ToString());
+        link["status"] = "verified";
+        link["value"]!["targetId"] = Guid.NewGuid().ToString("D");
+        Assert.Equal("rejected", Preview()["state"]!.ToString());
+    }
+
+    [Fact]
     public void LegacyPromotionRetainsTheBoundItemAndCannotMoveIt()
     {
         var item = Guid.NewGuid();
