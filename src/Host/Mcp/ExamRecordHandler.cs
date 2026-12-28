@@ -12,7 +12,7 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
         JsonElement Compatibility = default);
 
     public IReadOnlyCollection<string> Operations => config.GetValue<bool>("Emenda:Mcp:ExamRecords")
-        ? ["get_exam_record"] : [];
+        ? ["get_exam_record", "validate_exam_record"] : [];
 
     public bool Authorized(ExamDelegation call) => Operations.Contains(call.Operation) &&
         db.CallerScope == call.Caller && call.Exam != Guid.Empty && ExamDispatcher.Enabled(config, call.Caller);
@@ -20,6 +20,12 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
     public async Task<object> ExecuteAsync(ExamDelegation call, JsonElement payload, CancellationToken ct)
     {
         if (!Authorized(call)) throw new ExamRecordException("record_unavailable");
+        if (call.Operation == "validate_exam_record")
+        {
+            var preview = await ExamRecordProposal.PrepareAsync(db, call, payload.Read<ExamRecordChange>(), ct);
+            if (!Authorized(call)) throw new ExamRecordException("record_unavailable");
+            return preview.Preview(call);
+        }
         var query = payload.Read<Query>();
         if (query.View is not ("summary" or "questions" or "pages") || query.Revision <= 0 ||
             payload.TryGetProperty("revision", out _) && query.Revision == null ||

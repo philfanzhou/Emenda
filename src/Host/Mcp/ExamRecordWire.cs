@@ -50,6 +50,9 @@ internal static class ExamRecordWire
             _ => "Check the operation schema, references and current scope."
         };
         var error = new { code, severity = "error", ruleId = "ruoyu.exam-record/" + code, ruleVersion = "1", pointer = "/", repair };
+        if (exception is ExamRecordException { CurrentRevision: { } actual } && code == "revision_conflict")
+            return Response(call, new { error = new { error.code, error.severity, error.ruleId, error.ruleVersion,
+                error.pointer, error.repair, details = new { currentRevision = actual } } });
         return code == "record_unavailable"
             ? new { contractId = Contract, operation = "emenda_" + call.Operation, error }
             : Response(call, new { error });
