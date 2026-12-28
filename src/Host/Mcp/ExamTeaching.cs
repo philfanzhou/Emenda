@@ -24,8 +24,8 @@ internal sealed class ExamTeaching
 
     internal static readonly Release[] Releases =
     [
-        new("emenda-exam-analysis", "71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f",
-            ["emenda_get_exam_analysis_context", "emenda_get_exam_page"]),
+        new("emenda-exam-analysis", "19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28",
+            ["emenda_get_exam_analysis_context", "emenda_get_exam_page"], "1.1.0"),
         new("emenda-exam-grading", "8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702",
             ["emenda_get_exam"]),
         new("emenda-exam-annotation", "2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e",

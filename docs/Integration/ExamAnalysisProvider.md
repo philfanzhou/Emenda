@@ -133,13 +133,13 @@ Use `{"replace":{"before":"old paragraph","after":"revised paragraph"}}` as the 
 
 Drafts may have unresolved references. Correct findings using their code, severity, field, line, column and recovery guidance. Re-read the current draft after a conflict and explicitly reapply intended changes. Only publication makes the new version visible to learners. Publication checks the same domain rules even when the client omitted validation. Resource handles always require fresh permissions for the corresponding read.
 
-## Exam teaching release 1.0.0
+## Exam teaching packages
 
 The five existing exam packages and the optional private record guide target contract v1. Emenda authored the examples from synthetic problems. No uploaded papers, student identifiers, executable files or credentials are included. Chapter order and titles are suggestions only. The four subject guides live with the mistake analysis skill. Each guide carries version 1.0.0.
 
 | Package | Minimum visible gateway permissions | Manifest SHA-256 |
 | --- | --- | --- |
-| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f` |
+| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) 1.1.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28` |
 | [emenda-exam-grading](../../src/Host/Mcp/Skills/emenda-exam-grading/SKILL.md) | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
 | [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
 | [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472` |
@@ -155,6 +155,8 @@ For release verification run `TeachingBundleTests`, `ExamRecordGuideTests` and `
 During the coordinated release, keep the 1.0.0 exam and mistake workflow manifests and changing files embedded under `Mcp/LegacyTeaching`. List their verified digest URIs alongside current files. Shared bytes appear once. Unchanged references must still match the earlier manifest. A gateway with an old policy can fetch the original version by exact URI. The current local installation directory contains only the active version. The private guide additionally requires the provider's exam record capability to be enabled.
 
 ### Private record release inputs
+
+The exam workflow 1.1.0 adds optional record read, validate and save actions without changing the minimum grants. The previous 1.0.0 manifest remains available at `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f`. The legacy context availability version remains 1.0.0. Clients select each workflow by its published manifest version and digest. Follow the [full-paper checklist](../../src/Host/Mcp/Skills/emenda-exam-analysis/references/checklist.md) to collect once, verify individual outcomes and hand off any incomplete work.
 
 The [manifest](../../src/Host/Mcp/Skills/emenda-exam-records/manifest.json) pins the capture guide, protocol, examples and [rule index](../../src/Host/Mcp/Skills/emenda-exam-records/references/rules.md). The document uses [format 1](../design/ExamRecords.v1.schema.json). Check its independent [catalogue version and digest](../design/ExamRecordRuleCatalogue.md) against the executable catalogue. Each entry names the responsible layer, trigger, evidence, expected finding, repair and contrasting fixtures. `ExamRecordGuideTests` verifies every entry and the consumer policy fixture.
 
