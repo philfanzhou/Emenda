@@ -178,8 +178,10 @@ internal static class ExamRecordScoreAnalyzer
         internal bool IndependentCorroboration { get; init; } = true;
         internal bool IsSynthetic { get; init; }
 
-        internal decimal? ChosenEarned => DeclaredEarned ?? ComputedEarned;
-        internal decimal? ChosenMaximum => DeclaredMaximum ?? ComputedMaximum;
+        // A group that omits a declared value and spans more than one basis is unresolved: its own-basis
+        // marks contribute under the group basis and a declared value never absorbs or relabels another basis.
+        internal decimal? ChosenEarned => UnresolvedMixedDeclaration ? ComputedEarned : DeclaredEarned ?? ComputedEarned;
+        internal decimal? ChosenMaximum => UnresolvedMixedDeclaration ? ComputedMaximum : DeclaredMaximum ?? ComputedMaximum;
         internal bool Complete => !UnresolvedMixedDeclaration && (IsSynthetic
             ? ChosenEarned.HasValue && ChosenMaximum.HasValue
             : DeclaredEarned.HasValue && DeclaredMaximum.HasValue && ChosenEarned.HasValue && ChosenMaximum.HasValue);
@@ -220,6 +222,7 @@ internal static class ExamRecordScoreAnalyzer
         var explicitGroups = ReadGroups(question, questionPointer, positionByRef, sharedById);
         var groupStates = new List<GroupState>(explicitGroups);
         var byBasisEntries = new List<(string Basis, decimal Earned, decimal? Maximum, bool Complete)>();
+        var controlConsumedMarks = new HashSet<string>(StringComparer.Ordinal);
 
         // Control totals reconcile their directly scored members and derive one residual group.
         var controlGroups = explicitGroups.Where(group => group.Basis == BasisRecorded).ToList();
@@ -251,6 +254,7 @@ internal static class ExamRecordScoreAnalyzer
                 directlyScored.Add(positionRef);
                 foreach (var mark in directMarks)
                 {
+                    controlConsumedMarks.Add(mark.Pointer);
                     if (mark.Value is { } value)
                         directEarned += value;
                     if (mark.Maximum is { } maximum)
@@ -263,6 +267,7 @@ internal static class ExamRecordScoreAnalyzer
                          && mark.AppliesTo.All(controlPositions.Contains)))
             {
                 directKnown = true;
+                controlConsumedMarks.Add(shared.Pointer);
                 foreach (var positionRef in shared.AppliesTo)
                     directlyScored.Add(positionRef);
                 if (shared.Value is { } value)
@@ -309,7 +314,11 @@ internal static class ExamRecordScoreAnalyzer
                 }
                 var directMatches = directMaxComplete && directEarned == group.DeclaredEarned.Value && directMaximum == group.DeclaredMaximum.Value;
                 if (!directMatches)
+                {
                     hits.Add(MismatchHit(group, residualPositions.Count == 0 ? "recorded_control_direct_sum" : "recorded_control_residual_negative"));
+                    // The direct contribution stays visible as a fact even when it does not match the control.
+                    byBasisEntries.Add((BasisDirect, directEarned, directMaxComplete ? directMaximum : (decimal?)null, directMaxComplete));
+                }
                 else if (residualPositions.Count > 0)
                     byBasisEntries.Add((BasisDirect, directEarned, directMaximum, true));
                 else
@@ -365,26 +374,79 @@ internal static class ExamRecordScoreAnalyzer
             }
         }
 
-        // An explicit score group that omits a declared value falls back only to member marks of its own
-        // basis. Marks of another basis inside such a group stay in their own basis bucket and are never
-        // absorbed or relabelled.
-        if (explicitGroups.Count > 0 && !unscored)
+        // Every position mark and shared mark is a contribution. An explicit group that declares both
+        // earned and maximum owns the contributors of its members. A group that omits a declared value
+        // owns only member contributors of its own basis, so other-basis contributors stay in their own
+        // basis. Any contributor not owned by an explicit group is still grouped by its declared basis so
+        // recorded, direct, reconstructed, estimated and unknown values stay separate, never disappear and
+        // each shared mark is counted once.
+        if (!unscored)
         {
             var consumedMarks = new HashSet<string>(StringComparer.Ordinal);
-            var basisBuckets = new Dictionary<string, ImplicitBasisGroup>(StringComparer.Ordinal);
+            var unresolvedMixedMarks = new HashSet<string>(StringComparer.Ordinal);
+            static bool FullyDeclared(GroupState group) =>
+                group.DeclaredEarned.HasValue && group.DeclaredMaximum.HasValue;
+            foreach (var group in explicitGroups.Where(FullyDeclared))
+            {
+                foreach (var member in group.Members)
+                {
+                    if (positionByRef.TryGetValue(member, out var position))
+                    {
+                        foreach (var mark in position.Marks)
+                            consumedMarks.Add(mark.Pointer);
+                    }
+                    else if (sharedById.TryGetValue(member, out var shared))
+                    {
+                        consumedMarks.Add(shared.Pointer);
+                    }
+                }
+            }
+            foreach (var pointer in controlConsumedMarks)
+                consumedMarks.Add(pointer);
+            foreach (var group in explicitGroups.Where(group => !FullyDeclared(group)))
+            {
+                foreach (var member in group.Members)
+                {
+                    if (positionByRef.TryGetValue(member, out var position))
+                    {
+                        foreach (var mark in position.Marks)
+                        {
+                            if (NormalizeBasis(mark.Basis) == group.EffectiveBasis)
+                            {
+                                consumedMarks.Add(mark.Pointer);
+                                continue;
+                            }
+                            if (group.UnresolvedMixedDeclaration)
+                                unresolvedMixedMarks.Add(mark.Pointer);
+                        }
+                    }
+                    else if (sharedById.TryGetValue(member, out var shared))
+                    {
+                        if (NormalizeBasis(shared.Basis) == group.EffectiveBasis)
+                        {
+                            consumedMarks.Add(shared.Pointer);
+                            continue;
+                        }
+                        if (group.UnresolvedMixedDeclaration)
+                            unresolvedMixedMarks.Add(shared.Pointer);
+                    }
+                }
+            }
+            var syntheticBuckets = new Dictionary<string, ImplicitBasisGroup>(StringComparer.Ordinal);
             ImplicitBasisGroup Bucket(string? declaredBasis)
             {
                 var basis = NormalizeBasis(declaredBasis);
-                if (!basisBuckets.TryGetValue(basis, out var bucket))
+                if (!syntheticBuckets.TryGetValue(basis, out var bucket))
                 {
                     bucket = new ImplicitBasisGroup { Basis = basis };
-                    basisBuckets[basis] = bucket;
+                    syntheticBuckets[basis] = bucket;
                 }
                 return bucket;
             }
-            void AddBucketValue(ImplicitBasisGroup bucket, string member, IEnumerable<string> memberPositions, decimal? value, decimal? maximum, bool unresolvedMixedDeclaration)
+            void AddContribution(string pointer, string? markBasis, string member, IEnumerable<string> memberPositions, decimal? value, decimal? maximum)
             {
-                if (unresolvedMixedDeclaration)
+                var bucket = Bucket(markBasis);
+                if (unresolvedMixedMarks.Contains(pointer))
                     bucket.UnresolvedMixedDeclaration = true;
                 if (!bucket.Members.Contains(member))
                     bucket.Members.Add(member);
@@ -403,71 +465,32 @@ internal static class ExamRecordScoreAnalyzer
                 else if (value.HasValue)
                     bucket.MaxComplete = false;
             }
-            static bool FullyDeclared(GroupState group) =>
-                group.DeclaredEarned.HasValue && group.DeclaredMaximum.HasValue;
-            foreach (var group in explicitGroups.Where(FullyDeclared))
+            foreach (var position in positions)
             {
-                foreach (var member in group.Members)
+                foreach (var mark in position.Marks)
                 {
-                    if (positionByRef.TryGetValue(member, out var position))
-                    {
-                        foreach (var mark in position.Marks)
-                            consumedMarks.Add(mark.Pointer);
-                    }
-                    else if (sharedById.TryGetValue(member, out var shared))
-                    {
-                        consumedMarks.Add(shared.Pointer);
-                    }
+                    if (consumedMarks.Contains(mark.Pointer))
+                        continue;
+                    AddContribution(mark.Pointer, mark.Basis, position.Ref, [position.Ref], mark.Value, mark.Maximum);
                 }
             }
-            var missingDeclarationGroups = explicitGroups.Where(group => !FullyDeclared(group)).ToList();
-            foreach (var group in missingDeclarationGroups)
+            foreach (var shared in sharedMarks)
             {
-                foreach (var member in group.Members)
-                {
-                    if (positionByRef.TryGetValue(member, out var position))
-                    {
-                        foreach (var mark in position.Marks.Where(mark => NormalizeBasis(mark.Basis) == group.EffectiveBasis))
-                            consumedMarks.Add(mark.Pointer);
-                    }
-                    else if (sharedById.TryGetValue(member, out var shared)
-                             && NormalizeBasis(shared.Basis) == group.EffectiveBasis)
-                    {
-                        consumedMarks.Add(shared.Pointer);
-                    }
-                }
+                if (consumedMarks.Contains(shared.Pointer))
+                    continue;
+                AddContribution(shared.Pointer, shared.Basis, shared.Id, shared.AppliesTo, shared.Value, shared.Maximum);
             }
-            foreach (var group in missingDeclarationGroups)
-            {
-                foreach (var member in group.Members)
-                {
-                    if (positionByRef.TryGetValue(member, out var position))
-                    {
-                        foreach (var mark in position.Marks)
-                        {
-                            if (NormalizeBasis(mark.Basis) == group.EffectiveBasis || !consumedMarks.Add(mark.Pointer))
-                                continue;
-                            AddBucketValue(Bucket(mark.Basis), member, [member], mark.Value, mark.Maximum, group.UnresolvedMixedDeclaration);
-                        }
-                    }
-                    else if (sharedById.TryGetValue(member, out var shared))
-                    {
-                        if (NormalizeBasis(shared.Basis) == group.EffectiveBasis || !consumedMarks.Add(shared.Pointer))
-                            continue;
-                        AddBucketValue(Bucket(shared.Basis), member, shared.AppliesTo, shared.Value, shared.Maximum, group.UnresolvedMixedDeclaration);
-                    }
-                }
-            }
-            var syntheticBuckets = basisBuckets.Values
+            var activeBuckets = syntheticBuckets.Values
                 .Where(bucket => bucket.Members.Count > 0 && bucket.AnyValue)
                 .OrderBy(bucket => BasisRank(bucket.Basis))
                 .ThenBy(bucket => bucket.Basis, StringComparer.Ordinal)
                 .ToList();
-            foreach (var bucket in syntheticBuckets)
+            var plainMarkId = explicitGroups.Count == 0 && activeBuckets.Count == 1;
+            foreach (var bucket in activeBuckets)
             {
                 groupStates.Add(new GroupState
                 {
-                    Id = "(marks:" + bucket.Basis + ")",
+                    Id = plainMarkId ? "(marks)" : "(marks:" + bucket.Basis + ")",
                     Node = question,
                     Pointer = questionPointer,
                     Members = bucket.Members,
@@ -477,84 +500,6 @@ internal static class ExamRecordScoreAnalyzer
                     MemberPositions = bucket.MemberPositions,
                     IsSynthetic = true,
                     UnresolvedMixedDeclaration = bucket.UnresolvedMixedDeclaration,
-                });
-            }
-        }
-
-        if (explicitGroups.Count == 0 && !unscored)
-        {
-            // Without explicit score groups, marks and shared marks are grouped by their declared basis so
-            // recorded, direct, reconstructed, estimated and unknown values stay separate and are never relabelled.
-            var implicitBuckets = new Dictionary<string, ImplicitBasisGroup>(StringComparer.Ordinal);
-            ImplicitBasisGroup Bucket(string? declaredBasis)
-            {
-                var basis = NormalizeBasis(declaredBasis);
-                if (!implicitBuckets.TryGetValue(basis, out var bucket))
-                {
-                    bucket = new ImplicitBasisGroup { Basis = basis };
-                    implicitBuckets[basis] = bucket;
-                }
-                return bucket;
-            }
-            foreach (var position in positions)
-            {
-                if (position.Marks.Count == 0)
-                    continue;
-                foreach (var mark in position.Marks)
-                {
-                    var bucket = Bucket(mark.Basis);
-                    if (!bucket.Members.Contains(position.Ref))
-                        bucket.Members.Add(position.Ref);
-                    if (!bucket.MemberPositions.Contains(position.Ref))
-                        bucket.MemberPositions.Add(position.Ref);
-                    if (mark.Value is { } value)
-                    {
-                        bucket.Earned += value;
-                        bucket.AnyValue = true;
-                    }
-                    if (mark.Maximum is { } top)
-                        bucket.Maximum += top;
-                    else if (mark.Value.HasValue)
-                        bucket.MaxComplete = false;
-                }
-            }
-            foreach (var shared in sharedMarks)
-            {
-                var bucket = Bucket(shared.Basis);
-                bucket.Members.Add(shared.Id);
-                foreach (var positionRef in shared.AppliesTo)
-                {
-                    if (!bucket.MemberPositions.Contains(positionRef))
-                        bucket.MemberPositions.Add(positionRef);
-                }
-                if (shared.Value is { } value)
-                {
-                    bucket.Earned += value;
-                    bucket.AnyValue = true;
-                }
-                if (shared.Maximum is { } top)
-                    bucket.Maximum += top;
-                else if (shared.Value.HasValue)
-                    bucket.MaxComplete = false;
-            }
-            var activeBuckets = implicitBuckets.Values
-                .Where(bucket => bucket.Members.Count > 0 && bucket.AnyValue)
-                .OrderBy(bucket => BasisRank(bucket.Basis))
-                .ThenBy(bucket => bucket.Basis, StringComparer.Ordinal)
-                .ToList();
-            foreach (var bucket in activeBuckets)
-            {
-                groupStates.Add(new GroupState
-                {
-                    Id = activeBuckets.Count == 1 ? "(marks)" : "(marks:" + bucket.Basis + ")",
-                    Node = question,
-                    Pointer = questionPointer,
-                    Members = bucket.Members,
-                    Basis = bucket.Basis,
-                    ComputedEarned = bucket.Earned,
-                    ComputedMaximum = bucket.MaxComplete ? bucket.Maximum : null,
-                    MemberPositions = bucket.MemberPositions,
-                    IsSynthetic = true,
                 });
             }
         }
@@ -586,12 +531,12 @@ internal static class ExamRecordScoreAnalyzer
 
         foreach (var group in explicitGroups)
         {
-            if (group.EffectiveBasis == BasisRecorded)
+            if (group.EffectiveBasis is BasisUnknown or BasisEstimated)
                 continue;
-            if (group.EffectiveBasis == BasisUnknown)
-                continue;
-            if (group.EffectiveBasis == BasisEstimated)
-                continue;
+            if (group.UnresolvedMixedDeclaration)
+                continue; // unresolved mixed declaration: members contribute separately without a spurious mismatch
+            if (group.EffectiveBasis == BasisRecorded && group.DeclaredEarned.HasValue && group.DeclaredMaximum.HasValue)
+                continue; // a fully declared control already compared its declaration
             var declaredMismatch =
                 (group.DeclaredEarned.HasValue && group.ComputedEarned.HasValue && group.DeclaredEarned.Value != group.ComputedEarned.Value)
                 || (group.DeclaredMaximum.HasValue && group.ComputedMaximum.HasValue && group.DeclaredMaximum.Value != group.ComputedMaximum.Value);
@@ -855,8 +800,11 @@ internal static class ExamRecordScoreAnalyzer
                         matchingMaxComplete = false;
                 }
             }
+            var countedMembers = new HashSet<string>(StringComparer.Ordinal);
             foreach (var member in members)
             {
+                if (!countedMembers.Add(member))
+                    continue; // duplicate_member is already reported; never count the same member twice
                 if (positions.TryGetValue(member, out var position))
                 {
                     memberPositions.Add(member);

@@ -977,6 +977,288 @@ public sealed class ExamRecordValidationTests
     }
 
     [Fact]
+    public void UngroupedMarkStaysInOfficialTotalBesideRecordedControl()
+    {
+        var document = ExamRecordFixtures.UngroupedMarkKeptBesideRecordedControlDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code is "score_mismatch" or "score_incomplete");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.True(question.HasScore);
+        Assert.True(question.Complete);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(9m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+
+        var recorded = Assert.Single(question.ByBasis, basis => basis.Basis == "recorded");
+        Assert.Equal(2m, recorded.Earned);
+        Assert.Equal(5m, recorded.Maximum!.Value);
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(5m, direct.Earned);
+        Assert.Equal(9m, direct.Maximum!.Value);
+        Assert.Equal(2, direct.Groups);
+
+        var ungrouped = Assert.Single(question.Groups, group => group.Id == "(marks:direct)");
+        Assert.Equal(new[] { "p2" }, ungrouped.ScoredPositions);
+        Assert.True(ungrouped.CountsTowardQuestionTotal);
+        Assert.Equal(3m, ungrouped.ComputedEarned!.Value);
+        Assert.Equal(4m, ungrouped.ComputedMaximum!.Value);
+    }
+
+    [Fact]
+    public void UngroupedMarkStaysInOfficialTotalBesideExplicitGroup()
+    {
+        var document = ExamRecordFixtures.UngroupedMarkKeptBesideExplicitGroupDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code is "score_mismatch" or "score_incomplete");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.True(question.Complete);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(9m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+
+        var reconstructed = Assert.Single(question.ByBasis, basis => basis.Basis == "reconstructed");
+        Assert.Equal(2m, reconstructed.Earned);
+        Assert.Equal(5m, reconstructed.Maximum!.Value);
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(3m, direct.Earned);
+        Assert.Equal(4m, direct.Maximum!.Value);
+    }
+
+    [Fact]
+    public void UngroupedRecordedMarkSurvivesAnEstimatedGroup()
+    {
+        var document = ExamRecordFixtures.UngroupedRecordedMarkKeptBesideEstimatedGroupDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.Contains(result.Findings, finding => finding.Code == "estimated_score" && finding.Severity == "info");
+        Assert.DoesNotContain(result.Findings, finding => finding.Code is "score_mismatch" or "score_incomplete");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.True(question.HasScore);
+        Assert.True(question.Complete);
+        Assert.Equal(3m, question.Earned!.Value);
+        Assert.Equal(4m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+
+        var recorded = Assert.Single(question.ByBasis, basis => basis.Basis == "recorded");
+        Assert.Equal(3m, recorded.Earned);
+        Assert.Equal(4m, recorded.Maximum!.Value);
+        var estimated = Assert.Single(question.ByBasis, basis => basis.Basis == "estimated");
+        Assert.Equal(2m, estimated.Earned);
+        Assert.Equal(5m, estimated.Maximum!.Value);
+
+        var estimatedGroup = Assert.Single(question.Groups, group => group.Id == "g-est");
+        Assert.False(estimatedGroup.CountsTowardQuestionTotal);
+        var recordedGroup = Assert.Single(question.Groups, group => group.Id == "(marks:recorded)");
+        Assert.True(recordedGroup.CountsTowardQuestionTotal);
+    }
+
+    [Fact]
+    public void UngroupedSharedMarkIsCountedOnceBesideExplicitGroup()
+    {
+        var document = ExamRecordFixtures.SharedMarkKeptBesideExplicitGroupDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.Empty(result.Findings);
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.True(question.Complete);
+        Assert.Equal(3m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+
+        var recorded = Assert.Single(question.ByBasis, basis => basis.Basis == "recorded");
+        Assert.Equal(2m, recorded.Earned);
+        Assert.Equal(2m, recorded.Maximum!.Value);
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(1m, direct.Earned);
+        Assert.Equal(5m, direct.Maximum!.Value);
+
+        var sharedGroup = Assert.Single(question.Groups, group => group.Id == "(marks:direct)");
+        Assert.Equal(new[] { "sm1" }, sharedGroup.Members);
+        Assert.Equal(new[] { "p1", "p2" }, sharedGroup.ScoredPositions);
+        Assert.True(sharedGroup.CountsTowardQuestionTotal);
+        Assert.Equal(1m, sharedGroup.ComputedEarned!.Value);
+    }
+
+    [Fact]
+    public void PartiallyDeclaredMixedBasisGroupDeclaringEarnedCountsMembersOnce()
+    {
+        var document = ExamRecordFixtures.MixedBasisGroupPartiallyDeclaredEarnedDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Severity == "warning"
+            && finding.Pointer == "/questions/0/scoreGroups/0/maximum");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+        Assert.False(question.Complete);
+        Assert.Equal(5m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(7m, result.Reconciliation.Overall.Maximum!.Value);
+        Assert.False(result.Reconciliation.Overall.Complete);
+
+        var group = Assert.Single(question.Groups, candidate => candidate.Id == "g-recon");
+        Assert.Equal(5m, group.DeclaredEarned!.Value);
+        Assert.Null(group.DeclaredMaximum);
+        Assert.Equal(3m, group.ComputedEarned!.Value);
+        Assert.Equal(5m, group.ComputedMaximum!.Value);
+        Assert.True(group.CountsTowardQuestionTotal);
+        Assert.False(group.Complete);
+
+        var direct = Assert.Single(question.Groups, candidate => candidate.Id == "(marks:direct)");
+        Assert.Equal(2m, direct.ComputedEarned!.Value);
+        Assert.Equal(2m, direct.ComputedMaximum!.Value);
+        Assert.True(direct.CountsTowardQuestionTotal);
+        Assert.False(direct.Complete);
+
+        var reconstructedBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "reconstructed");
+        Assert.Equal(3m, reconstructedBasis.Earned);
+        Assert.Equal(5m, reconstructedBasis.Maximum!.Value);
+        Assert.False(reconstructedBasis.Complete);
+        var directBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(2m, directBasis.Earned);
+        Assert.Equal(2m, directBasis.Maximum!.Value);
+        Assert.False(directBasis.Complete);
+    }
+
+    [Fact]
+    public void PartiallyDeclaredMixedBasisGroupDeclaringMaximumCountsMembersOnce()
+    {
+        var document = ExamRecordFixtures.MixedBasisGroupPartiallyDeclaredMaximumDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Severity == "warning"
+            && finding.Pointer == "/questions/0/scoreGroups/0/earned");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+        Assert.False(question.Complete);
+
+        var group = Assert.Single(question.Groups, candidate => candidate.Id == "g-recon");
+        Assert.Null(group.DeclaredEarned);
+        Assert.Equal(7m, group.DeclaredMaximum!.Value);
+        Assert.Equal(3m, group.ComputedEarned!.Value);
+        Assert.Equal(5m, group.ComputedMaximum!.Value);
+        Assert.True(group.CountsTowardQuestionTotal);
+        Assert.False(group.Complete);
+
+        var reconstructedBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "reconstructed");
+        Assert.Equal(3m, reconstructedBasis.Earned);
+        Assert.Equal(5m, reconstructedBasis.Maximum!.Value);
+        Assert.False(reconstructedBasis.Complete);
+        var directBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(2m, directBasis.Earned);
+        Assert.Equal(2m, directBasis.Maximum!.Value);
+        Assert.False(directBasis.Complete);
+    }
+
+    [Fact]
+    public void PartiallyDeclaredRecordedMixedBasisGroupCountsMembersOnce()
+    {
+        var document = ExamRecordFixtures.RecordedMixedBasisGroupPartiallyDeclaredDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Pointer == "/questions/0/scoreGroups/0/maximum");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+        Assert.False(question.Complete);
+
+        var group = Assert.Single(question.Groups, candidate => candidate.Id == "g-rec");
+        Assert.Equal(3m, group.ComputedEarned!.Value);
+        Assert.Equal(5m, group.ComputedMaximum!.Value);
+        Assert.True(group.CountsTowardQuestionTotal);
+        Assert.False(group.Complete);
+
+        var recorded = Assert.Single(question.ByBasis, basis => basis.Basis == "recorded");
+        Assert.Equal(3m, recorded.Earned);
+        Assert.Equal(5m, recorded.Maximum!.Value);
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(2m, direct.Earned);
+        Assert.Equal(2m, direct.Maximum!.Value);
+    }
+
+    [Fact]
+    public void RecordedGroupDeclaringOneFieldStillReportsMismatch()
+    {
+        var document = ExamRecordFixtures.RecordedGroupPartiallyDeclaredMismatchDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        var mismatch = Assert.Single(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Equal("warning", mismatch.Severity);
+        Assert.Equal("/questions/0/scoreGroups/0", mismatch.Pointer);
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Pointer == "/questions/0/scoreGroups/0/maximum");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(4m, question.Earned!.Value);
+        Assert.Equal(5m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+        Assert.False(question.Complete);
+    }
+
+    [Fact]
+    public void DuplicateMemberIsNeverCountedTwiceInReconciliation()
+    {
+        var fixture = ExamRecordFixtures.Build("duplicate_score_group_member_rejected");
+        var result = ExamRecordValidator.Validate(null, fixture.Document!);
+
+        Assert.False(result.Accepted);
+        var error = Assert.Single(result.Findings, finding => finding.Code == "duplicate_member");
+        Assert.Equal("error", error.Severity);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(2m, question.Earned!.Value);
+        Assert.Equal(5m, question.Maximum!.Value);
+    }
+
+    [Fact]
+    public void ControlWithNegativeResidualKeepsDirectContributionVisible()
+    {
+        var document = ExamRecordFixtures.ControlWithNegativeResidualDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        var mismatch = Assert.Single(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Equal("/questions/0/scoreGroups/0", mismatch.Pointer);
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(1m, question.Earned!.Value);
+        Assert.Equal(5m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(2m, direct.Earned);
+        Assert.Equal(3m, direct.Maximum!.Value);
+        Assert.True(direct.Complete);
+    }
+
+    [Fact]
     public void SnapshotRejectsBaselineStableIdMovedToAnotherContainerKind()
     {
         var baseline = ExamRecordFixtures.Clean();

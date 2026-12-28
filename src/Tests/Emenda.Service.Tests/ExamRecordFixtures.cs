@@ -1089,6 +1089,101 @@ internal static class ExamRecordFixtures
         return document;
     }
 
+    internal static JsonObject UngroupedMarkKeptBesideRecordedControlDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        first["originalMarking"] = new JsonArray(Mark("m1", 2, 5, "direct"));
+        var second = Position("p2", "sid-p2", withMark: false);
+        second["originalMarking"] = new JsonArray(Mark("m2", 3, 4, "direct"));
+        question["responsePositions"] = new JsonArray(first, second);
+        question["scoreGroups"] = new JsonArray(Group("g1", new[] { "p1" }, 2, 5, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject UngroupedMarkKeptBesideExplicitGroupDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        var second = Position("p2", "sid-p2", withMark: false);
+        second["originalMarking"] = new JsonArray(Mark("m2", 3, 4, "direct"));
+        question["responsePositions"] = new JsonArray(first, second);
+        question["scoreGroups"] = new JsonArray(Group("g1", new[] { "p1" }, 2, 5, "reconstructed"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject UngroupedRecordedMarkKeptBesideEstimatedGroupDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        var second = Position("p2", "sid-p2", withMark: false);
+        second["originalMarking"] = new JsonArray(Mark("m2", 3, 4, "recorded"));
+        question["responsePositions"] = new JsonArray(first, second);
+        question["scoreGroups"] = new JsonArray(Group("g-est", new[] { "p1" }, 2, 5, "estimated"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject SharedMarkKeptBesideExplicitGroupDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        var second = Position("p2", "sid-p2", withMark: false);
+        var third = Position("p3", "sid-p3", withMark: false);
+        third["originalMarking"] = new JsonArray(Mark("m3", 2, 2, "recorded"));
+        question["responsePositions"] = new JsonArray(first, second, third);
+        question["sharedMarks"] = new JsonArray(SharedMark("sm1", new[] { "p1", "p2" }, 1, 5, "direct"));
+        question["scoreGroups"] = new JsonArray(Group("g1", new[] { "p3" }, 2, 2, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(3, 3), Slice(3, 3));
+        return document;
+    }
+
+    internal static JsonObject MixedBasisGroupPartiallyDeclaredEarnedDocument() => MixedBasisGroupDocument(5, null);
+
+    internal static JsonObject MixedBasisGroupPartiallyDeclaredMaximumDocument() => MixedBasisGroupDocument(null, 7);
+
+    internal static JsonObject RecordedMixedBasisGroupPartiallyDeclaredDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var recorded = Position("p1", "sid-p1", withMark: false);
+        recorded["originalMarking"] = new JsonArray(Mark("m1", 3, 5, "recorded"));
+        var direct = Position("p2", "sid-p2", withMark: false);
+        direct["originalMarking"] = new JsonArray(Mark("m2", 2, 2, "direct"));
+        question["responsePositions"] = new JsonArray(recorded, direct);
+        question["scoreGroups"] = new JsonArray(Group("g-rec", new[] { "p1", "p2" }, 5, null, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject RecordedGroupPartiallyDeclaredMismatchDocument()
+    {
+        var document = Clean();
+        PositionOf(document)["originalMarking"] = new JsonArray(Mark("m1", 2, 5, "recorded"));
+        QuestionOf(document)["scoreGroups"] = new JsonArray(
+            Group("g-rec", new[] { "q1.r1" }, 4, null, "recorded"));
+        return document;
+    }
+
+    internal static JsonObject ControlWithNegativeResidualDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        first["originalMarking"] = new JsonArray(Mark("m1", 2, 3, "direct"));
+        var second = Position("p2", "sid-p2", withMark: false);
+        question["responsePositions"] = new JsonArray(first, second);
+        question["scoreGroups"] = new JsonArray(Group("g-control", new[] { "p1", "p2" }, 1, 5, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
     internal static JsonObject ControlWithAllMembersDirectlyScoredDocument()
     {
         var document = Clean();
