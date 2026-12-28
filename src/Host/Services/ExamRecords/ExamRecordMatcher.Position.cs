@@ -1,0 +1,272 @@
+using System.Text.Json.Nodes;
+
+namespace Emenda.Host.Services.ExamRecords;
+
+public sealed partial class ExamRecordMatcher
+{
+    private Resolution ResolvePosition(SubmittedNode node, string? ownerQuestionStableId, string? ownerSubpartStableId)
+    {
+        var res = NewResolution(node);
+        res.OwnerQuestionStableId = ownerQuestionStableId;
+        res.OwnerSubpartStableId = ownerSubpartStableId;
+
+        if (node.StableId is not null || _base.ByRef.ContainsKey((ExamRecordContainerKind.ResponsePosition, node.Ref)) ||
+            _scope.EarlierReceipts.Any(receipt => receipt.ReferencesToStableIds.ContainsKey(node.Ref)) ||
+            _scope.ForeignLocalRefs.Contains(node.Ref) || _scope.ExpiredLocalRefs.Contains(node.Ref))
+        {
+            var referenced = ResolveExistingReference(node, res, out var handled);
+            if (handled)
+            {
+                if (res.Kind != ResolutionKind.Matched || res.Existing is null) return referenced;
+                return FinishExistingPosition(node, res, ownerQuestionStableId, ownerSubpartStableId);
+            }
+        }
+
+        var citations = CheckCitations(node.Node);
+        if (citations.Rejection is not null || citations.UnresolvedReason is not null)
+            return ApplyCitationFailure(node, res, citations);
+        var descriptors = citations.Descriptors;
+        var label = ExamRecordJson.FactString(node.Node, "printedLabel");
+        var primary = label is null ? null : ExamRecordJson.PrimaryLabel(label);
+
+        List<BaseContainer> ownerPositions;
+        if (ownerSubpartStableId is not null)
+            ownerPositions = _base.Positions.Where(p => string.Equals(p.OwnerSubpart?.StableId, ownerSubpartStableId, StringComparison.Ordinal)).ToList();
+        else if (ownerQuestionStableId is not null)
+            ownerPositions = _base.Positions.Where(p =>
+                string.Equals(p.OwnerQuestion?.StableId, ownerQuestionStableId, StringComparison.Ordinal) && p.OwnerSubpart is null).ToList();
+        else
+            ownerPositions = _base.Positions.ToList();
+
+        if (label is not null)
+        {
+            var exact = ownerPositions.Where(p =>
+                p.PrintedLabel is not null && string.Equals(p.PrintedLabel.Trim(), label.Trim(), StringComparison.Ordinal)).ToList();
+            if (exact.Count == 1)
+            {
+                if (EvidenceMatchesCandidate(descriptors, exact[0])) return AcceptPositionCandidate(res, exact[0]);
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, exact,
+                    SourcesFor(node, exact), "a verified crop cannot stand in for a different answer area without a verified boundary change");
+            }
+            if (exact.Count > 1)
+            {
+                var filtered = exact.Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
+                if (filtered.Count == 1) return AcceptPositionCandidate(res, filtered[0]);
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, exact,
+                    SourcesFor(node, exact), "the printed label matches several positions without a distinguishing evidence region");
+            }
+
+            var primaryCandidates = ownerPositions.Where(p =>
+                p.PrimaryLabel is not null && string.Equals(p.PrimaryLabel, primary, StringComparison.Ordinal)).ToList();
+            if (primaryCandidates.Count == 1)
+            {
+                if (EvidenceMatchesCandidate(descriptors, primaryCandidates[0])) return AcceptPositionCandidate(res, primaryCandidates[0]);
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, primaryCandidates,
+                    SourcesFor(node, primaryCandidates), "the evidence cannot separate this reading from the existing position");
+            }
+            if (primaryCandidates.Count > 1)
+            {
+                var filtered = primaryCandidates.Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
+                if (filtered.Count == 1) return AcceptPositionCandidate(res, filtered[0]);
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, primaryCandidates,
+                    SourcesFor(node, primaryCandidates), "identical printed labels require a printed path and evidence region to distinguish");
+            }
+            if (ownerQuestionStableId is null)
+                return UnresolvedPending(res, node, ExamRecordAlignmentReason.CompetingBoundaries, citations.Ids,
+                    "an unowned position reading cannot establish a new container");
+            res.Kind = ResolutionKind.Created;
+            return res;
+        }
+
+        // No printed label: first try the declared-but-uncaptured signature, then verified crop identity.
+        var declared = ownerPositions.Where(p => p.DeclaredButUncaptured).ToList();
+        var declaredMatches = declared.Where(candidate => DeclaredSignatureMatches(candidate, citations)).ToList();
+        if (declaredMatches.Count == 1) return AcceptPositionCandidate(res, declaredMatches[0]);
+        if (declaredMatches.Count > 1)
+            return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, declaredMatches,
+                SourcesFor(node, declaredMatches), "the declared signature matches several containers");
+
+        var cropMatches = ownerPositions.Where(candidate => EvidenceMatchesCandidateByCrop(descriptors, candidate)).ToList();
+        if (cropMatches.Count == 1) return AcceptPositionCandidate(res, cropMatches[0]);
+        if (cropMatches.Count > 1)
+            return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, cropMatches,
+                SourcesFor(node, cropMatches), "several positions share this evidence region");
+
+        if (HasVerifiedCrop(descriptors))
+        {
+            if (ownerQuestionStableId is not null && ownerPositions.Count == 0)
+            {
+                res.Kind = ResolutionKind.Created;
+                return res;
+            }
+            if (ownerQuestionStableId is not null && ownerPositions.Count > 0)
+            {
+                var overlapping = ownerPositions.Where(candidate => OverlapsAny(candidate, descriptors)).ToList();
+                var targets = overlapping.Count > 0 ? overlapping : ownerPositions;
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, targets,
+                    SourcesFor(node, targets), "a second answer area requires an authorized verified split");
+            }
+            return UnresolvedPending(res, node, ExamRecordAlignmentReason.CompetingBoundaries, citations.Ids,
+                "a verified crop without a resolved owner cannot establish a new position");
+        }
+
+        var pool = ownerQuestionStableId is null ? _base.Positions : ownerPositions;
+        var approximateMatches = pool
+            .Where(candidate => !candidate.DeclaredButUncaptured && OverlapsAny(candidate, descriptors))
+            .ToList();
+        if (approximateMatches.Count == 0 && ownerSubpartStableId is not null && ownerPositions.Count > 0)
+            approximateMatches = ownerPositions;
+        var reason = ownerQuestionStableId is null && AnyAnswerCard(descriptors)
+            ? ExamRecordAlignmentReason.DistantAnswerCard
+            : ExamRecordAlignmentReason.CompetingBoundaries;
+        if (approximateMatches.Count > 0)
+            return UnresolvedOnCandidates(res, node, reason, approximateMatches, SourcesFor(node, approximateMatches),
+                "an unlabelled approximate area cannot be matched or created without a unique container");
+        return UnresolvedPending(res, node, reason, citations.Ids,
+            "an unlabelled approximate area cannot establish an answer area");
+    }
+
+    private Resolution FinishExistingPosition(SubmittedNode node, Resolution res, string? ownerQuestionStableId, string? ownerSubpartStableId)
+    {
+        var existing = res.Existing!;
+        var differentQuestion = ownerQuestionStableId is not null && existing.OwnerQuestion?.StableId is not null &&
+                                !string.Equals(ownerQuestionStableId, existing.OwnerQuestion.StableId, StringComparison.Ordinal);
+        var differentSubpart = ownerSubpartStableId is not null &&
+                               !string.Equals(ownerSubpartStableId, existing.OwnerSubpart?.StableId, StringComparison.Ordinal);
+        if (differentQuestion || differentSubpart)
+        {
+            if (!_actor.IsAuthorizedCorrectionActor)
+            {
+                res.Kind = ResolutionKind.Rejected;
+                res.Rejection = ExamRecordRejectionCode.Unauthorized;
+                res.Detail = "a change of owner requires a verified teacher correction";
+                return res;
+            }
+            var citations = CheckCitations(node.Node);
+            if (citations.Rejection is not null || citations.UnresolvedReason is not null)
+                return ApplyCitationFailure(node, res, citations);
+            if (!HasFreshBoundaryCitation(node.Node))
+            {
+                res.Kind = ResolutionKind.Rejected;
+                res.Rejection = ExamRecordRejectionCode.StaleLineage;
+                res.Detail = "a change of owner requires fresh verified evidence";
+                return res;
+            }
+            if (ownerQuestionStableId is null)
+                return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, [existing],
+                    SourcesFor(node, [existing]), "the destination owner is ambiguous so no move occurs");
+            res.Kind = ResolutionKind.Matched;
+            res.OwnerChanged = true;
+            res.FormerOwnerQuestion = existing.OwnerQuestion;
+            res.FormerOwnerSubpart = existing.OwnerSubpart;
+            res.OwnerQuestionStableId = ownerQuestionStableId;
+            res.OwnerSubpartStableId = ownerSubpartStableId;
+            res.NewOwnerSubpartStableId = ownerSubpartStableId;
+            return res;
+        }
+
+        if (node.StableId is not null && ownerQuestionStableId is null && ownerSubpartStableId is null &&
+            HasFreshBoundaryCitation(node.Node))
+        {
+            return UnresolvedOnCandidates(res, node, ExamRecordAlignmentReason.CompetingBoundaries, [existing],
+                SourcesFor(node, [existing]), "the owner of the moved position is ambiguous so no move occurs");
+        }
+
+        var submittedLabel = FactForSignature(node, "printedLabel");
+        if (submittedLabel is not null && existing.PrintedLabel is not null &&
+            !string.Equals(submittedLabel.Trim(), existing.PrintedLabel.Trim(), StringComparison.Ordinal))
+        {
+            res.Kind = ResolutionKind.Rejected;
+            res.Rejection = ExamRecordRejectionCode.ConflictingSignature;
+            res.Detail = "the submitted printed label contradicts the referenced position";
+            return res;
+        }
+        res.Kind = ResolutionKind.Matched;
+        res.OwnerQuestionStableId = existing.OwnerQuestion?.StableId;
+        res.OwnerSubpartStableId = existing.OwnerSubpart?.StableId;
+        return res;
+    }
+
+    private Resolution AcceptPositionCandidate(Resolution res, BaseContainer candidate)
+    {
+        res.Kind = ResolutionKind.Matched;
+        res.Existing = candidate;
+        res.StableId = candidate.StableId;
+        res.OwnerQuestionStableId = candidate.OwnerQuestion?.StableId;
+        res.OwnerSubpartStableId = candidate.OwnerSubpart?.StableId;
+        return res;
+    }
+
+    private bool DeclaredSignatureMatches(BaseContainer candidate, CitationCheck citations)
+    {
+        if (!candidate.DeclaredButUncaptured) return false;
+        if (candidate.EvidenceIds.Any(id => citations.Ids.Contains(id))) return true;
+        var candidateDescriptors = EvidenceDescriptorsOf(candidate);
+        return citations.Descriptors.Any(claim =>
+            candidateDescriptors.Any(existing => SameRegion(claim, existing)));
+    }
+
+    private List<EvidenceDescriptorInfo> EvidenceDescriptorsOf(BaseContainer candidate) =>
+        candidate.EvidenceIds
+            .Select(id => _evidence.TryGetValue(id, out var descriptor) ? descriptor : null)
+            .Where(descriptor => descriptor is not null)
+            .Select(descriptor => descriptor!)
+            .ToList();
+
+    private static bool HasVerifiedCrop(IReadOnlyList<EvidenceDescriptorInfo> descriptors) =>
+        descriptors.Any(descriptor => descriptor.LocatorKind == "verified_crop");
+
+    private bool EvidenceMatchesCandidate(IReadOnlyList<EvidenceDescriptorInfo> claim, BaseContainer candidate)
+    {
+        var claimCrops = claim.Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
+        if (claimCrops.Count == 0) return true;
+        var candidateCrops = EvidenceDescriptorsOf(candidate).Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
+        if (candidateCrops.Count == 0) return true;
+        return claimCrops.Any(claimCrop => candidateCrops.Any(candidateCrop => SameCrop(claimCrop, candidateCrop)));
+    }
+
+    private bool EvidenceMatchesCandidateByCrop(IReadOnlyList<EvidenceDescriptorInfo> claim, BaseContainer candidate)
+    {
+        var claimCrops = claim.Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
+        if (claimCrops.Count == 0) return false;
+        var candidateCrops = EvidenceDescriptorsOf(candidate).Where(descriptor => descriptor.LocatorKind == "verified_crop").ToList();
+        return claimCrops.Any(claimCrop => candidateCrops.Any(candidateCrop => SameCrop(claimCrop, candidateCrop)));
+    }
+
+    private static bool SameCrop(EvidenceDescriptorInfo left, EvidenceDescriptorInfo right)
+    {
+        if (!string.Equals(left.PageId, right.PageId, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(left.RegionId) && !string.IsNullOrEmpty(right.RegionId) &&
+            string.Equals(left.RegionId, right.RegionId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(left.CropDigest, right.CropDigest, StringComparison.Ordinal))
+            return true;
+        return SameRegion(left, right);
+    }
+
+    private static bool SameRegion(EvidenceDescriptorInfo left, EvidenceDescriptorInfo right) =>
+        left.HasRegion && right.HasRegion &&
+        string.Equals(left.PageId, right.PageId, StringComparison.OrdinalIgnoreCase) &&
+        Math.Abs(left.X - right.X) < 1e-9 && Math.Abs(left.Y - right.Y) < 1e-9 &&
+        Math.Abs(left.Width - right.Width) < 1e-9 && Math.Abs(left.Height - right.Height) < 1e-9;
+
+    private bool OverlapsAny(BaseContainer candidate, IReadOnlyList<EvidenceDescriptorInfo> descriptors)
+    {
+        var candidateDescriptors = EvidenceDescriptorsOf(candidate);
+        foreach (var claim in descriptors)
+        {
+            foreach (var existing in candidateDescriptors)
+            {
+                if (!string.Equals(claim.PageId, existing.PageId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (claim.LocatorKind == "page" || existing.LocatorKind == "page") return true;
+                if (!claim.HasRegion || !existing.HasRegion) continue;
+                var overlapX = Math.Min(claim.X + claim.Width, existing.X + existing.Width) - Math.Max(claim.X, existing.X);
+                var overlapY = Math.Min(claim.Y + claim.Height, existing.Y + existing.Height) - Math.Max(claim.Y, existing.Y);
+                if (overlapX > 0 && overlapY > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool AnyAnswerCard(IReadOnlyList<EvidenceDescriptorInfo> descriptors) =>
+        descriptors.Any(descriptor => string.Equals(descriptor.PageRole, "answer_card", StringComparison.Ordinal));
+}
