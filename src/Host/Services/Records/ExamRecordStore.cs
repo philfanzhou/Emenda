@@ -13,8 +13,6 @@ internal sealed partial class ExamRecordStore(MistakeDbContext db)
 {
     private sealed record StoredSnapshot(int Revision, short FormatVersion, string Body);
     private sealed record LatestRevision(int Revision, short FormatVersion, string Body, bool Same);
-    private sealed record RevisionRow(int Revision, short FormatVersion, string RequestDigest, string Actor,
-        DateTime CreatedAt);
     private sealed record OperationRow(string Student, Guid Exam, string Scope, string? BaseVersion, int Length,
         string Digest, bool Expired, string? Receipt, DateTime ExpiresAt);
     private sealed record OperationReceiptRow(string Student, Guid Exam, string Scope, string? BaseVersion,
@@ -99,13 +97,7 @@ internal sealed partial class ExamRecordStore(MistakeDbContext db)
             if (transaction is not null) await transaction.CommitAsync(ct);
             return original;
         }
-        var exists = await db.Database.SqlQuery<RevisionRow>($"""
-            SELECT revision AS "Revision", format_version AS "FormatVersion", request_digest AS "RequestDigest",
-                   actor AS "Actor", created_at AS "CreatedAt"
-            FROM paper_record_revision
-            WHERE student_id={access.Student} AND exam_id={access.Exam} AND request_key={write.RequestKey}
-            """).SingleOrDefaultAsync(ct);
-        if (exists is not null)
+        if (await RequestKeyCommittedAsync(access, write.RequestKey, operationId, ct))
             throw new ExamRecordException("request_conflict", 409);
         var receipt = await PersistAsync(access, write.RequestKey, operationId, write.ExpectedRevision,
             write.FormatVersion, write.Body, write.RequestDigest, scopeHash, baseVersion, length, now, false, ct);

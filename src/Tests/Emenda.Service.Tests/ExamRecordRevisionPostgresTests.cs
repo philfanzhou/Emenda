@@ -501,6 +501,69 @@ public sealed class ExamRecordRevisionPostgresTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task ReceiptOnlyChangedFalseKeysAreCoveredByTheCrossCallerGuard()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var store = new ExamRecordStore(db);
+        var exam = await SeedExamAsync(db, Student);
+        var firstCaller = Access(exam);
+        var otherCaller = firstCaller with { Caller = "other" };
+        var body = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 0);
+        var different = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 1);
+        Assert.NotEqual(body, different);
+        var capture = await store.SaveAsync(firstCaller, Write(Guid.NewGuid(), 0, body));
+        Assert.True(capture.Changed);
+        Assert.Equal(1, capture.Revision);
+
+        // A changed:false write commits only a receipt, with no revision row carrying its request key.
+        var noopKey = Guid.NewGuid();
+        var noop = await store.SaveAsync(firstCaller, Write(noopKey, 1, body));
+        Assert.False(noop.Changed);
+        Assert.Equal(1, noop.Revision);
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+        Assert.Equal(0, await ScalarIntAsync(db, $"""
+            SELECT count(*)::int AS "Value" FROM paper_record_revision
+            WHERE student_id={Student} AND exam_id={exam} AND request_key={noopKey}
+            """));
+        Assert.Equal(2, await OperationCountAsync(db, exam));
+
+        // Another caller cannot reuse that committed key directly or by staging a session.
+        var differentBytes = Encoding.UTF8.GetBytes(different);
+        var differentDigest = PaperRecordDocuments.Digest(different);
+        await RejectAsync("request_conflict", 409, () =>
+            store.SaveAsync(otherCaller, Write(noopKey, 1, different, differentDigest)));
+        await RejectAsync("request_conflict", 409, () => store.BeginAsync(otherCaller,
+            new ExamRecordStagingBegin(1, noopKey, 1, differentBytes.Length, differentDigest)));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+        Assert.Equal(2, await OperationCountAsync(db, exam));
+        Assert.Equal(0, await PartCountAsync(db, exam));
+        AssertJson(body, await StoredBodyAsync(db, Student, exam, 1));
+
+        // A staged session opened before the changed:false commit cannot later commit that key either.
+        var stagedKey = Guid.NewGuid();
+        Assert.Equal("pending", (await store.BeginAsync(otherCaller,
+            new ExamRecordStagingBegin(1, stagedKey, 1, differentBytes.Length, differentDigest))).State);
+        foreach (var part in Parts(stagedKey, differentBytes))
+            Assert.True((await store.PutPartAsync(otherCaller, part)).Received);
+        var stagedNoop = await store.SaveAsync(firstCaller, Write(stagedKey, 1, body));
+        Assert.False(stagedNoop.Changed);
+        Assert.Equal(1, stagedNoop.Revision);
+        Assert.Equal(4, await OperationCountAsync(db, exam));
+        await RejectAsync("request_conflict", 409, () =>
+            store.CommitAsync(otherCaller, stagedKey, differentDigest));
+        Assert.Equal(1, await RevisionCountAsync(db, Student, exam));
+        Assert.Equal(4, await OperationCountAsync(db, exam));
+        Assert.Equal(0, await ScalarIntAsync(db, $"""
+            SELECT count(*)::int AS "Value" FROM paper_record_revision
+            WHERE student_id={Student} AND exam_id={exam} AND request_key={stagedKey}
+            """));
+        AssertJson(body, await StoredBodyAsync(db, Student, exam, 1));
+        Assert.Equal(ExamRecordReceiptState.Pending,
+            (await store.ReceiptAsync(otherCaller, stagedKey, differentDigest)).State);
+    }
+
+    [Fact]
     public async Task StagedWritesNeverCommitPartialChunksAndCleanupSeparatesReceipts()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
