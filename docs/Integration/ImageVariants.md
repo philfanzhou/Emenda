@@ -41,7 +41,11 @@ Portal 负责浏览器访问入口和学生、教师的权限检查。旧图沿�
 
 ## Concurrent reads
 
-On a cache miss, requests for the same stored parent share a process-local render slot across sizes. Each waiter checks storage again before loading the verified original. Cache hits bypass the slots. Up to four display image decodes can run per process, limited by processor count. Private images still use their original publication and ownership rules.
+On a cache miss, requests for the same stored parent share one render flight across sizes: the first caller renders and stores every size, and the waiters receive the same rendered variants instead of rendering again. Unrelated parents never wait on each other. Cache hits bypass the flights. Up to four display image decodes can run per process, limited by processor count. Private images still use their original publication and ownership rules.
+
+## Immutable image revalidation
+
+Versioned crops, withdrawal snapshot images and retained confirmed crops answer with a strong `ETag` derived from the immutable object address and the display size. The tag is computed after authorization and before any object storage read, so `If-None-Match` (weak tag, list and `*` accepted) answers an empty `304` without reading storage. These responses keep `Cache-Control: private, max-age=86400`. Mutable picture addresses keep `private, no-store` and carry no `ETag`.
 
 ## 何时生成
 
