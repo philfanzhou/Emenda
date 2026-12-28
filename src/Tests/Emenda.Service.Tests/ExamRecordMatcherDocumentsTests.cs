@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 using Emenda.Host.Services.ExamRecords;
-using Fx = Emenda.Service.Tests.ExamRecordFixtures;
+using Fx = Emenda.Service.Tests.ExamRecordMatcherFixtures;
 
 namespace Emenda.Service.Tests;
 
@@ -318,7 +318,7 @@ public sealed class ExamRecordMatcherDocumentsTests
         var pageId = page["pageId"]!.GetValue<string>();
         var digest = page["digest"]!.GetValue<string>();
         var version = page["sourceVersion"]?.GetValue<string>() ?? "v1";
-        var resolutionCrop = Fx.CropEvidence("ev-19-resolution", pageId, new Fx.Region(0.14, 0.58, 0.70, 0.08),
+        var resolutionCrop = Fx.CropEvidence("ev-19-resolution", pageId, new Fx.MatcherRegion(0.14, 0.58, 0.70, 0.08),
             Fx.GuidFor("region:19-resolution"), Fx.Sha("crop:19-resolution"), digest, version);
         var resolvedAttempt = ReadOne("resolve-1c", new JsonObject
         {

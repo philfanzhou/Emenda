@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 using Emenda.Database;
 using Emenda.Host.Services.ExamRecords;
 using Microsoft.EntityFrameworkCore;
-using Fx = Emenda.Service.Tests.ExamRecordFixtures;
+using Fx = Emenda.Service.Tests.ExamRecordMatcherFixtures;
 
 namespace Emenda.Service.Tests;
 
@@ -38,9 +38,9 @@ public sealed class ExamRecordMatcherPostgresTests
         var revision1Read = JsonNode.Parse(stored1Text)!.AsObject();
 
         var scope1 = Fx.Scope(revision1Read, activityId: Activity, baseRevision: 1);
-        var splitA = Fx.CropEvidence("ev-split-a", Fx.P4, new Fx.Region(0.05, 0.86, 0.40, 0.03),
+        var splitA = Fx.CropEvidence("ev-split-a", Fx.P4, new Fx.MatcherRegion(0.05, 0.86, 0.40, 0.03),
             Fx.GuidFor("region:split-a"), Fx.Sha("crop:split-a"), Fx.DigestP4);
-        var splitB = Fx.CropEvidence("ev-split-b", Fx.P4, new Fx.Region(0.05, 0.89, 0.40, 0.03),
+        var splitB = Fx.CropEvidence("ev-split-b", Fx.P4, new Fx.MatcherRegion(0.05, 0.89, 0.40, 0.03),
             Fx.GuidFor("region:split-b"), Fx.Sha("crop:split-b"), Fx.DigestP4);
         var splitQuestions = Questions(new JsonObject
         {
@@ -55,7 +55,7 @@ public sealed class ExamRecordMatcherPostgresTests
                     SplitPosition("d2", "sid-b5-3-r1", "ev-split-b")),
             }),
         });
-        var matcher = new ExamRecordMatcher(new QueuedStableIdSource("sid-b5-3-r1a", "sid-b5-3-r1b"));
+        var matcher = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-b5-3-r1a", "sid-b5-3-r1b"));
         var splitResult = matcher.Match(scope1,
             Fx.Submission(ExamRecordActor.Teacher(Teacher), splitQuestions, splitA, splitB));
         Assert.False(splitResult.HasRejections);
@@ -186,7 +186,7 @@ public sealed class ExamRecordMatcherPostgresTests
         Assert.Equal("sid-b5-4-r1", historicalResult.Outcome("read-54")!.StableId);
         Assert.Empty(historicalResult.NewEvidence);
 
-        var missingP4 = Fx.CropEvidence("ev-missing-p4", Fx.P4, new Fx.Region(0.05, 0.74, 0.40, 0.05),
+        var missingP4 = Fx.CropEvidence("ev-missing-p4", Fx.P4, new Fx.MatcherRegion(0.05, 0.74, 0.40, 0.05),
             Fx.GuidFor("region:missing-p4"), Fx.Sha("crop:missing-p4"), Fx.DigestP4);
         var missingQuestions = Questions(new JsonObject
         {
@@ -204,7 +204,7 @@ public sealed class ExamRecordMatcherPostgresTests
         Assert.DoesNotContain(missingResult.Containers, container => container.Created);
         Assert.Empty(missingResult.NewEvidence);
 
-        var staleP4 = Fx.CropEvidence("ev-stale-p4", Fx.P4, new Fx.Region(0.05, 0.74, 0.40, 0.05),
+        var staleP4 = Fx.CropEvidence("ev-stale-p4", Fx.P4, new Fx.MatcherRegion(0.05, 0.74, 0.40, 0.05),
             Fx.GuidFor("region:stale-p4"), Fx.Sha("crop:stale-p4"), Fx.Sha("stale-page-digest"), "v1");
         var staleQuestions = Questions(new JsonObject
         {

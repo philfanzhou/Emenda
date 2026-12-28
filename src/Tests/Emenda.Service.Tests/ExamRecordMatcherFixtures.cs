@@ -10,7 +10,7 @@ namespace Emenda.Service.Tests;
 /// Every identifier, page, answer and mark is synthetic. The base snapshot contains the
 /// expected containers of P1 before any disputed lower area under 5(3) or split under 6(1).
 /// </summary>
-internal static class ExamRecordFixtures
+internal static class ExamRecordMatcherFixtures
 {
     public const string Activity = "activity-p1";
     public const string OtherActivity = "activity-p2";
@@ -37,15 +37,15 @@ internal static class ExamRecordFixtures
     public static readonly string DigestP3 = Sha("page:p3");
     public static readonly string DigestP4 = Sha("page:p4");
 
-    internal sealed record Region(double X, double Y, double Width, double Height);
+    internal sealed record MatcherRegion(double X, double Y, double Width, double Height);
 
-    public static readonly Region RegionA5 = new(0.10, 0.20, 0.70, 0.10);
-    public static readonly Region RegionB5_1 = new(0.05, 0.60, 0.40, 0.06);
-    public static readonly Region RegionB5_2 = new(0.05, 0.68, 0.40, 0.06);
-    public static readonly Region RegionB5_3 = new(0.05, 0.76, 0.40, 0.06);
-    public static readonly Region RegionB5_4 = new(0.05, 0.84, 0.40, 0.06);
-    public static readonly Region RegionB6_1 = new(0.55, 0.60, 0.40, 0.20);
-    public static readonly Region RegionB6_2 = new(0.55, 0.84, 0.40, 0.06);
+    public static readonly MatcherRegion RegionA5 = new(0.10, 0.20, 0.70, 0.10);
+    public static readonly MatcherRegion RegionB5_1 = new(0.05, 0.60, 0.40, 0.06);
+    public static readonly MatcherRegion RegionB5_2 = new(0.05, 0.68, 0.40, 0.06);
+    public static readonly MatcherRegion RegionB5_3 = new(0.05, 0.76, 0.40, 0.06);
+    public static readonly MatcherRegion RegionB5_4 = new(0.05, 0.84, 0.40, 0.06);
+    public static readonly MatcherRegion RegionB6_1 = new(0.55, 0.60, 0.40, 0.20);
+    public static readonly MatcherRegion RegionB6_2 = new(0.55, 0.84, 0.40, 0.06);
 
     public static readonly string RegionIdB5_1 = GuidFor("region:b5-1");
     public static readonly string RegionIdB5_2 = GuidFor("region:b5-2");
@@ -85,7 +85,7 @@ internal static class ExamRecordFixtures
         ["locator"] = new JsonObject { ["kind"] = "page" },
     };
 
-    public static JsonObject CoarseEvidence(string id, string pageId, Region region, string digest, string sourceVersion = "v1") => new()
+    public static JsonObject CoarseEvidence(string id, string pageId, MatcherRegion region, string digest, string sourceVersion = "v1") => new()
     {
         ["id"] = id,
         ["pageId"] = pageId,
@@ -98,7 +98,7 @@ internal static class ExamRecordFixtures
         },
     };
 
-    public static JsonObject CropEvidence(string id, string pageId, Region region, string regionId, string cropDigest,
+    public static JsonObject CropEvidence(string id, string pageId, MatcherRegion region, string regionId, string cropDigest,
         string digest, string sourceVersion = "v1") => new()
     {
         ["id"] = id,
@@ -114,7 +114,7 @@ internal static class ExamRecordFixtures
         },
     };
 
-    private static JsonObject RegionNode(Region region) => new()
+    private static JsonObject RegionNode(MatcherRegion region) => new()
     {
         ["x"] = region.X,
         ["y"] = region.Y,
@@ -415,8 +415,8 @@ internal static class ExamRecordFixtures
 
     public const string EvCropB6_1a = "ev-crop-6-1a";
     public const string EvCropB6_1b = "ev-crop-6-1b";
-    public static readonly Region RegionB6_1a = new(0.55, 0.60, 0.40, 0.09);
-    public static readonly Region RegionB6_1b = new(0.55, 0.70, 0.40, 0.09);
+    public static readonly MatcherRegion RegionB6_1a = new(0.55, 0.60, 0.40, 0.09);
+    public static readonly MatcherRegion RegionB6_1b = new(0.55, 0.70, 0.40, 0.09);
     public static readonly string RegionIdB6_1a = GuidFor("region:6-1a");
     public static readonly string RegionIdB6_1b = GuidFor("region:6-1b");
     public static readonly string CropDigestB6_1a = Sha("crop:6-1a");
@@ -512,7 +512,7 @@ internal static class ExamRecordFixtures
     }
 }
 
-internal sealed class QueuedStableIdSource(params string[] ids) : IExamRecordStableIdSource
+internal sealed class QueuedMatcherStableIdSource(params string[] ids) : IExamRecordStableIdSource
 {
     private readonly Queue<string> _ids = new(ids);
 

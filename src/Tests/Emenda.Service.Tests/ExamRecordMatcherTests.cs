@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 using Emenda.Host.Services.ExamRecords;
-using Fx = Emenda.Service.Tests.ExamRecordFixtures;
+using Fx = Emenda.Service.Tests.ExamRecordMatcherFixtures;
 
 namespace Emenda.Service.Tests;
 
@@ -102,7 +102,7 @@ public sealed class ExamRecordMatcherTests
                 ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
                 ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
             });
-        var matcher = new ExamRecordMatcher(new QueuedStableIdSource("sid-new-a", "sid-new-b"));
+        var matcher = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-new-a", "sid-new-b"));
         var result = matcher.Match(scope, Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
 
         var a = result.Outcome("new-a")!;
@@ -325,7 +325,7 @@ public sealed class ExamRecordMatcherTests
     {
         var body = Fx.BaseBody();
         var scope = Fx.Scope(body);
-        var coarse = Fx.CoarseEvidence("ev-d4-coarse", Fx.P4, new Fx.Region(0.05, 0.835, 0.90, 0.07), Fx.DigestP4);
+        var coarse = Fx.CoarseEvidence("ev-d4-coarse", Fx.P4, new Fx.MatcherRegion(0.05, 0.835, 0.90, 0.07), Fx.DigestP4);
         var questions = Questions(new JsonObject
         {
             ["ref"] = "shell",
@@ -363,7 +363,7 @@ public sealed class ExamRecordMatcherTests
         var body = Fx.BaseBody();
         var scope = Fx.Scope(body);
         const string coarseId = "ev-coarse-p4-q5";
-        var coarse = Fx.CoarseEvidence(coarseId, Fx.P4, new Fx.Region(0.05, 0.60, 0.40, 0.32), Fx.DigestP4);
+        var coarse = Fx.CoarseEvidence(coarseId, Fx.P4, new Fx.MatcherRegion(0.05, 0.60, 0.40, 0.32), Fx.DigestP4);
         var questions = Questions(new JsonObject
         {
             ["ref"] = "r5q",
@@ -450,9 +450,9 @@ public sealed class ExamRecordMatcherTests
     {
         var body = Fx.BaseBodyWithAlignment("sid-b5-3-r1", "competing_boundaries", new[] { Fx.EvCropB5_3 }, new[] { "qb5.3.r1" });
         var scope = Fx.Scope(body);
-        var splitA = Fx.CropEvidence("ev-split-a", Fx.P4, new Fx.Region(0.05, 0.76, 0.40, 0.03),
+        var splitA = Fx.CropEvidence("ev-split-a", Fx.P4, new Fx.MatcherRegion(0.05, 0.76, 0.40, 0.03),
             Fx.GuidFor("region:split-a"), Fx.Sha("crop:split-a"), Fx.DigestP4);
-        var splitB = Fx.CropEvidence("ev-split-b", Fx.P4, new Fx.Region(0.05, 0.79, 0.40, 0.03),
+        var splitB = Fx.CropEvidence("ev-split-b", Fx.P4, new Fx.MatcherRegion(0.05, 0.79, 0.40, 0.03),
             Fx.GuidFor("region:split-b"), Fx.Sha("crop:split-b"), Fx.DigestP4);
         var questions = Questions(new JsonObject
         {
@@ -462,7 +462,7 @@ public sealed class ExamRecordMatcherTests
                 SplitPosition("d1", "sid-b5-3-r1", "ev-split-a", freshMark: false),
                 SplitPosition("d2", "sid-b5-3-r1", "ev-split-b", freshMark: true))),
         });
-        var matcher = new ExamRecordMatcher(new QueuedStableIdSource("sid-b5-3-r1a", "sid-b5-3-r1b"));
+        var matcher = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-b5-3-r1a", "sid-b5-3-r1b"));
         var result = matcher.Match(scope,
             Fx.Submission(ExamRecordActor.Teacher("teacher:demo-01"), questions, splitA, splitB));
 
@@ -538,7 +538,7 @@ public sealed class ExamRecordMatcherTests
     {
         var body = Fx.BaseBodyWithAlignment("sid-b5-3-r1", "competing_boundaries", new[] { Fx.EvCropB5_3 }, new[] { "qb5.3.r1" });
         var scope = Fx.Scope(body);
-        var workingSpace = Fx.CropEvidence("ev-working-space", Fx.P4, new Fx.Region(0.05, 0.79, 0.40, 0.03),
+        var workingSpace = Fx.CropEvidence("ev-working-space", Fx.P4, new Fx.MatcherRegion(0.05, 0.79, 0.40, 0.03),
             Fx.GuidFor("region:working-space"), Fx.Sha("crop:working-space"), Fx.DigestP4);
         var questions = Questions(new JsonObject
         {
@@ -627,7 +627,7 @@ public sealed class ExamRecordMatcherTests
                 ["appliesTo"] = new JsonArray("ra", "rb"),
             }),
         });
-        var matcher = new ExamRecordMatcher(new QueuedStableIdSource("sid-b6-1-r1a", "sid-b6-1-r1b", "sid-b6-1-sm1"));
+        var matcher = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-b6-1-r1a", "sid-b6-1-r1b", "sid-b6-1-sm1"));
         var result = matcher.Match(scope,
             Fx.Submission(ExamRecordActor.Teacher("teacher:demo-01"), questions, cropA, cropB));
 
@@ -722,7 +722,7 @@ public sealed class ExamRecordMatcherTests
     {
         var body = Fx.BaseBodyWithRenumberedB5();
         var scope = Fx.Scope(body);
-        var crop = Fx.CropEvidence("ev-l1", Fx.P2, new Fx.Region(0.10, 0.10, 0.40, 0.06),
+        var crop = Fx.CropEvidence("ev-l1", Fx.P2, new Fx.MatcherRegion(0.10, 0.10, 0.40, 0.06),
             Fx.GuidFor("region:l1"), Fx.Sha("crop:l1"), Fx.DigestP2);
         var correction = Fx.CorrectionFact("5", new[] { "ev-l1" }, "/questions/1/printedNumber", "15", new[] { "ev-l1" });
         var questions = Questions(new JsonObject
@@ -810,7 +810,7 @@ public sealed class ExamRecordMatcherTests
     {
         var body = Fx.BaseBodyAfterB6Split();
         var scope = Fx.Scope(body, retired: new[] { "sid-b6-1-r1" }, currentPages: Fx.CurrentPages());
-        var mergeCrop = Fx.CropEvidence("ev-merge-crop", Fx.P4, new Fx.Region(0.55, 0.60, 0.40, 0.20),
+        var mergeCrop = Fx.CropEvidence("ev-merge-crop", Fx.P4, new Fx.MatcherRegion(0.55, 0.60, 0.40, 0.20),
             Fx.GuidFor("region:merge"), Fx.Sha("crop:merge"), Fx.DigestP4);
         var questions = Questions(new JsonObject
         {
@@ -819,7 +819,7 @@ public sealed class ExamRecordMatcherTests
             ["subparts"] = new JsonArray(TeacherSubpart("s61", "6(1)", Fx.EvP2,
                 MergePosition("m1", new[] { "sid-b6-1-r1a", "sid-b6-1-r1b" }, "ev-merge-crop", staleMark: null))),
         });
-        var matcher = new ExamRecordMatcher(new QueuedStableIdSource("sid-b6-1-r1m"));
+        var matcher = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-b6-1-r1m"));
         var result = matcher.Match(scope,
             Fx.Submission(ExamRecordActor.Teacher("teacher:demo-01"), questions, mergeCrop));
 
@@ -863,7 +863,7 @@ public sealed class ExamRecordMatcherTests
             ["subparts"] = new JsonArray(TeacherSubpart("s61", "6(1)", Fx.EvP2,
                 MergePosition("m1", new[] { "sid-b6-1-r1a", "sid-b6-1-r1b" }, "ev-merge-crop", staleMark: Fx.EvCropB6_1a))),
         });
-        var staleResult = new ExamRecordMatcher(new QueuedStableIdSource("sid-b6-1-r1m")).Match(scope,
+        var staleResult = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-b6-1-r1m")).Match(scope,
             Fx.Submission(ExamRecordActor.Teacher("teacher:demo-01"), staleMarkQuestions, mergeCrop));
         Assert.Equal(ExamRecordMatchOutcome.Rejected, staleResult.Outcome("m1")!.Outcome);
         Assert.Equal(ExamRecordRejectionCode.StaleLineage, staleResult.Outcome("m1")!.Rejection);
@@ -908,7 +908,7 @@ public sealed class ExamRecordMatcherTests
     {
         var body = Fx.BaseBodyWithAlignment("sid-b5-3-r1", "competing_boundaries", new[] { Fx.EvCropB5_3 }, new[] { "qb5.3.r1" });
         var scope = Fx.Scope(body);
-        var coarse = Fx.CoarseEvidence("ev-coarse-split", Fx.P4, new Fx.Region(0.05, 0.76, 0.40, 0.06), Fx.DigestP4);
+        var coarse = Fx.CoarseEvidence("ev-coarse-split", Fx.P4, new Fx.MatcherRegion(0.05, 0.76, 0.40, 0.06), Fx.DigestP4);
         var questions = Questions(new JsonObject
         {
             ["ref"] = "q5",
@@ -1037,7 +1037,7 @@ public sealed class ExamRecordMatcherTests
         var body = Fx.BaseBody();
         var scope = Fx.Scope(body);
         const string coarseId = "ev-coarse-b5";
-        var coarse = Fx.CoarseEvidence(coarseId, Fx.P4, new Fx.Region(0.05, 0.60, 0.40, 0.32), Fx.DigestP4);
+        var coarse = Fx.CoarseEvidence(coarseId, Fx.P4, new Fx.MatcherRegion(0.05, 0.60, 0.40, 0.32), Fx.DigestP4);
 
         var wholeQuestion = Questions(new JsonObject
         {

@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 using Emenda.Host.Services.ExamRecords;
-using Fx = Emenda.Service.Tests.ExamRecordFixtures;
+using Fx = Emenda.Service.Tests.ExamRecordMatcherFixtures;
 
 namespace Emenda.Service.Tests;
 
@@ -59,7 +59,7 @@ public sealed class ExamRecordMatcherExamplesTests
     {
         var body = Fx.BaseBody();
         var scope = Fx.Scope(body);
-        var fresh = Fx.CropEvidence("ev-au1-crop", Fx.P4, new Fx.Region(0.05, 0.86, 0.40, 0.05),
+        var fresh = Fx.CropEvidence("ev-au1-crop", Fx.P4, new Fx.MatcherRegion(0.05, 0.86, 0.40, 0.05),
             Fx.GuidFor("region:au1"), Fx.Sha("crop:au1"), Fx.DigestP4);
         var correction = Fx.CorrectionFact(0, new[] { "ev-au1-crop" },
             "/questions/1/subparts/3/responsePositions/0/reviewMarking/0/value", 2, new[] { "ev-au1-crop" });
@@ -155,7 +155,7 @@ public sealed class ExamRecordMatcherExamplesTests
     {
         var body = Fx.BaseBody();
         var scope = Fx.Scope(body);
-        var fresh = Fx.CropEvidence("ev-au3-crop", Fx.P4, new Fx.Region(0.05, 0.86, 0.40, 0.05),
+        var fresh = Fx.CropEvidence("ev-au3-crop", Fx.P4, new Fx.MatcherRegion(0.05, 0.86, 0.40, 0.05),
             Fx.GuidFor("region:au3"), Fx.Sha("crop:au3"), Fx.DigestP4);
         const string originalValuePath = "/questions/1/subparts/2/responsePositions/0/originalMarking/0/value";
 
@@ -198,7 +198,7 @@ public sealed class ExamRecordMatcherExamplesTests
         var subpart54 = Fx.FindContainer(scopedBody, "sid-b5-4")!;
         subpart54["referenceAnswer"] = Fx.Fact("4", Fx.EvP2);
         var scopedScope = Fx.Scope(scopedBody);
-        var scopedFresh = Fx.CropEvidence("ev-au4-crop", Fx.P4, new Fx.Region(0.05, 0.86, 0.40, 0.05),
+        var scopedFresh = Fx.CropEvidence("ev-au4-crop", Fx.P4, new Fx.MatcherRegion(0.05, 0.86, 0.40, 0.05),
             Fx.GuidFor("region:au4"), Fx.Sha("crop:au4"), Fx.DigestP4);
         var scopedCorrection = Fx.CorrectionFact("7", new[] { "ev-au4-crop" },
             "/questions/1/subparts/3/referenceAnswer", "4", new[] { "ev-au4-crop" });
@@ -529,7 +529,7 @@ public sealed class ExamRecordMatcherExamplesTests
                 ["paperSection"] = Fx.PendingFact("B", Fx.EvP2),
                 ["printedNumber"] = Fx.PendingFact("5", Fx.EvP2),
             });
-        var matcher = new ExamRecordMatcher(new QueuedStableIdSource("sid-other-paper-5"));
+        var matcher = new ExamRecordMatcher(new QueuedMatcherStableIdSource("sid-other-paper-5"));
         var result = matcher.Match(otherScope, Fx.Submission(ExamRecordActor.Agent("agent:reader-05"), questions));
 
         Assert.Equal(ExamRecordRejectionCode.ForeignReference, result.Outcome("qb5")!.Rejection);
@@ -586,7 +586,7 @@ public sealed class ExamRecordMatcherExamplesTests
     public void C6ProvisionalLocatorsNeverBecomePreciseCropsOrBoundaryEvidence()
     {
         var scope = Fx.Scope(Fx.BaseBody());
-        var badCoarse = Fx.CoarseEvidence("ev-bad-coarse", Fx.P4, new Fx.Region(0.05, 0.90, 0.40, 0.05), Fx.DigestP4);
+        var badCoarse = Fx.CoarseEvidence("ev-bad-coarse", Fx.P4, new Fx.MatcherRegion(0.05, 0.90, 0.40, 0.05), Fx.DigestP4);
         var badLocator = badCoarse["locator"]!.AsObject();
         badLocator["regionId"] = Fx.GuidFor("region:bad-coarse");
         badLocator["cropDigest"] = Fx.Sha("crop:bad-coarse");
@@ -602,7 +602,7 @@ public sealed class ExamRecordMatcherExamplesTests
         Assert.Empty(badResult.NewEvidence);
         Assert.DoesNotContain(badResult.Containers, container => container.Created);
 
-        var goodCoarse = Fx.CoarseEvidence("ev-new-coarse", Fx.P4, new Fx.Region(0.05, 0.90, 0.40, 0.05), Fx.DigestP4);
+        var goodCoarse = Fx.CoarseEvidence("ev-new-coarse", Fx.P4, new Fx.MatcherRegion(0.05, 0.90, 0.40, 0.05), Fx.DigestP4);
         var newPosition = new JsonObject
         {
             ["ref"] = "new-pos",
@@ -664,7 +664,7 @@ public sealed class ExamRecordMatcherExamplesTests
         Assert.DoesNotContain(baseResult.Containers, container => container.Created);
         Assert.Empty(baseResult.NewEvidence);
 
-        var missingP4 = Fx.CropEvidence("ev-missing-p4", Fx.P4, new Fx.Region(0.05, 0.74, 0.40, 0.05),
+        var missingP4 = Fx.CropEvidence("ev-missing-p4", Fx.P4, new Fx.MatcherRegion(0.05, 0.74, 0.40, 0.05),
             Fx.GuidFor("region:missing-p4"), Fx.Sha("crop:missing-p4"), Fx.DigestP4);
         var missingQuestions = Questions(new JsonObject
         {
@@ -684,7 +684,7 @@ public sealed class ExamRecordMatcherExamplesTests
         Assert.DoesNotContain(missingResult.Containers, container => container.Created);
         Assert.Empty(missingResult.NewEvidence);
 
-        var staleP4 = Fx.CropEvidence("ev-stale-p4", Fx.P4, new Fx.Region(0.05, 0.74, 0.40, 0.05),
+        var staleP4 = Fx.CropEvidence("ev-stale-p4", Fx.P4, new Fx.MatcherRegion(0.05, 0.74, 0.40, 0.05),
             Fx.GuidFor("region:stale-p4"), Fx.Sha("crop:stale-p4"), Fx.Sha("stale-page-digest"), "v1");
         var staleQuestions = Questions(new JsonObject
         {
@@ -698,7 +698,7 @@ public sealed class ExamRecordMatcherExamplesTests
         Assert.DoesNotContain(staleResult.Containers, container => container.Created);
         Assert.Empty(staleResult.NewEvidence);
 
-        var redefined = Fx.CropEvidence(Fx.EvCropB5_4, Fx.P4, new Fx.Region(0.01, 0.01, 0.10, 0.10),
+        var redefined = Fx.CropEvidence(Fx.EvCropB5_4, Fx.P4, new Fx.MatcherRegion(0.01, 0.01, 0.10, 0.10),
             Fx.GuidFor("region:redefined-b5-4"), Fx.Sha("crop:redefined-b5-4"), Fx.DigestP4);
         var redefinedQuestions = Questions(new JsonObject
         {
