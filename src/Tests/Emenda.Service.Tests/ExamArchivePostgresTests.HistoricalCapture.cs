@@ -94,7 +94,7 @@ public sealed partial class ExamArchivePostgresTests
         foreach (var name in new[] { "emenda-exam-records", "emenda-exam-analysis", "emenda-mistake-analysis" })
         {
             var release = Assert.Single(ExamTeaching.Releases.Where(r => r.Name == name));
-            Assert.Equal(name == "emenda-exam-records" ? "1.0.0" : "1.1.0", release.PackageVersion);
+            Assert.Equal(name == "emenda-mistake-analysis" ? "1.2.0" : "1.1.0", release.PackageVersion);
             Assert.True(TeachingBundle.LoadEmbedded(release).Available);
         }
         await using var database = await PostgresTestDatabase.CreateAsync();

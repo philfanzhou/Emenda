@@ -34,9 +34,9 @@ internal sealed class ExamCandidatesHandler(MistakeDbContext db, ExtractionServi
             var outcome = await extraction.SubmitExamCandidatesAsync(db, new(call.Caller, call.Actor.ToString()),
                 call.Student, call.Exam, call.Subject, call.Request, request, ct);
             if (association is null) return outcome;
-            var linked = await association.LinkAsync(db, call, outcome, ct);
+            var state = await association.LinkAsync(db, call, outcome, ct);
             return new { outcome.Version, outcome.Submitted, outcome.Pending,
-                recordAssociation = new { state = linked ? "linked" : "pending" } };
+                recordAssociation = new { state } };
         }
         var cursor = payload.Read<Query>().Cursor;
         var query = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == call.Student &&

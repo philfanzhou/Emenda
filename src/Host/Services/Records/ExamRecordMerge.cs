@@ -66,6 +66,11 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
 
     private ExamRecordMergeResult Plan(JsonObject delta, ExamRecordValidationContext context, JsonObject? guidance)
     {
+        if (delta.Remove("scoringRules", out var rules))
+        {
+            var failure = PrepareScores(delta, rules, context, guidance);
+            if (failure is not null) return failure;
+        }
         var body = scope.BaseRevision == 0 ? EmptyBody() : scope.BaseBody.DeepClone().AsObject();
         // Reconcile against the current inventory while keeping each earlier descriptor intact.
         var priorPages = body["pages"]!;
@@ -73,6 +78,7 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
         var before = body.DeepClone();
         var source = body["source"]!.AsObject();
         var evidence = source["evidence"]!.AsArray();
+        if (delta.Remove("locations", out var locations) && !ReadLocations(locations)) return Reject();
         var checks = ExamRecordValidator.ValidateChange(body, delta, context);
         if (!checks.Accepted)
         {
@@ -102,7 +108,10 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
         if (delta["recordContext"] is JsonObject contextDelta)
             MergeFields(source["recordContext"]!.AsObject(), contextDelta, "/source/recordContext", null);
         var normalized = ApplyContainers(body["questions"]!.AsArray(), Arr(delta["questions"]) ?? [], _match);
+        if (_issues.Count == 0 && _locations != null) BindLocations(body, evidence);
         if (_issues.Count > 0) return Reject();
+        if (_scoringHistory != null)
+            (body["extensions"] ??= new JsonObject())[ScoringExtension] = _scoringHistory;
         var changed = scope.BaseRevision == 0 || !JsonNode.DeepEquals(before, body);
         if (changed)
         {
@@ -124,6 +133,8 @@ internal sealed partial class ExamRecordMerge(ExamRecordScope scope, ExamRecordA
             ["evidenceIds"] = JsonSerializer.SerializeToNode(_fresh.Order(StringComparer.Ordinal)),
             ["questions"] = normalized
         };
+        if (_normalizedRules != null) diff["scoringRules"] = _normalizedRules;
+        if (_locations != null) diff["locations"] = _locations;
         return new(true, changed, result.Outcome, body, diff, result.Findings, _match, result);
     }
 
