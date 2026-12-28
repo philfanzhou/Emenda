@@ -16,7 +16,7 @@ namespace Emenda.Host;
 /// </summary>
 public static class MistakeImageEndpoints
 {
-    private const int MaxLegacyBytes = 15 * 1024 * 1024;
+    internal const int MaxLegacyBytes = 15 * 1024 * 1024;
 
     public static WebApplication MapMistakeImageEndpoints(this WebApplication app)
     {

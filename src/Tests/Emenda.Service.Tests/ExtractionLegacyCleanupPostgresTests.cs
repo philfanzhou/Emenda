@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Security.Cryptography;
 using Emenda.Common.Oss;
 using Emenda.Database;
@@ -6,6 +8,7 @@ using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Layout;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -365,6 +368,32 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         Assert.Equal(recrop.Path, Assert.Single(confirmed.SourceRegions).SourceImagePath);
     }
 
+    [Fact]
+    public async Task CleanupScansMistakeReferencesOnceForTheWholeObjectBatch()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var recorder = new CommandRecorder();
+        var service = Service(database, interceptor: recorder);
+        var job = await SubmitAsync(service);
+        var unreferenced = Enumerable.Range(0, 5).Select(_ => LegacyCrop(job.Id)).ToArray();
+        foreach (var path in unreferenced) await PutAsync(database, path);
+        await using (var db = database.CreateContext())
+        {
+            foreach (var path in unreferenced)
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO extraction_object(path,job_id,pending,legacy,attempts,next_attempt)
+                    VALUES ({path},{job.Id},false,false,0,clock_timestamp())
+                    """);
+        }
+        recorder.Commands.Clear();
+
+        await service.RunCleanupAsync();
+
+        Assert.Equal(1, recorder.Commands.Count(text =>
+            text.Contains("jsonb_array_elements(m.source_regions)", StringComparison.Ordinal)));
+        foreach (var path in unreferenced) Assert.False(await database.Files.ObjectExistsAsync(path));
+    }
+
     private static string LegacyCrop(Guid jobId) =>
         $"mistakes/extractions/{jobId:N}/versions/{Guid.NewGuid():N}/{Guid.NewGuid():N}/0-{StoredHash[..16]}.png";
 
@@ -375,9 +404,14 @@ public sealed class ExtractionLegacyCleanupPostgresTests
             OssBucket.Mistakes, path["mistakes/".Length..separator]);
     }
 
-    private static ExtractionService Service(PostgresTestDatabase db, ExtractionOptions? settings = null) => new(
-        new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, new Analyzer(),
-        new LayoutClient(), Options.Create(settings ?? TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
+    private static ExtractionService Service(PostgresTestDatabase db, ExtractionOptions? settings = null,
+        DbCommandInterceptor? interceptor = null)
+    {
+        var builder = new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection);
+        if (interceptor is not null) builder.AddInterceptors(interceptor);
+        return new(builder.Options, db.Oss.Object, new Analyzer(), new LayoutClient(),
+            Options.Create(settings ?? TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
+    }
 
     private static async Task<ExtractionJobView> SubmitAsync(ExtractionService service)
     {
@@ -396,6 +430,32 @@ public sealed class ExtractionLegacyCleanupPostgresTests
                 Evidence = "Visible answer differs", Explanation = "Add one and one", Outcome = "incorrect",
                 Regions = [new(request.Images[0].SourceId, 0, 0, 1, 1)]
             }]));
+    }
+
+    private sealed class CommandRecorder : DbCommandInterceptor
+    {
+        internal ConcurrentQueue<string> Commands { get; } = new();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Enqueue(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Enqueue(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<object> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Enqueue(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     private sealed class LayoutClient : ILayoutDetectionClient

@@ -31,14 +31,8 @@ public sealed partial class ExtractionService
     /// so cleanup keeps it and its variants together; a missing variant is rendered from the verified file.
     /// </summary>
     public async Task<(byte[] Bytes, string ContentType)> ReadRetainedCropAsync(ExtractionAccess access, Guid itemId, int index,
-        string? size, CancellationToken ct)
-    {
-        var display = DisplaySize(size);
-        if (index < 0) throw new ExtractionException("not_found", 404);
-        await using var db = Open();
-        var (item, jobId) = await RetainedItemAsync(db, access, itemId, ct);
-        return await ReadItemImageAsync(item, jobId, index, display, ct);
-    }
+        string? size, CancellationToken ct) =>
+        await (await PrepareRetainedCropAsync(access, itemId, index, size, ct)).Read(ct);
 
     // The caller has already authorized this item. Its own ordered regions and immutable object
     // names (or historical retained-file manifest) identify the image without loading a task.
@@ -54,24 +48,8 @@ public sealed partial class ExtractionService
     }
 
     internal async Task<(byte[] Bytes, string ContentType)> ReadWithdrawalImageAsync(ExtractionAccess access, Guid jobId,
-        Guid requestKey, int index, string? size, CancellationToken ct)
-    {
-        RequireDeletionAccess(access);
-        var display = DisplaySize(size);
-        await using var db = Open();
-        var json = await db.ExtractionRevisions.Where(r => r.JobId == jobId && r.RequestKey == requestKey)
-            .Select(r => r.WithdrawalJson).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("not_found", 404);
-        var previous = Payload.Read<ExtractionQuestionView>(json);
-        var image = index >= 0 && index < previous.Images.Count
-            ? (previous.Images[index].Path, previous.Images[index].Length, previous.Images[index].Sha256)
-            : index == previous.Images.Count && previous.PrimaryImage is { } picture
-                ? (picture.Path, picture.Length, picture.Sha256)
-                : throw new ExtractionException("not_found", 404);
-        if (!IsJobObjectPath(jobId, image.Path)) throw new ExtractionException("not_found", 404);
-        Task<byte[]> Verified(CancellationToken token) => VerifiedImageAsync(image.Path, image.Length, image.Sha256, token);
-        if (display == Emenda.Common.Oss.ImageVariants.Full) return (await Verified(ct), "image/png");
-        return (await VariantAsync(image.Path, display, Verified, ct), Emenda.Common.Oss.ImageVariants.ContentType);
-    }
+        Guid requestKey, int index, string? size, CancellationToken ct) =>
+        await (await PrepareWithdrawalImageAsync(access, jobId, requestKey, index, size, ct)).Read(ct);
 
     private static async Task<(MistakeItemEntity Item, Guid JobId)> RetainedItemAsync(MistakeDbContext db,
         ExtractionAccess access, Guid itemId, CancellationToken ct)
