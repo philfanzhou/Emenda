@@ -59,7 +59,7 @@ internal sealed class ManagedLegacyImageStore : IDisposable
             return Results.File(size == ImageVariants.Full ? staged : (await ImageVariants.RenderAsync(staged, ct))[size], mime);
         try
         {
-            if (size == ImageVariants.Full) return Results.File(await storage.DownloadAsync(row.ObjectKey), mime);
+            if (size == ImageVariants.Full) return new StreamedObjectResult(storage, row.ObjectKey, mime, ct);
             return Results.File(await ReadVariantAsync(storage, row, size, ct), mime);
         }
         catch (Exception error) when (error is Minio.Exceptions.MinioException or HttpRequestException or IOException)
