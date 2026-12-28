@@ -232,9 +232,9 @@ public sealed partial class ExamRecordMatcher
         foreach (var source in new[] { node, node.Subpart, node.Question })
         {
             if (source is null) continue;
-            if (!FactAgrees(ExamRecordJson.FactString(source.Node, "paperSection"), section)) return false;
-            if (!FactAgrees(ExamRecordJson.FactString(source.Node, "printedNumber"), number)) return false;
-            if (!FactAgrees(ExamRecordJson.FactString(source.Node, "printedPath"), path)) return false;
+            if (!FactAgrees(FactForSignature(source, "paperSection"), section)) return false;
+            if (!FactAgrees(FactForSignature(source, "printedNumber"), number)) return false;
+            if (!FactAgrees(FactForSignature(source, "printedPath"), path)) return false;
         }
         return true;
     }
