@@ -26,7 +26,7 @@ Keep four concepts distinct. A business revision number is a storage column owne
 | Document format | `formatVersion` in the body | Structure and meaning of the JSON body. Currently `1`. An incompatible meaning change requires a new `formatVersion`. |
 | Rule catalog | `rules.version` and `rules.digest` in the body | Version and SHA-256 digest of the deterministic rule catalog applied at the last reconciliation. |
 | Guidance package | optional `guidance` with `name`, `version` and `digest` | Skill or guidance package applied when the snapshot was authored. It never overrides the recorded facts. |
-| Business revision | storage row column | Monotonic revision identity, request key, actor, format and creation time outside the body (E03). |
+| Business revision | storage row column | Monotonic revision identity, request key and digest, actor, format and creation time outside the body, stored by [E03](../database/paper-record-revision.md). |
 
 ### Value semantics
 
@@ -236,7 +236,7 @@ This format does not contain a numeric rule-ID registry. Deterministic findings 
 
 The body is a complete snapshot, but no caller has to submit or receive a whole paper in one call. Capture and read happen in bounded question or page slices through the provider operations owned by [E08 (#226)](https://github.com/philfanzhou/Emenda/issues/226), [E09 (#227)](https://github.com/philfanzhou/Emenda/issues/227) and [E10 (#228)](https://github.com/philfanzhou/Emenda/issues/228).
 
-This format sets no byte limit, chunk size or storage threshold. Concrete limits are measured and owned by [E03 (#221)](https://github.com/philfanzhou/Emenda/issues/221) and [E04 (#222)](https://github.com/philfanzhou/Emenda/issues/222) for storage and by the cross-repository wire contract for transport. A limit that cannot be met must be reported as a bounded-scope requirement, never met by dropping facts.
+This format sets no byte limit, chunk size or storage threshold. Concrete limits are measured and owned by [E03 (#221)](https://github.com/philfanzhou/Emenda/issues/221) and [E04 (#222)](https://github.com/philfanzhou/Emenda/issues/222) for storage and by the cross-repository wire contract for transport; the stored growth, review threshold and measurement procedure of the record table are recorded in [the private paper record revision report](../database/paper-record-revision.md). A limit that cannot be met must be reported as a bounded-scope requirement, never met by dropping facts.
 
 Provenance is deliberately repeated per fact so that every fact stays independently readable. Evidence descriptors are shared through `source.evidence[].id` so page data is never duplicated. No compaction, projection, index or cache may drop, merge or rewrite provenance, evidence references, superseded facts or unknown extension content.
 
@@ -260,7 +260,7 @@ Reading a document never starts a write, migration or side effect. A document wh
 
 ## Security and privacy
 
-The body is private learner material. It is stored only under the constrained learner/exam archive scope and retention rules of E03; authorization is rechecked on every read under E08. Examples and fixtures are synthetic or irreversibly de-identified, contain no real names, identifiers or private paths, and keep source images and private JSON outside the repository where E15 requires it. No inline binary, public bucket URL, model prompt or service credential belongs in the body.
+The body is private learner material. It is stored only under the constrained learner/exam archive scope and retention rules of [E03](../database/paper-record-revision.md); authorization is rechecked on every read under E08. Examples and fixtures are synthetic or irreversibly de-identified, contain no real names, identifiers or private paths, and keep source images and private JSON outside the repository where E15 requires it. No inline binary, public bucket URL, model prompt or service credential belongs in the body.
 
 ## Examples
 

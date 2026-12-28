@@ -157,7 +157,7 @@ Draft receipts, portal preview and `validate_exam_analysis` share the [consisten
 
 ## Private PDF jobs
 
-Apply additive migration 49 before enabling `Emenda:ExamExports:Enabled`. The default is off. An optional `Emenda:ExamExports:Students` array limits access to exact learner IDs. Set `Emenda:ExamExports:DraftPreview` separately for trusted portal editors. Standard browser export is independent.
+Apply additive migration 49 (the `ExamExports` migration, part of the current schema 50 chain) before enabling `Emenda:ExamExports:Enabled`. The default is off. An optional `Emenda:ExamExports:Students` array limits access to exact learner IDs. Set `Emenda:ExamExports:DraftPreview` separately for trusted portal editors. Standard browser export is independent.
 
 Use the signed report prefix and append `/exports/{binding:guid}`. The BFF derives a nonempty binding from the authenticated account or session and signs the entire path. Never accept a binding from the browser. Verify the current family link or teacher assignment again on every request. The binding is additional isolation inside a caller and learner scope.
 
