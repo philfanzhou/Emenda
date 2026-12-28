@@ -12,8 +12,8 @@ public sealed class ExamRecordGuideTests
 {
     // Mirror the reviewed gateway policy independently of the provider declaration.
     private const string Name = "emenda-exam-records";
-    private const string Version = "1.0.0";
-    private const string Digest = "093d221e8df3bda9a70c407329c117cd9d885e70adff252340a1da488f5659b5";
+    private const string Version = "1.1.0";
+    private const string Digest = "3a1e683d3480dc74f4d3d73f9bb440adf5b62e0c426f3ae5c48ff1a2ff34ee42";
     private const string Root = "skill://emenda/" + Name + "/";
 
     private static byte[] Local(string path) =>
@@ -35,7 +35,12 @@ public sealed class ExamRecordGuideTests
         var pinned = release["files"]!.AsArray().ToDictionary(f => f!["path"]!.GetValue<string>(),
             f => f!["sha256"]!.GetValue<string>(), StringComparer.Ordinal);
         pinned.Add("manifest.json", Digest);
-        Assert.Equal(pinned.Count, granted.Count);
+        var previous = TeachingBundle.LoadEmbedded(ExamTeaching.Retained.Single(r => r.Name == Name), retained: true);
+        Assert.True(previous.Available);
+        var expected = previous.List().Resources.Select(r => r.Uri)
+            .Union(pinned.Select(p => Root + p.Key + "?sha256=" + p.Value));
+        Assert.Equal(expected.Order(), granted.Keys.Order());
+        Assert.All(granted.Keys, uri => Assert.Null(catalog.Read(uri, records: false)));
         Assert.Contains("SKILL.md", pinned.Keys);
         foreach (var (path, hash) in pinned)
         {

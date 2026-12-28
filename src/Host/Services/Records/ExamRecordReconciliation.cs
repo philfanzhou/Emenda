@@ -386,6 +386,8 @@ internal static class ExamRecordScoreAnalyzer
             var unresolvedMixedMarks = new HashSet<string>(StringComparer.Ordinal);
             static bool FullyDeclared(GroupState group) =>
                 group.DeclaredEarned.HasValue && group.DeclaredMaximum.HasValue;
+            static bool Separate(string groupBasis, string markBasis) =>
+                groupBasis != markBasis && (groupBasis is BasisEstimated or BasisUnknown || markBasis is BasisEstimated or BasisUnknown);
             foreach (var group in explicitGroups.Where(FullyDeclared))
             {
                 foreach (var member in group.Members)
@@ -395,7 +397,7 @@ internal static class ExamRecordScoreAnalyzer
                         foreach (var mark in position.Marks)
                         {
                             var markBasis = NormalizeBasis(mark.Basis);
-                            if (markBasis is BasisEstimated or BasisUnknown && markBasis != group.EffectiveBasis)
+                            if (Separate(group.EffectiveBasis, markBasis))
                                 continue; // estimated and unknown marks stay visible under their own basis
                             consumedMarks.Add(mark.Pointer);
                         }
@@ -403,7 +405,7 @@ internal static class ExamRecordScoreAnalyzer
                     else if (sharedById.TryGetValue(member, out var shared))
                     {
                         var markBasis = NormalizeBasis(shared.Basis);
-                        if (markBasis is BasisEstimated or BasisUnknown && markBasis != group.EffectiveBasis)
+                        if (Separate(group.EffectiveBasis, markBasis))
                             continue; // estimated and unknown marks stay visible under their own basis
                         consumedMarks.Add(shared.Pointer);
                     }

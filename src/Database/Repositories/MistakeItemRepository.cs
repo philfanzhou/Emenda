@@ -33,7 +33,11 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     public async Task<bool> UpdateAsync(MistakeItemModel model, CancellationToken ct = default)
     {
-        var entity = await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == model.Id, ct);
+        ct.ThrowIfCancellationRequested();
+        var tracked = _dbContext.MistakeItems.Local.FindEntry(model.Id);
+        var entity = tracked is { State: not EntityState.Added }
+            ? tracked.Entity
+            : await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == model.Id, ct);
         if (entity == null) return false;
         await EnsureIdentityAsync(entity, model, ct);
 

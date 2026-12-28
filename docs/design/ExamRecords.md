@@ -2,6 +2,16 @@
 
 **Target specification, not a released contract.** This document specifies formatVersion 1 of the private exam record body and its evidence rules. [Provider operations and skills](../Integration/ExamAnalysisProvider.md) describe agent access, the [exam analysis design](ExamAnalysis.md) defines the predecessor report workflow, and the [cross-repository tracker](https://gitee.com/philfanzhou/Ruoyu.Study/issues/IL6F9R) coordinates the phased implementation. No production route, migration, MCP descriptor or skill package is changed by this specification.
 
+## Optional service projections
+
+Format 1 permits the following service-owned extension members. Callers submit the corresponding delta using existing read, validate and save grants. Direct extension writes remain forbidden.
+
+- `emenda.locations` maps a matched stable ID to purpose and sorted descriptor IDs. Submit `locations` as an array of local target, purpose and evidence IDs. Existing citations remain immutable. The same target and purpose accept one entry per delta. Response and prompt locations must stay inside the original fact evidence where present. An upright normalized region identifies a position for comparison. Only an authorized verified crop establishes crop identity.
+- `emenda.scoring-rules` preserves resolved [unit and subtotal evidence](ScoreNormalization.md). Generated groups use the ordinary reconciliation path. The provenance index contributes no credit.
+- `emenda.candidate-scopes` preserves the [question and position scope](CandidateRecordScopes.md) for a service-resolved business item. Links retain their lifecycle in the record. A scope alone cannot establish a current link.
+
+Preview and summary include `locationReview` with levels, flagged count and up to 64 ordered tasks. Inspect the pinned questions view for scoped task details, locations, scoring rules and candidate scopes. Resolve source drift against the current baseline separately. Older snapshots remain unchanged. Use the [synthetic payload](../../src/Host/Mcp/Skills/emenda-exam-records/references/capture.md#locations-and-marks) for wire examples.
+
 ## Scope, authority and non-goals
 
 One body is one complete, independently readable snapshot of one learner's archived exam and any partial capture of it. Learner and exam identity are not members of the body: they are the constrained archive scope of the storage row owned by [E03 (#221)](https://github.com/philfanzhou/Emenda/issues/221). Identity, verified references and authoritative state are supplied by the service only.

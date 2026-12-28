@@ -10,6 +10,8 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 - [Proposed provider operations, permissions and teaching skills](./Integration/ExamAnalysisProvider.md)
 - [Historical exam capture rehearsal and recovery decisions](./Integration/ExamRecordHistoricalCapture.md)
 - [Private exam record schema, evidence rules and compatibility](./design/ExamRecords.md)
+- [Scoped candidate links and review lifecycle](./design/CandidateRecordScopes.md)
+- [Evidence-backed score allocation](./design/ScoreNormalization.md)
 - [Private exam record JSON Schema, formatVersion 1](./design/ExamRecords.v1.schema.json)
 - [Private exam record synthetic examples](./design/ExamRecordsExamples.md)
 - [Private exam record regression and evaluator-only answer key](./design/ExamRecordRegression.md)

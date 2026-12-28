@@ -107,9 +107,11 @@ The compact result contains version, submitted and pending counts. Incorrect and
 
 ### Optional record association
 
+For a whole question or multiple positions use the [scoped record reference](../design/CandidateRecordScopes.md). Supply a revision, questionStableId and positions. A single direct submission can link the question while leaving positions pending. The receipt then returns `partial`. The provider keeps link identity separate from transcript agreement. The following single-position rules apply to the original form.
+
 The same string payload accepts one optional top-level `"recordReference":{"stableId":"<position>","revision":1}` for **one direct candidate**. The outer descriptor and candidate-only result are unchanged. The gateway must check both `emenda_submit_exam_mistakes` and `emenda_save_exam_record` in the same current grant before signing the direct payload. Enable this feature only with that gateway. Emenda binds the signed operation, learner, subject and exam, applies both write fences and checks the current private revision under the exam lock. Neither write grants private read. Staged requests are still supported without references. A staged commit carrying a reference and a staged lookup of a compound receipt are denied.
 
-Use `emenda-mistake-analysis` 1.1.0 with the optional shared record guide. Capture only observed parts, preserving correct siblings and unknown areas. A whole-question outcome establishes no unobserved blank, attempt or coverage. Record capture can finish without any candidate. Submission never performs review or confirmation.
+Use `emenda-mistake-analysis` 1.2.0 with the optional shared record guide. Capture only observed parts, preserving correct siblings and unknown areas. A whole-question outcome establishes no unobserved blank, attempt or coverage. Record capture can finish without any candidate. Submission never performs review or confirmation.
 
 The additional `recordAssociation` contains only `state`, plus `code: "record_reference_rejected"` on rejection. A malformed, foreign, retired or stale target gets the same rejection and creates no candidate. A valid selection with conflicting readings, ambiguous support, missing evidence or unresolved alignment stays `pending` in the submission receipt without a link. Otherwise the service verifies the candidate against the current source, resolves the extraction question to a pending business item (`candidate`) or confirmed item (`mistake`) and appends one evidence-backed link in a new immutable revision, returning `linked`. The link targets the item UUID and records the observed extraction version. No answer, marking, catalog target or coverage is rewritten. Initial and subsequent delegated submissions and association retries require no AI Tutor configuration.
 
@@ -160,9 +162,9 @@ The five existing exam packages and the optional private record guide target con
 | [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) 1.1.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28` |
 | [emenda-exam-grading](../../src/Host/Mcp/Skills/emenda-exam-grading/SKILL.md) | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
 | [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
-| [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `3b580a8b615bcb472ffcbad41a24b880fec62b230ffd5b6f1a90377d2645b472` |
+| [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `9b11f0a90ca2603f0ae8a37687b11fcdb7a7619cf7421ecff4357589686a1ba4` |
 | [emenda-mistake-review](../../src/Host/Mcp/Skills/emenda-mistake-review/SKILL.md) | `emenda_get_exam_review` | `d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024` |
-| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `093d221e8df3bda9a70c407329c117cd9d885e70adff252340a1da488f5659b5` |
+| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `3a1e683d3480dc74f4d3d73f9bb440adf5b62e0c426f3ae5c48ff1a2ff34ee42` |
 
 The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package is omitted independently. The legacy analysis context reports the availability of its original set, without disclosing whether private guidance is present. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
 
@@ -178,7 +180,7 @@ The exam workflow 1.1.0 adds optional record read, validate and save actions wit
 
 The [manifest](../../src/Host/Mcp/Skills/emenda-exam-records/manifest.json) pins the capture guide, protocol, examples and [rule index](../../src/Host/Mcp/Skills/emenda-exam-records/references/rules.md). The document uses [format 1](../design/ExamRecords.v1.schema.json). Check its independent [catalogue version and digest](../design/ExamRecordRuleCatalogue.md) against the executable catalogue. Each entry names the responsible layer, trigger, evidence, expected finding, repair and contrasting fixtures. `ExamRecordGuideTests` verifies every entry and the consumer policy fixture.
 
-For gateway admission pin the manifest above as `emenda-exam-records` 1.0.0. Its only required capability is `emenda_get_exam_record`. Optional `emenda_validate_exam_record` and `emenda_save_exam_record` retain their own grants. Validation also requires private read. Do not add any of these as a prerequisite of an existing workflow. R06 coordinates the final gateway policy and rollout after the individual workflow releases.
+For gateway admission pin the manifest above as `emenda-exam-records` 1.1.0. Its only required capability is `emenda_get_exam_record`. Optional `emenda_validate_exam_record` and `emenda_save_exam_record` retain their own grants. Validation also requires private read. Do not add any of these as a prerequisite of an existing workflow. R06 coordinates the final gateway policy and rollout after the individual workflow releases.
 
 | Client situation | Expected behavior |
 | --- | --- |
@@ -249,6 +251,8 @@ The validation step in the read work plan includes a static question fragment fo
 Use `view=questions` and `view=pages` with the returned revision and opaque cursor. The page slice also carries record context, times and the evidence descriptors that correspond to those pages. Their availability and approximation fields are projections. Page source versions bind the archive position, pixels, orientation, score token, annotation token and extraction result version. Refresh changed material before further capture. Reads keep stored rules and coverage pinned to their original snapshot.
 
 ### Private record preflight
+
+For `delta.locations` and `delta.scoringRules`, see the [format 1 projections](../design/ExamRecords.md#optional-service-projections), [score allocation](../design/ScoreNormalization.md) and [capture example](../../src/Host/Mcp/Skills/emenda-exam-records/references/capture.md#locations-and-marks). Preview and commit share the same matching and arithmetic. The record guide 1.1.0 and mistake workflow 1.2.0 supersede 1.0.0 and 1.1.0 respectively. Previous resources remain available by exact digest under their original read gates.
 
 The independently delegated `validate_exam_record` operation requires a gateway grant for both private read and validation. It accepts `expectedRevision`, `baselineDigest`, `formatVersion`, `delta` and optional `compatibility`. Keep previews within the direct envelope and split long inputs at complete question boundaries. No staging occurs. A rejected preview reports versioned findings without a proposed snapshot. Successful previews include scoped changes, provisional reference outcomes, group suggestions and remaining gaps. The next commit must re-read its sources. Arbitrary crop identifiers cannot establish verified evidence.
 

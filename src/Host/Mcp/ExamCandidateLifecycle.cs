@@ -9,7 +9,7 @@ using static Emenda.Host.Services.Records.ExamRecordJson;
 namespace Emenda.Host.Mcp;
 
 /// <summary>Review and withdrawal do not grant record writes. Compare links on authorized
-/// reads and persist a service correction only when a later capture touches the same position.</summary>
+/// reads and persist a service correction when a later capture matches the linked container.</summary>
 internal static class ExamCandidateLifecycle
 {
     internal sealed record Transition(string Path, JsonObject Fact, string Position, bool Confirmed);
@@ -45,13 +45,19 @@ internal static class ExamCandidateLifecycle
         JsonObject previous, ExamRecordMergeResult result, ExamRecordValidationContext context, CancellationToken ct)
     {
         if (!result.Accepted || result.Snapshot == null || result.Match == null) return result;
-        var matched = result.Match.Outcomes.Where(o => o.Kind == ExamRecordContainerKind.ResponsePosition &&
+        var matched = result.Match.Outcomes.Where(o => o.Kind is ExamRecordContainerKind.Question or ExamRecordContainerKind.ResponsePosition &&
             o.Outcome == ExamRecordMatchOutcome.Matched).Select(o => o.StableId).ToHashSet(StringComparer.Ordinal);
         if (matched.Count == 0) return result;
+        // The selected question and its associated positions are a single business scope.
+        // Refresh all its links together, leaving unrelated legacy positions untouched.
+        var transitions = await InspectAsync(db, call, previous, ct);
+        var groups = transitions.Where(t => matched.Contains(t.Position) &&
+                t.Fact.Parent?.Parent?.Parent == previous["questions"])
+            .Select(t => Str(t.Fact["value"]?["targetId"])).ToHashSet(StringComparer.Ordinal);
         var changed = false;
-        foreach (var link in await InspectAsync(db, call, previous, ct))
+        foreach (var link in transitions)
         {
-            if (!matched.Contains(link.Position) ||
+            if ((!matched.Contains(link.Position) && !groups.Contains(Str(link.Fact["value"]?["targetId"]))) ||
                 ResolvePointer(result.Snapshot, link.Path) is not JsonObject target ||
                 Str(target.Parent?.Parent?["stableId"]) != link.Position ||
                 !JsonNode.DeepEquals(target, link.Fact)) continue;

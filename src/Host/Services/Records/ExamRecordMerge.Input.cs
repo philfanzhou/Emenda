@@ -212,5 +212,7 @@ internal sealed partial class ExamRecordMerge
         }
         Rewrite(input["recordContext"]);
         Rewrite(input["questions"]);
+        Rewrite(_locations);
+        Rewrite(_ruleCitations);
     }
 }

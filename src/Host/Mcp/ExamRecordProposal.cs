@@ -75,8 +75,9 @@ internal sealed record ExamRecordProposal(ExamRecordChange Change, ExamRecordMer
         var validation = Result.Validation!;
         response["references"] = JsonSerializer.SerializeToNode(Result.Match!.Outcomes.Select(o => Reference(o, true)));
         response["normalizedChanges"] = Result.NormalizedChanges!.DeepClone();
+        response["locationReview"] = JsonSerializer.SerializeToNode(ExamLocationReview.Inspect(Result.Snapshot!));
         response["inferredGroups"] = JsonSerializer.SerializeToNode(validation.Reconciliation.Questions.SelectMany(q =>
-            q.Groups.Where(g => g.DerivedFromControlTotal || g.Members.Count > 1)
+            q.Groups.Where(g => g.DerivedFromControlTotal || g.Members.Count > 1 || g.Basis == "reconstructed")
                 .Select(g => new { kind = "score_group", ownerRef = q.Ref, members = g.Members, basis = g.Basis })));
         response["coverage"] = JsonSerializer.SerializeToNode(validation.Coverage);
         response["pendingItems"] = JsonSerializer.SerializeToNode(validation.PendingItems);
