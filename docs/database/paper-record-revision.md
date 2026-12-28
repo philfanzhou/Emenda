@@ -13,7 +13,7 @@ Storage and sizing report for `paper_record_revision`, added by migration `20261
 | `revision` | `integer` | not null | Monotonic business revision within the scope, starting at 1. |
 | `format_version` | `smallint` | not null | Format of the stored body, at least 1; matches the body's `formatVersion`. Currently `1`. |
 | `request_key` | `uuid` | not null | Idempotency key of the logical write that produced this revision. |
-| `request_digest` | `text` | not null | Lower-case SHA-256 hex of the canonical request payload. |
+| `request_digest` | `text` | not null | Lower-case SHA-256 hex bound to the logical write that produced this revision: the whole-body digest of a staged save or the delegated payload digest of a direct save, as the wire contract defines the receipt `requestDigest`. It is not the digest of the stored snapshot body, which the wire contract reports separately as the receipt `digest`; the storage suite uses the serialized body digest as a stand-in until E04 supplies the real write path. |
 | `actor` | `text` | not null | Service-supplied actor reference of the writer. Never taken from a client payload. |
 | `created_at` | `timestamptz` | not null | Service-supplied creation time of the revision. The body's `source.times.persistenceTime` records the same instant. |
 | `body` | `jsonb` | not null | Complete formatVersion 1 snapshot. Must be a JSON object. |
@@ -107,12 +107,12 @@ A measured series of one first capture plus three corrections stores four bodies
 
 ### Agreed review threshold before rollout
 
-The thresholds are asserted by the sizing test, so a breach fails the check instead of passing silently:
+The review thresholds are asserted by the sizing test, so a breach fails the check instead of passing silently; the wire-contract reference row is informational only:
 
 | Threshold | Value |
 | --- | --- |
 | Serialized body of one revision triggering storage review | 2 MiB |
-| Hard ceiling of one revision (the whole-body staged delta limit of the wire contract) | 4 MiB |
+| Reference size of one staged delta whole body in the wire contract (not a snapshot-size ceiling; this table enforces no size check) | 4 MiB |
 | Average serialized bytes per response position triggering review | 8 KiB |
 | Table and index growth of one paper's measured series triggering review | 8 MiB |
 

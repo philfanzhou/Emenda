@@ -303,7 +303,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Synthetic','referenceAnswer','D'));
             """);
         await RejectAsync(db, "23503", "mistake_item_source_exam_fk",
-            $"DELETE FROM student_exam WHERE student_id='{Student}' AND id='{exam}'");
+            $"DELETE FROM student_exam WHERE student_id={Student} AND id={exam}");
         Assert.Equal(baseline, await RecordsAsync(db, Student, exam));
 
         // Once the link is removed, the archive owns its revisions and deletion cascades to all of them.
