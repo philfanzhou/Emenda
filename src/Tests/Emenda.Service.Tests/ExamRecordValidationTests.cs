@@ -768,6 +768,192 @@ public sealed class ExamRecordValidationTests
     }
 
     [Fact]
+    public void MixedBasisGroupMissingMaximumKeepsEveryBasisInOfficialTotal()
+    {
+        var document = ExamRecordFixtures.MixedBasisGroupReproductionDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Severity == "warning"
+            && finding.Pointer == "/questions/0/scoreGroups/0/maximum");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+        Assert.True(question.HasScore);
+        Assert.False(question.Complete);
+        Assert.Equal(5m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(7m, result.Reconciliation.Overall.Maximum!.Value);
+        Assert.False(result.Reconciliation.Overall.Complete);
+
+        var reconstructed = Assert.Single(question.Groups, group => group.Id == "g-recon");
+        Assert.Equal("reconstructed", reconstructed.Basis);
+        Assert.Equal(3m, reconstructed.ComputedEarned!.Value);
+        Assert.Equal(5m, reconstructed.ComputedMaximum!.Value);
+        Assert.True(reconstructed.CountsTowardQuestionTotal);
+        Assert.False(reconstructed.Complete);
+
+        var direct = Assert.Single(question.Groups, group => group.Basis == "direct");
+        Assert.Equal("(marks:direct)", direct.Id);
+        Assert.Equal(2m, direct.ComputedEarned!.Value);
+        Assert.Equal(2m, direct.ComputedMaximum!.Value);
+        Assert.True(direct.CountsTowardQuestionTotal);
+        Assert.False(direct.Complete);
+
+        Assert.Equal(2, question.ByBasis.Count);
+        var reconstructedBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "reconstructed");
+        Assert.Equal(3m, reconstructedBasis.Earned);
+        Assert.Equal(5m, reconstructedBasis.Maximum!.Value);
+        Assert.False(reconstructedBasis.Complete);
+        Assert.Equal(1, reconstructedBasis.Groups);
+        var directBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(2m, directBasis.Earned);
+        Assert.Equal(2m, directBasis.Maximum!.Value);
+        Assert.False(directBasis.Complete);
+        Assert.Equal(1, directBasis.Groups);
+    }
+
+    [Fact]
+    public void MixedBasisGroupWithDeclaredValuesReconcilesAsOneDeclaredGroup()
+    {
+        var document = ExamRecordFixtures.MixedBasisGroupWithDeclaredValuesDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.Empty(result.Findings);
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("reconstructed", question.OfficialBasis);
+        Assert.True(question.Complete);
+        Assert.Equal(5m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(7m, result.Reconciliation.Overall.Maximum!.Value);
+        Assert.True(result.Reconciliation.Overall.Complete);
+
+        var group = Assert.Single(question.Groups, candidate => candidate.Id == "g-recon");
+        Assert.Equal("reconstructed", group.Basis);
+        Assert.Equal(5m, group.DeclaredEarned!.Value);
+        Assert.Equal(7m, group.DeclaredMaximum!.Value);
+        Assert.Equal(5m, group.ComputedEarned!.Value);
+        Assert.Equal(7m, group.ComputedMaximum!.Value);
+        Assert.True(group.CountsTowardQuestionTotal);
+        Assert.True(group.Complete);
+
+        var basis = Assert.Single(question.ByBasis);
+        Assert.Equal("reconstructed", basis.Basis);
+        Assert.Equal(5m, basis.Earned);
+        Assert.Equal(7m, basis.Maximum!.Value);
+        Assert.True(basis.Complete);
+        Assert.Equal(1, basis.Groups);
+    }
+
+    [Fact]
+    public void MixedBasisGroupWithCapturedMembersAndNoDeclarationsStaysIncomplete()
+    {
+        var document = ExamRecordFixtures.MixedBasisGroupWithCapturedMembersDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Severity == "warning"
+            && finding.Pointer == "/questions/0/scoreGroups/0/earned");
+        Assert.Equal(2, result.Coverage.AnswerAreas.Covered);
+        Assert.Empty(result.Coverage.AnswerAreas.Gaps);
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(7m, question.Maximum!.Value);
+        Assert.Equal("mixed", question.OfficialBasis);
+        Assert.False(question.Complete);
+        Assert.Equal(5m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(7m, result.Reconciliation.Overall.Maximum!.Value);
+        Assert.False(result.Reconciliation.Overall.Complete);
+
+        var reconstructed = Assert.Single(question.Groups, group => group.Id == "g-recon");
+        Assert.Equal("reconstructed", reconstructed.Basis);
+        Assert.Null(reconstructed.DeclaredEarned);
+        Assert.Null(reconstructed.DeclaredMaximum);
+        Assert.Equal(3m, reconstructed.ComputedEarned!.Value);
+        Assert.Equal(5m, reconstructed.ComputedMaximum!.Value);
+        Assert.True(reconstructed.CountsTowardQuestionTotal);
+        Assert.False(reconstructed.Complete);
+
+        var direct = Assert.Single(question.Groups, group => group.Basis == "direct");
+        Assert.Equal("(marks:direct)", direct.Id);
+        Assert.Equal(2m, direct.ComputedEarned!.Value);
+        Assert.Equal(2m, direct.ComputedMaximum!.Value);
+        Assert.True(direct.CountsTowardQuestionTotal);
+        Assert.False(direct.Complete);
+
+        Assert.Equal(2, question.ByBasis.Count);
+        var reconstructedBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "reconstructed");
+        Assert.Equal(3m, reconstructedBasis.Earned);
+        Assert.Equal(5m, reconstructedBasis.Maximum!.Value);
+        Assert.False(reconstructedBasis.Complete);
+        Assert.Equal(1, reconstructedBasis.Groups);
+        var directBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(2m, directBasis.Earned);
+        Assert.Equal(2m, directBasis.Maximum!.Value);
+        Assert.False(directBasis.Complete);
+        Assert.Equal(1, directBasis.Groups);
+    }
+
+    [Fact]
+    public void RecordedControlWithOnlyDirectMembersReportsDirectBreakdown()
+    {
+        var document = ExamRecordFixtures.ControlWithAllMembersDirectlyScoredDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.Empty(result.Findings);
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(3m, question.Earned!.Value);
+        Assert.Equal(5m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+        Assert.True(question.Complete);
+        Assert.Equal(3m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(5m, result.Reconciliation.Overall.Maximum!.Value);
+        Assert.True(result.Reconciliation.Overall.Complete);
+
+        var control = Assert.Single(question.Groups, group => group.Id == "g-control");
+        Assert.Equal("recorded", control.Basis);
+        Assert.Equal(3m, control.DeclaredEarned!.Value);
+        Assert.Equal(5m, control.DeclaredMaximum!.Value);
+        Assert.True(control.CountsTowardQuestionTotal);
+        Assert.False(control.DerivedFromControlTotal);
+
+        var direct = Assert.Single(question.Groups, group => group.Id == "g-control.direct");
+        Assert.Equal("direct", direct.Basis);
+        Assert.Null(direct.DeclaredEarned);
+        Assert.Null(direct.DeclaredMaximum);
+        Assert.Equal(3m, direct.ComputedEarned!.Value);
+        Assert.Equal(5m, direct.ComputedMaximum!.Value);
+        Assert.True(direct.Complete);
+        Assert.False(direct.CountsTowardQuestionTotal);
+        Assert.False(direct.DerivedFromControlTotal);
+        Assert.Equal(new[] { "p1", "p2" }, direct.Members);
+        Assert.Equal(new[] { "p1", "p2" }, direct.ScoredPositions);
+
+        Assert.Equal(2, question.ByBasis.Count);
+        var recordedBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "recorded");
+        Assert.Equal(3m, recordedBasis.Earned);
+        Assert.Equal(5m, recordedBasis.Maximum!.Value);
+        Assert.True(recordedBasis.Complete);
+        Assert.Equal(1, recordedBasis.Groups);
+        var directBasis = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(3m, directBasis.Earned);
+        Assert.Equal(5m, directBasis.Maximum!.Value);
+        Assert.True(directBasis.Complete);
+        Assert.Equal(1, directBasis.Groups);
+    }
+
+    [Fact]
     public void ControlDirectContributionIsKeptWhenAnExplicitDirectGroupExists()
     {
         var document = ExamRecordFixtures.ControlWithExplicitDirectGroupDocument();

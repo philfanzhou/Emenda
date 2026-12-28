@@ -1068,6 +1068,42 @@ internal static class ExamRecordFixtures
         return document;
     }
 
+    internal static JsonObject MixedBasisGroupReproductionDocument() => MixedBasisGroupDocument(3, null);
+
+    internal static JsonObject MixedBasisGroupWithDeclaredValuesDocument() => MixedBasisGroupDocument(5, 7);
+
+    internal static JsonObject MixedBasisGroupWithCapturedMembersDocument() => MixedBasisGroupDocument(null, null);
+
+    private static JsonObject MixedBasisGroupDocument(decimal? earned, decimal? maximum)
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var reconstructed = Position("p1", "sid-p1", withMark: false);
+        reconstructed["originalMarking"] = new JsonArray(Mark("m1", 3, 5, "reconstructed"));
+        var direct = Position("p2", "sid-p2", withMark: false);
+        direct["originalMarking"] = new JsonArray(Mark("m2", 2, 2, "direct"));
+        question["responsePositions"] = new JsonArray(reconstructed, direct);
+        question["scoreGroups"] = new JsonArray(
+            Group("g-recon", new[] { "p1", "p2" }, earned, maximum, "reconstructed"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
+    internal static JsonObject ControlWithAllMembersDirectlyScoredDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var first = Position("p1", "sid-p1", withMark: false);
+        first["originalMarking"] = new JsonArray(Mark("m1", 2, 3, "direct"));
+        var second = Position("p2", "sid-p2", withMark: false);
+        second["originalMarking"] = new JsonArray(Mark("m2", 1, 2, "direct"));
+        question["responsePositions"] = new JsonArray(first, second);
+        question["scoreGroups"] = new JsonArray(
+            Group("g-control", new[] { "p1", "p2" }, 3, 5, "recorded"));
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(2, 2), Slice(2, 2));
+        return document;
+    }
+
     internal static JsonObject QuestionAlignmentDocument()
     {
         var document = Clean();
