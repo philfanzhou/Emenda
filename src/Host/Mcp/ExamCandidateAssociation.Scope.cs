@@ -9,6 +9,20 @@ namespace Emenda.Host.Mcp;
 
 internal sealed partial class ExamCandidateAssociation
 {
+    // Predict corrections against the one existing service-bound item on the pinned question.
+    // This read path never accepts an item ID from a caller and cannot publish a link.
+    internal static JsonObject PreviewScope(JsonObject document, JsonElement reference, int revision,
+        ExamRecordBaseline.Page[] pages, ExtractionService.ExamCandidate candidate)
+    {
+        Guid? owner = null;
+        if (reference.ValueKind == JsonValueKind.Object && Identifier(reference, "questionStableId") is { } id &&
+            Questions(document).Where(q => Str(q["stableId"]) == id).Take(2).ToArray() is [var question] &&
+            Positions(question).Prepend(question).SelectMany(Links).Distinct().Take(2).ToArray() is [var item])
+            owner = item;
+        var proposal = ResolveScope(document, reference, revision, pages, candidate, owner);
+        return proposal?.Scope ?? new JsonObject { ["state"] = proposal == null ? "rejected" : "pending" };
+    }
+
     // Resolve every ID against the pinned tree before publishing anything. A client can
     // propose a role, never a review state, a verified link or a business item identity.
     internal static ExamCandidateAssociation? ResolveScope(JsonObject document, JsonElement reference, int revision,

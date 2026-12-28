@@ -73,9 +73,8 @@ internal sealed record ExamRecordProposal(ExamRecordChange Change, ExamRecordMer
                     r.X0 >= r.X1 || r.Y0 >= r.Y1 || !baseline.Pages.Any(p => p.PageId == r.SourceId)))
                 throw new ExamRecordException("invalid_request");
             var candidate = new ExtractionService.ExamCandidate(Guid.Empty, "", null, "", "", "", "unknown", request.Regions);
-            var link = ExamCandidateAssociation.ResolveScope(result.Snapshot!, request.Reference,
+            proposal.prediction = ExamCandidateAssociation.PreviewScope(result.Snapshot!, request.Reference,
                 input.ExpectedRevision, baseline.Pages, candidate);
-            proposal.prediction = link?.Scope ?? new JsonObject { ["state"] = link == null ? "rejected" : "pending" };
         }
         return proposal;
     }
