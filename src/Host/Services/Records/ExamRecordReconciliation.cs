@@ -179,7 +179,21 @@ internal static class ExamRecordScoreAnalyzer
         internal decimal? ChosenEarned => DeclaredEarned ?? ComputedEarned;
         internal decimal? ChosenMaximum => DeclaredMaximum ?? ComputedMaximum;
         internal bool Complete => ChosenEarned.HasValue && ChosenMaximum.HasValue;
-        internal string EffectiveBasis => string.IsNullOrWhiteSpace(Basis) ? BasisUnknown : Basis!;
+        internal string EffectiveBasis => NormalizeBasis(Basis);
+    }
+
+    private static string NormalizeBasis(string? basis) =>
+        basis is BasisRecorded or BasisDirect or BasisReconstructed or BasisEstimated ? basis : BasisUnknown;
+
+    private sealed class ImplicitBasisGroup
+    {
+        internal string Basis { get; init; } = BasisUnknown;
+        internal List<string> Members { get; } = new();
+        internal List<string> MemberPositions { get; } = new();
+        internal decimal Earned { get; set; }
+        internal decimal Maximum { get; set; }
+        internal bool AnyValue { get; set; }
+        internal bool MaxComplete { get; set; } = true;
     }
 
     private static ExamRecordQuestionReconciliation AnalyzeQuestion(
@@ -332,70 +346,90 @@ internal static class ExamRecordScoreAnalyzer
 
         if (explicitGroups.Count == 0 && !unscored)
         {
-            var markMembers = new List<string>();
-            var markPositions = new List<string>();
-            var earned = 0m;
-            var maximum = 0m;
-            var anyValue = false;
-            var maxComplete = true;
+            // Without explicit score groups, marks and shared marks are grouped by their declared basis so
+            // recorded, direct, reconstructed, estimated and unknown values stay separate and are never relabelled.
+            var implicitBuckets = new Dictionary<string, ImplicitBasisGroup>(StringComparer.Ordinal);
+            ImplicitBasisGroup Bucket(string? declaredBasis)
+            {
+                var basis = NormalizeBasis(declaredBasis);
+                if (!implicitBuckets.TryGetValue(basis, out var bucket))
+                {
+                    bucket = new ImplicitBasisGroup { Basis = basis };
+                    implicitBuckets[basis] = bucket;
+                }
+                return bucket;
+            }
             foreach (var position in positions)
             {
                 if (position.Marks.Count == 0)
                     continue;
-                markMembers.Add(position.Ref);
-                markPositions.Add(position.Ref);
                 foreach (var mark in position.Marks)
                 {
+                    var bucket = Bucket(mark.Basis);
+                    if (!bucket.Members.Contains(position.Ref))
+                        bucket.Members.Add(position.Ref);
+                    if (!bucket.MemberPositions.Contains(position.Ref))
+                        bucket.MemberPositions.Add(position.Ref);
                     if (mark.Value is { } value)
                     {
-                        earned += value;
-                        anyValue = true;
+                        bucket.Earned += value;
+                        bucket.AnyValue = true;
                     }
                     if (mark.Maximum is { } top)
-                        maximum += top;
+                        bucket.Maximum += top;
                     else if (mark.Value.HasValue)
-                        maxComplete = false;
+                        bucket.MaxComplete = false;
                 }
             }
             foreach (var shared in sharedMarks)
             {
-                markMembers.Add(shared.Id);
+                var bucket = Bucket(shared.Basis);
+                bucket.Members.Add(shared.Id);
                 foreach (var positionRef in shared.AppliesTo)
-                    markPositions.Add(positionRef);
+                {
+                    if (!bucket.MemberPositions.Contains(positionRef))
+                        bucket.MemberPositions.Add(positionRef);
+                }
                 if (shared.Value is { } value)
                 {
-                    earned += value;
-                    anyValue = true;
+                    bucket.Earned += value;
+                    bucket.AnyValue = true;
                 }
                 if (shared.Maximum is { } top)
-                    maximum += top;
+                    bucket.Maximum += top;
                 else if (shared.Value.HasValue)
-                    maxComplete = false;
+                    bucket.MaxComplete = false;
             }
-            if (markMembers.Count > 0 && anyValue)
+            var activeBuckets = implicitBuckets.Values
+                .Where(bucket => bucket.Members.Count > 0 && bucket.AnyValue)
+                .OrderBy(bucket => BasisRank(bucket.Basis))
+                .ThenBy(bucket => bucket.Basis, StringComparer.Ordinal)
+                .ToList();
+            foreach (var bucket in activeBuckets)
             {
                 groupStates.Add(new GroupState
                 {
-                    Id = "(marks)",
+                    Id = activeBuckets.Count == 1 ? "(marks)" : "(marks:" + bucket.Basis + ")",
                     Node = question,
                     Pointer = questionPointer,
-                    Members = markMembers,
-                    Basis = BasisReconstructed,
-                    ComputedEarned = earned,
-                    ComputedMaximum = maxComplete ? maximum : null,
-                    MemberPositions = markPositions.Distinct(StringComparer.Ordinal).ToList(),
+                    Members = bucket.Members,
+                    Basis = bucket.Basis,
+                    ComputedEarned = bucket.Earned,
+                    ComputedMaximum = bucket.MaxComplete ? bucket.Maximum : null,
+                    MemberPositions = bucket.MemberPositions,
                     IsSynthetic = true,
                 });
             }
         }
 
-        // Official question total: recorded, direct and reconstructed groups count once by disjoint membership;
-        // estimated and unknown bases never become the official score, and derived residuals are informational.
+        // Official question total: recorded, direct and reconstructed groups (explicit or implicit) count once
+        // by disjoint membership; estimated and unknown bases never become the official score, and derived
+        // residuals are informational.
         var counted = new List<GroupState>();
         var coveredPositions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var basis in BasisOrder)
         {
-            foreach (var group in groupStates.Where(group => !group.IsSynthetic && group.EffectiveBasis == basis && group.CountsTowardQuestionTotal))
+            foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal && group.EffectiveBasis == basis && group.CountsTowardQuestionTotal))
             {
                 if (group.MemberPositions.Count > 0 && group.MemberPositions.Any(coveredPositions.Contains))
                 {
@@ -407,24 +441,8 @@ internal static class ExamRecordScoreAnalyzer
                     coveredPositions.Add(positionRef);
             }
         }
-        // Implicit mark groups (when no explicit groups exist) are reconstructed and countable once.
-        foreach (var group in groupStates.Where(group => group.IsSynthetic && !group.DerivedFromControlTotal && group.EffectiveBasis == BasisReconstructed))
-        {
-            if (group.MemberPositions.Count > 0 && group.MemberPositions.Any(coveredPositions.Contains))
-            {
-                group.CountsTowardQuestionTotal = false;
-                continue;
-            }
-            counted.Add(group);
-            foreach (var positionRef in group.MemberPositions)
-                coveredPositions.Add(positionRef);
-        }
-        // Explicit groups not reached by the basis pass (estimated/unknown) never count toward the official total.
-        foreach (var group in groupStates.Where(group => !group.IsSynthetic && !counted.Contains(group)))
-            group.CountsTowardQuestionTotal = false;
-        foreach (var group in groupStates.Where(group => group.DerivedFromControlTotal))
-            group.CountsTowardQuestionTotal = false;
-        foreach (var group in groupStates.Where(group => group.IsSynthetic && !group.DerivedFromControlTotal && !counted.Contains(group)))
+        // Any group not reached by the basis pass (estimated/unknown, residual or overlapping) never counts.
+        foreach (var group in groupStates.Where(group => !counted.Contains(group)))
             group.CountsTowardQuestionTotal = false;
 
         foreach (var group in explicitGroups)

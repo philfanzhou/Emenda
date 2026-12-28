@@ -256,13 +256,17 @@ internal static class ExamRecordCoverageAnalyzer
             if (ExamRecordJson.Obj(questionNode) is not { } question)
                 continue;
             var sharedMarks = ReadSharedMarks(question);
-            AddPositions(question, question, sharedMarks, entries);
+            var questionUnresolved = question.ContainsKey("unresolvedAlignment");
+            AddPositions(question, question, sharedMarks, questionUnresolved, entries);
             if (ExamRecordJson.Arr(question["subparts"]) is { } subparts)
             {
                 foreach (var subpartNode in subparts)
                 {
                     if (ExamRecordJson.Obj(subpartNode) is { } subpart)
-                        AddPositions(question, subpart, sharedMarks, entries);
+                    {
+                        var subpartUnresolved = questionUnresolved || subpart.ContainsKey("unresolvedAlignment");
+                        AddPositions(question, subpart, sharedMarks, subpartUnresolved, entries);
+                    }
                 }
             }
         }
@@ -273,6 +277,7 @@ internal static class ExamRecordCoverageAnalyzer
         JsonObject question,
         JsonObject owner,
         IReadOnlyList<(string Id, HashSet<string> AppliesTo)> sharedMarks,
+        bool ancestorUnresolvedAlignment,
         List<PositionEntry> entries)
     {
         if (ExamRecordJson.Arr(owner["responsePositions"]) is not { } positions)
@@ -319,7 +324,7 @@ internal static class ExamRecordCoverageAnalyzer
                 question,
                 position,
                 positionRef,
-                position.ContainsKey("unresolvedAlignment"),
+                ancestorUnresolvedAlignment || position.ContainsKey("unresolvedAlignment"),
                 missing,
                 state,
                 uncertainty,

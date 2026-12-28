@@ -467,12 +467,22 @@ public static partial class ExamRecordValidator
     {
         var value = earnedFact is null ? (decimal?)null : ExamRecordJson.FactNumber(earnedFact);
         var maximum = maximumFact is null ? (decimal?)null : ExamRecordJson.FactNumber(maximumFact);
-        if (value is < 0)
-            hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidRange, pointer + "/" + earnedMember, Details: Details(("reason", "negative_score"), ("value", value))));
         if (maximum is < 0)
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidRange, pointer + "/maximum", Details: Details(("reason", "negative_maximum"), ("value", maximum))));
-        if (value is { } earned && maximum is { } top && earned > top)
-            hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidRange, pointer + "/" + earnedMember, Details: Details(("reason", "score_exceeds_maximum"), ("value", earned), ("maximum", top))));
+        if (value is { } earned)
+        {
+            if (earned < 0)
+            {
+                // Zero and negative deductions are recorded values: a negative value is valid when its
+                // maximum is zero or absent, and invalid only against a positive maximum.
+                if (maximum is { } deductionTop && deductionTop > 0)
+                    hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidRange, pointer + "/" + earnedMember, Details: Details(("reason", "negative_score_with_positive_maximum"), ("value", earned), ("maximum", deductionTop))));
+            }
+            else if (maximum is { } top && earned > top)
+            {
+                hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.InvalidRange, pointer + "/" + earnedMember, Details: Details(("reason", "score_exceeds_maximum"), ("value", earned), ("maximum", top))));
+            }
+        }
     }
 
     private static void ValidateMark(JsonObject mark, string pointer, string? responseState, string? responseUncertainty, List<ExamRecordRuleHit> hits)

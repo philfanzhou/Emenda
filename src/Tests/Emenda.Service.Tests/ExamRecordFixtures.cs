@@ -90,6 +90,10 @@ internal static class ExamRecordFixtures
         // Invalid range.
         "region_outside_page_bounds_rejected" => Fixture.Snapshot(WithCoarseEvidence(x: 0.9m, y: 0.1m, width: 0.3m, height: 0.2m)),
         "valid_region_and_score_ranges_accepted" => Fixture.Snapshot(WithCoarseEvidence()),
+        "recorded_negative_deduction_accepted" => Fixture.Snapshot(RecordedDeductionDocument()),
+        "negative_deduction_with_positive_maximum_rejected" => Fixture.Snapshot(NegativeDeductionWithPositiveMaximumDocument()),
+        "score_above_zero_maximum_rejected" => Fixture.Snapshot(ScoreAboveMaximumDocument(1, 0)),
+        "score_above_positive_maximum_rejected" => Fixture.Snapshot(ScoreAboveMaximumDocument(6, 5)),
 
         // Invalid alignment.
         "dangling_alignment_candidate_rejected" => Fixture.Snapshot(WithAlignment("competing_boundaries", new[] { "q1.r1", "q-missing" })),
@@ -142,6 +146,7 @@ internal static class ExamRecordFixtures
         // Unknown activity context.
         "omitted_independence_remains_unknown" => Fixture.Snapshot(WithRecordContextMemberRemoved("independence")),
         "known_activity_context_accepted" => Fixture.Snapshot(Clean()),
+        "absent_record_context_remains_unknown" => Fixture.Snapshot(MissingRecordContextDocument()),
 
         // Agent inspection required.
         "declared_uncaptured_position_requires_inspection" => Fixture.Snapshot(UncapturedDocument()),
@@ -182,6 +187,9 @@ internal static class ExamRecordFixtures
         // Estimated score.
         "estimated_score_kept_separate_info" => Fixture.Snapshot(WithScoreGroups(Group("g-est", new[] { "q1.r1" }, 2, 5, "estimated"))),
         "recorded_score_no_estimate_info" => Fixture.Snapshot(Clean()),
+        "estimated_only_question_stays_unofficial" => Fixture.Snapshot(ImplicitEstimatedOnlyDocument()),
+        "mixed_basis_question_keeps_bases_separate" => Fixture.Snapshot(ImplicitMixedBasisDocument()),
+        "unknown_basis_question_stays_unofficial" => Fixture.Snapshot(ImplicitUnknownBasisDocument()),
 
         // Duplicate local id.
         "duplicate_position_ref_rejected" => Fixture.Snapshot(DuplicatePositionRefDocument()),
@@ -228,6 +236,8 @@ internal static class ExamRecordFixtures
         // Coverage completeness.
         "partial_declared_inventory_incomplete_coverage_warned" => Fixture.Snapshot(UncapturedDocument()),
         "complete_declared_inventory_accepted" => Fixture.Snapshot(Clean()),
+        "question_level_alignment_makes_descendants_pending_review" => Fixture.Snapshot(QuestionAlignmentDocument()),
+        "subpart_level_alignment_makes_descendants_pending_review" => Fixture.Snapshot(SubpartAlignmentDocument()),
 
         // Coverage totals.
         "coverage_total_exceeds_declared_containers_rejected" => Fixture.Snapshot(WithCoverageSlice("pages", Slice(2, 1))),
@@ -973,6 +983,99 @@ internal static class ExamRecordFixtures
             ["originalMarking"] = new JsonArray(Mark("m1", 2, 5)),
         };
         question["responsePositions"] = new JsonArray(position);
+        return document;
+    }
+
+    internal static JsonObject RecordedDeductionDocument() => WithDeductionMark(Mark("m1", -1, 0));
+
+    internal static JsonObject RecordedDeductionWithoutMaximumDocument() => WithDeductionMark(Mark("m1", -1, null));
+
+    internal static JsonObject NegativeDeductionWithPositiveMaximumDocument() => WithDeductionMark(Mark("m1", -1, 5));
+
+    internal static JsonObject ScoreAboveMaximumDocument(decimal earned, decimal maximum) => WithDeductionMark(Mark("m1", earned, maximum));
+
+    private static JsonObject WithDeductionMark(JsonObject mark)
+    {
+        var document = Clean();
+        PositionOf(document)["originalMarking"] = new JsonArray(mark);
+        return document;
+    }
+
+    internal static JsonObject ImplicitEstimatedOnlyDocument() => ImplicitBasisDocument(("estimated", 4, 5));
+
+    internal static JsonObject ImplicitMixedBasisDocument() => ImplicitBasisDocument(
+        ("recorded", 2, 5),
+        ("direct", 1, 2),
+        ("reconstructed", 2, 3),
+        ("estimated", 4, 4));
+
+    internal static JsonObject ImplicitUnknownBasisDocument() => ImplicitBasisDocument(
+        ("recorded", 2, 5),
+        (null, 3, 4));
+
+    private static JsonObject ImplicitBasisDocument(params (string? Basis, decimal Earned, decimal Maximum)[] marks)
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var positions = new JsonArray();
+        var index = 1;
+        foreach (var (basis, earned, maximum) in marks)
+        {
+            var position = Position($"q1.r{index}", $"sid-q1-r{index}", withMark: false);
+            var mark = Mark($"m{index}", earned, maximum, basis ?? "recorded");
+            if (basis is null)
+                mark.Remove("basis");
+            position["originalMarking"] = new JsonArray(mark);
+            positions.Add(position);
+            index++;
+        }
+        question["responsePositions"] = positions;
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(marks.Length, marks.Length), Slice(marks.Length, marks.Length));
+        return document;
+    }
+
+    internal static JsonObject QuestionAlignmentDocument()
+    {
+        var document = Clean();
+        QuestionOf(document)["unresolvedAlignment"] = Alignment("competing_boundaries", "q1.r1", "sid-q1");
+        document["coverage"] = Coverage(Slice(1, 1), Slice(1, 1), Slice(1, 1), Slice(1, 0, ("pending_review", 1)));
+        return document;
+    }
+
+    internal static JsonObject SubpartAlignmentDocument()
+    {
+        var document = Clean();
+        var question = QuestionOf(document);
+        var captured = Position("q1.s1.r1", "sid-q1-s1-r1", withMark: true);
+        var uncaptured = Position("q1.s1.r2", "sid-q1-s1-r2", withMark: false);
+        uncaptured["response"] = new JsonObject();
+        question["responsePositions"] = new JsonArray();
+        question["subparts"] = new JsonArray(new JsonObject
+        {
+            ["ref"] = "q1.s1",
+            ["stableId"] = "sid-q1-s1",
+            ["responsePositions"] = new JsonArray(captured, uncaptured),
+            ["unresolvedAlignment"] = Alignment("competing_boundaries", "q1.s1.r1", "sid-q1-s1"),
+        });
+        document["coverage"] = Coverage(
+            Slice(1, 1),
+            Slice(1, 1),
+            Slice(2, 1, ("pending_review", 1)),
+            Slice(2, 0, ("pending_review", 2)));
+        return document;
+    }
+
+    private static JsonObject Alignment(string reason, params string[] candidates) => new()
+    {
+        ["reason"] = reason,
+        ["sources"] = StringArray(new[] { EvidenceId }),
+        ["candidates"] = StringArray(candidates),
+    };
+
+    internal static JsonObject MissingRecordContextDocument()
+    {
+        var document = Clean();
+        document["source"]!.AsObject().Remove("recordContext");
         return document;
     }
 

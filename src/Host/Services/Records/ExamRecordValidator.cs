@@ -898,17 +898,16 @@ public static partial class ExamRecordValidator
     {
         if (ExamRecordJson.Obj(document["source"]) is not { } source)
             return;
-        if (ExamRecordJson.Obj(source["recordContext"]) is { } recordContext)
+        var recordContext = ExamRecordJson.Obj(source["recordContext"]);
+        void RequireRecordContextMember(string member, string code)
         {
-            if (!recordContext.ContainsKey("help") || recordContext["help"] is null)
-                hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnknownHelp, "/source/recordContext/help", Details: Details(("member", "help"))));
-            if (!recordContext.ContainsKey("attemptCount") || recordContext["attemptCount"] is null)
-                hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnknownHelp, "/source/recordContext/attemptCount", Details: Details(("member", "attemptCount"))));
-            if (!recordContext.ContainsKey("independence") || recordContext["independence"] is null)
-                hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnknownActivityContext, "/source/recordContext/independence", Details: Details(("member", "independence"))));
-            if (!recordContext.ContainsKey("performanceTime") || recordContext["performanceTime"] is null)
-                hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnknownActivityContext, "/source/recordContext/performanceTime", Details: Details(("member", "performanceTime"))));
+            if (recordContext is null || !recordContext.TryGetPropertyValue(member, out var value) || value is null)
+                hits.Add(new ExamRecordRuleHit(code, "/source/recordContext/" + member, Details: Details(("member", member))));
         }
+        RequireRecordContextMember("help", ExamRecordRuleCodes.UnknownHelp);
+        RequireRecordContextMember("attemptCount", ExamRecordRuleCodes.UnknownHelp);
+        RequireRecordContextMember("independence", ExamRecordRuleCodes.UnknownActivityContext);
+        RequireRecordContextMember("performanceTime", ExamRecordRuleCodes.UnknownActivityContext);
         if (ExamRecordJson.Obj(source["times"]) is not { } times || !times.ContainsKey("examDate") || times["examDate"] is null)
             hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.UnknownActivityContext, "/source/times/examDate", Details: Details(("member", "examDate"))));
     }

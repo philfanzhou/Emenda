@@ -303,6 +303,87 @@ public sealed class ExamRecordValidationTests
     }
 
     [Fact]
+    public void EstimatedOnlyQuestionNeverBecomesTheOfficialTotal()
+    {
+        var document = ExamRecordFixtures.ImplicitEstimatedOnlyDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.True(result.Accepted);
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Null(question.Earned);
+        Assert.Null(question.Maximum);
+        Assert.False(question.HasScore);
+        Assert.False(question.Complete);
+        Assert.Equal("none", question.OfficialBasis);
+        var group = Assert.Single(question.Groups);
+        Assert.Equal("estimated", group.Basis);
+        Assert.False(group.CountsTowardQuestionTotal);
+        Assert.Equal(4m, group.ComputedEarned!.Value);
+        Assert.Equal(5m, group.ComputedMaximum!.Value);
+        var estimatedBasis = Assert.Single(question.ByBasis);
+        Assert.Equal("estimated", estimatedBasis.Basis);
+        Assert.Equal(4m, estimatedBasis.Earned);
+        Assert.Equal(5m, estimatedBasis.Maximum!.Value);
+        Assert.Equal(1, estimatedBasis.Groups);
+        Assert.Null(result.Reconciliation.Overall.Earned);
+        Assert.Null(result.Reconciliation.Overall.Maximum);
+        Assert.Contains(result.Findings, finding => finding.Code == "estimated_score" && finding.Severity == "info");
+    }
+
+    [Fact]
+    public void MixedBasisQuestionKeepsEveryBasisSeparate()
+    {
+        var document = ExamRecordFixtures.ImplicitMixedBasisDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.True(result.Accepted);
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal("mixed", question.OfficialBasis);
+        Assert.Equal(5m, question.Earned!.Value);
+        Assert.Equal(10m, question.Maximum!.Value);
+        Assert.Equal(4, question.Groups.Count);
+        Assert.Equal(4, question.ByBasis.Count);
+        foreach (var (basis, earned, maximum) in new[] { ("recorded", 2m, 5m), ("direct", 1m, 2m), ("reconstructed", 2m, 3m), ("estimated", 4m, 4m) })
+        {
+            var group = Assert.Single(question.Groups, candidate => candidate.Basis == basis);
+            Assert.Equal(earned, group.ComputedEarned!.Value);
+            Assert.Equal(maximum, group.ComputedMaximum!.Value);
+            Assert.Equal(basis != "estimated", group.CountsTowardQuestionTotal);
+            var total = Assert.Single(question.ByBasis, candidate => candidate.Basis == basis);
+            Assert.Equal(earned, total.Earned);
+            Assert.Equal(maximum, total.Maximum!.Value);
+            Assert.Equal(1, total.Groups);
+        }
+        Assert.Equal(5m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(10m, result.Reconciliation.Overall.Maximum!.Value);
+        Assert.Contains(result.Findings, finding => finding.Code == "estimated_score" && finding.Severity == "info");
+    }
+
+    [Fact]
+    public void UnknownBasisMarkStaysUnofficialAndIsNotRelabelled()
+    {
+        var document = ExamRecordFixtures.ImplicitUnknownBasisDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.True(result.Accepted);
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(2m, question.Earned!.Value);
+        Assert.Equal(5m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+        var recordedGroup = Assert.Single(question.Groups, candidate => candidate.Basis == "recorded");
+        Assert.True(recordedGroup.CountsTowardQuestionTotal);
+        Assert.Equal(2m, recordedGroup.ComputedEarned!.Value);
+        var unknownGroup = Assert.Single(question.Groups, candidate => candidate.Basis == "unknown");
+        Assert.False(unknownGroup.CountsTowardQuestionTotal);
+        Assert.Equal(3m, unknownGroup.ComputedEarned!.Value);
+        Assert.Equal(4m, unknownGroup.ComputedMaximum!.Value);
+        var unknownBasis = Assert.Single(question.ByBasis, candidate => candidate.Basis == "unknown");
+        Assert.Equal(3m, unknownBasis.Earned);
+        Assert.Equal(4m, unknownBasis.Maximum!.Value);
+        Assert.Equal(1, unknownBasis.Groups);
+        Assert.DoesNotContain(question.ByBasis, candidate => candidate.Basis == "reconstructed");
+        Assert.Equal(2m, result.Reconciliation.Overall.Earned!.Value);
+        Assert.Equal(5m, result.Reconciliation.Overall.Maximum!.Value);
+    }
+
+    [Fact]
     public void UnscoredPaperIsValidAndDoesNotReportZeroScore()
     {
         var document = ExamRecordFixtures.Clean();
@@ -414,6 +495,29 @@ public sealed class ExamRecordValidationTests
     }
 
     [Fact]
+    public void AbsentRecordContextEmitsUnknownContextFindingsWithoutDefaults()
+    {
+        var document = ExamRecordFixtures.MissingRecordContextDocument();
+        var before = document.ToJsonString();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.True(result.Accepted);
+        Assert.Equal(ExamRecordOutcome.Accepted, result.Outcome);
+        Assert.All(result.Findings, finding => Assert.Equal("info", finding.Severity));
+        Assert.Contains(result.Findings, finding => finding.Code == "unknown_help" && finding.Pointer == "/source/recordContext/help");
+        Assert.Contains(result.Findings, finding => finding.Code == "unknown_help" && finding.Pointer == "/source/recordContext/attemptCount");
+        Assert.Contains(result.Findings, finding => finding.Code == "unknown_activity_context" && finding.Pointer == "/source/recordContext/independence");
+        Assert.Contains(result.Findings, finding => finding.Code == "unknown_activity_context" && finding.Pointer == "/source/recordContext/performanceTime");
+        Assert.DoesNotContain(result.Findings, finding => finding.Pointer == "/source/times/examDate");
+        Assert.Equal(before, document.ToJsonString());
+        Assert.False(document["source"]!.AsObject().ContainsKey("recordContext"));
+
+        var withoutTimes = document.DeepClone().AsObject();
+        withoutTimes["source"]!.AsObject().Remove("times");
+        var withoutTimesResult = ExamRecordValidator.Validate(null, withoutTimes);
+        Assert.Contains(withoutTimesResult.Findings, finding => finding.Code == "unknown_activity_context" && finding.Pointer == "/source/times/examDate");
+    }
+
+    [Fact]
     public void ScoreIsNeverInferredFromMarkCount()
     {
         var document = ExamRecordFixtures.Clean();
@@ -428,8 +532,62 @@ public sealed class ExamRecordValidationTests
         var question = Assert.Single(result.Reconciliation.Questions);
         Assert.Equal(0m, question.Earned!.Value);
         Assert.Equal(4m, question.Maximum!.Value);
-        Assert.Equal("reconstructed", question.OfficialBasis);
+        Assert.Equal("recorded", question.OfficialBasis);
+        Assert.DoesNotContain(question.ByBasis, basis => basis.Basis == "reconstructed");
         Assert.NotEqual(4m, question.Earned.Value);
+    }
+
+    [Fact]
+    public void RecordedNegativeDeductionIsAcceptedAndKeepsItsValue()
+    {
+        var document = ExamRecordFixtures.RecordedDeductionDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.True(result.Accepted);
+        Assert.Empty(result.Findings);
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(-1m, question.Earned!.Value);
+        Assert.Equal(0m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+
+        var withoutMaximum = ExamRecordFixtures.RecordedDeductionWithoutMaximumDocument();
+        var withoutMaximumResult = ExamRecordValidator.Validate(null, withoutMaximum);
+        Assert.True(withoutMaximumResult.Accepted);
+        Assert.Empty(withoutMaximumResult.Findings);
+        var deduction = Assert.Single(withoutMaximumResult.Reconciliation.Questions);
+        Assert.Equal(-1m, deduction.Earned!.Value);
+        Assert.Null(deduction.Maximum);
+        Assert.False(deduction.Complete);
+    }
+
+    [Fact]
+    public void NegativeDeductionAgainstPositiveMaximumIsRejected()
+    {
+        var document = ExamRecordFixtures.NegativeDeductionWithPositiveMaximumDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.False(result.Accepted);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("invalid_range", finding.Code);
+        Assert.Equal("error", finding.Severity);
+        Assert.Equal("/questions/0/responsePositions/0/originalMarking/0/value", finding.Pointer);
+        Assert.Equal(ExamRecordRuleCatalogue.Require("invalid_range").Repair, finding.Repair);
+    }
+
+    [Fact]
+    public void ScoreAboveMaximumIsStillRejected()
+    {
+        var zeroMaximum = ExamRecordFixtures.Build("score_above_zero_maximum_rejected");
+        var zeroResult = ExamRecordValidator.Validate(null, zeroMaximum.Document!);
+        Assert.False(zeroResult.Accepted);
+        var zeroFinding = Assert.Single(zeroResult.Findings);
+        Assert.Equal("invalid_range", zeroFinding.Code);
+        Assert.Equal("/questions/0/responsePositions/0/originalMarking/0/value", zeroFinding.Pointer);
+
+        var positiveMaximum = ExamRecordFixtures.Build("score_above_positive_maximum_rejected");
+        var positiveResult = ExamRecordValidator.Validate(null, positiveMaximum.Document!);
+        Assert.False(positiveResult.Accepted);
+        var positiveFinding = Assert.Single(positiveResult.Findings);
+        Assert.Equal("invalid_range", positiveFinding.Code);
+        Assert.Equal("/questions/0/responsePositions/0/originalMarking/0/value", positiveFinding.Pointer);
     }
 
     [Fact]
@@ -474,6 +632,44 @@ public sealed class ExamRecordValidationTests
         var finding = result.Findings.Single(candidate => candidate.Code == "unresolved_alignment_blocks_scope");
         Assert.Equal("/questions/0/responsePositions/0/originalMarking", finding.Pointer);
         Assert.Equal("sid-q1-r2", finding.Location!.Container);
+    }
+
+    [Fact]
+    public void QuestionLevelUnresolvedAlignmentMakesDescendantEvaluationPendingReview()
+    {
+        var document = ExamRecordFixtures.QuestionAlignmentDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.DoesNotContain(result.Findings, finding => finding.Severity == "error");
+        Assert.Equal(ExamRecordOutcome.AcceptedWithGaps, result.Outcome);
+        Assert.Equal(1, result.Coverage.AnswerAreas.Total);
+        Assert.Equal(1, result.Coverage.AnswerAreas.Covered);
+        Assert.Empty(result.Coverage.AnswerAreas.Gaps);
+        Assert.Equal(1, result.Coverage.Evaluation.Total);
+        Assert.Equal(0, result.Coverage.Evaluation.Covered);
+        var gap = Assert.Single(result.Coverage.Evaluation.Gaps);
+        Assert.Equal("pending_review", gap.Kind);
+        Assert.Equal(1, gap.Count);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code is "coverage_total_mismatch" or "coverage_gap_mismatch");
+    }
+
+    [Fact]
+    public void SubpartLevelUnresolvedAlignmentMakesDescendantPositionsPendingReview()
+    {
+        var document = ExamRecordFixtures.SubpartAlignmentDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+        Assert.DoesNotContain(result.Findings, finding => finding.Severity == "error");
+        Assert.Equal(ExamRecordOutcome.AcceptedWithGaps, result.Outcome);
+        Assert.Equal(2, result.Coverage.AnswerAreas.Total);
+        Assert.Equal(1, result.Coverage.AnswerAreas.Covered);
+        var answerGap = Assert.Single(result.Coverage.AnswerAreas.Gaps);
+        Assert.Equal("pending_review", answerGap.Kind);
+        Assert.Equal(1, answerGap.Count);
+        Assert.Equal(2, result.Coverage.Evaluation.Total);
+        Assert.Equal(0, result.Coverage.Evaluation.Covered);
+        var evaluationGap = Assert.Single(result.Coverage.Evaluation.Gaps);
+        Assert.Equal("pending_review", evaluationGap.Kind);
+        Assert.Equal(2, evaluationGap.Count);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code is "coverage_total_mismatch" or "coverage_gap_mismatch");
     }
 
     [Fact]
