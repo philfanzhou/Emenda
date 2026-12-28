@@ -76,6 +76,11 @@ public sealed class ExamRecordScoringTests
     [Fact]
     public void ParseWholeAnnotationsAndRequireExplicitUnit()
     {
+        Assert.True(UnitInstruction.Matches("每个小题 3 分", 3));
+        Assert.True(UnitInstruction.Matches("每 个 空 2 分", 2));
+        var scope = Rules(new { question = "q", checks = new[] { "a" } });
+        scope["scoringRules"]![0]!["instruction"] = "每个小题 2 分";
+        Assert.Contains("question_unit_cannot_price_blanks", JsonSerializer.Serialize(Plan(scope, Baseline()).Findings));
         var marks = new[] { "½/1", "本页 8/12", "暂评 8/12", "D 占 4/5", "5.28×12/44" }
             .Select((text, i) => new { id = i.ToString(), type = "text", text, x = .1, y = .5 });
         var sources = ScoreSource.Read(JsonSerializer.SerializeToElement(new { marks })).ToArray();

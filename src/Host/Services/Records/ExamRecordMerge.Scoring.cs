@@ -166,6 +166,12 @@ internal sealed partial class ExamRecordMerge
             return;
         }
         var unit = Num(rule["each"]);
+        if (!estimated && unit.HasValue && UnitInstruction.PricesWholeQuestion(Str(rule["instruction"])) &&
+            (members.Length != 1 || Positions(q).Count() != 1))
+        {
+            ScoreError(path, "question_unit_cannot_price_blanks");
+            return;
+        }
         var maximum = Num(target["maximum"]);
         if (unit.HasValue && members.Any(id => prices.TryGetValue((question, id, estimated), out var price) && unit != price))
         {
