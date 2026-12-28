@@ -75,7 +75,10 @@ internal static class ExamRecordValidation
         if (bytes > ExamRecordLimits.MaxBodyBytes) throw new ExamRecordException("record_too_large", 413);
         JsonDocument document;
         try { document = JsonDocument.Parse(body, Strict); }
-        catch (JsonException) { throw new ExamRecordException("invalid_record"); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            throw new ExamRecordException("invalid_record");
+        }
         using (document)
         {
             var root = document.RootElement;
@@ -85,27 +88,91 @@ internal static class ExamRecordValidation
                 throw new ExamRecordException("invalid_record");
             if (value != 1) throw new ExamRecordException("incompatible_format", 422);
             if (value != formatVersion) throw new ExamRecordException("invalid_record");
-            if (ContainsNullCharacter(root)) throw new ExamRecordException("invalid_record");
+            if (ContainsUnsupportedContent(root)) throw new ExamRecordException("invalid_record");
         }
     }
 
-    private static bool ContainsNullCharacter(JsonElement element)
+    // PostgreSQL numeric, used by jsonb, stores at most 131072 digits before the decimal point
+    // and 16383 digits after it, with an exponent between -2^30+1 and 2^30-1; out-of-range
+    // literals otherwise fail on the jsonb cast with SQLSTATE 22003.
+    private const int MaxNumericIntegerDigits = 131072;
+    private const int MaxNumericScale = 16383;
+    private const long MaxNumericExponent = 1_073_741_823;
+
+    private static bool ContainsUnsupportedContent(JsonElement element)
+    {
+        try
+        {
+            return HasUnsupportedContent(element);
+        }
+        catch (InvalidOperationException)
+        {
+            // Escaped lone surrogates such as "\ud800" make GetString and property names throw.
+            return true;
+        }
+    }
+
+    private static bool HasUnsupportedContent(JsonElement element)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.String:
                 return element.GetString()!.Contains('\0');
+            case JsonValueKind.Number:
+                return !IsStorableNumber(element.GetRawText());
             case JsonValueKind.Array:
                 foreach (var item in element.EnumerateArray())
-                    if (ContainsNullCharacter(item)) return true;
+                    if (HasUnsupportedContent(item)) return true;
                 return false;
             case JsonValueKind.Object:
                 foreach (var property in element.EnumerateObject())
-                    if (property.Name.Contains('\0') || ContainsNullCharacter(property.Value)) return true;
+                    if (property.Name.Contains('\0') || HasUnsupportedContent(property.Value)) return true;
                 return false;
             default:
                 return false;
         }
+    }
+
+    /// <summary>Rejects numeric literals PostgreSQL jsonb cannot store, so validation fails first.</summary>
+    private static bool IsStorableNumber(string raw)
+    {
+        var index = raw[0] == '-' ? 1 : 0;
+        var integerStart = index;
+        while (index < raw.Length && char.IsAsciiDigit(raw[index])) index++;
+        var integerLength = index - integerStart;
+        var firstNonZero = -1;
+        for (var digit = integerStart; digit < index; digit++)
+            if (raw[digit] != '0') { firstNonZero = digit - integerStart; break; }
+        var fractionLength = 0;
+        if (index < raw.Length && raw[index] == '.')
+        {
+            var fractionStart = index + 1;
+            index = fractionStart;
+            while (index < raw.Length && char.IsAsciiDigit(raw[index])) index++;
+            fractionLength = index - fractionStart;
+            if (firstNonZero < 0)
+                for (var digit = fractionStart; digit < index; digit++)
+                    if (raw[digit] != '0') { firstNonZero = integerLength + digit - fractionStart; break; }
+        }
+        long exponent = 0;
+        if (index < raw.Length && raw[index] is 'e' or 'E')
+        {
+            index++;
+            var negative = index < raw.Length && raw[index] == '-';
+            if (index < raw.Length && raw[index] is '+' or '-') index++;
+            while (index < raw.Length && char.IsAsciiDigit(raw[index]))
+            {
+                if (exponent <= MaxNumericExponent)
+                    exponent = Math.Min(MaxNumericExponent + 1, exponent * 10 + (raw[index] - '0'));
+                index++;
+            }
+            if (negative) exponent = -exponent;
+        }
+        if (exponent > MaxNumericExponent || exponent < -MaxNumericExponent) return false;
+        var digits = integerLength + fractionLength;
+        var point = integerLength + exponent;
+        if (Math.Max(0L, digits - point) > MaxNumericScale) return false;
+        return firstNonZero < 0 || point - firstNonZero <= MaxNumericIntegerDigits;
     }
 
     internal static byte[] DecodePart(string data)

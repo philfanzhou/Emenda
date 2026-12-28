@@ -918,6 +918,52 @@ public sealed class ExamRecordRevisionPostgresTests(ITestOutputHelper output)
         Assert.True(finalCorrection.Digest.Length == 64 && finalCorrection.Digest.All(char.IsAsciiHexDigitLower));
     }
 
+    [Fact]
+    public async Task MalformedBodiesAreRejectedBeforeJsonbWithoutLeakingText()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var store = new ExamRecordStore(db);
+        var exam = await SeedExamAsync(db, Student);
+        var access = Access(exam);
+        var malformedBodies = new[]
+        {
+            "{\"formatVersion\":1,\"note\":\"\\ud800\"}",
+            "{\"formatVersion\":1,\"\\ud800\":1}",
+            "{\"formatVersion\":1,\"value\":1e1000000}",
+            "{\"formatVersion\":1,\"value\":1e-1000000}"
+        };
+        foreach (var malformed in malformedBodies)
+        {
+            // A direct save fails validation before the transaction writes anything.
+            var direct = await RejectAsync("invalid_record", 400, () =>
+                store.SaveAsync(access, Write(Guid.NewGuid(), 0, malformed)));
+            Assert.Equal("invalid_record", direct.Message);
+            Assert.DoesNotContain(malformed, direct.Message, StringComparison.Ordinal);
+            Assert.Equal(0, await RevisionCountAsync(db, Student, exam));
+            Assert.Equal(0, await OperationCountAsync(db, exam));
+
+            // A staged commit validates the assembled body the same way and leaves the session pending.
+            var key = Guid.NewGuid();
+            var bytes = Encoding.UTF8.GetBytes(malformed);
+            var digest = PaperRecordDocuments.Digest(malformed);
+            Assert.Equal("pending", (await store.BeginAsync(access,
+                new ExamRecordStagingBegin(0, key, 1, bytes.Length, digest))).State);
+            foreach (var part in Parts(key, bytes))
+                Assert.True((await store.PutPartAsync(access, part)).Received);
+            var staged = await RejectAsync("invalid_record", 400, () => store.CommitAsync(access, key, digest));
+            Assert.Equal("invalid_record", staged.Message);
+            Assert.DoesNotContain(malformed, staged.Message, StringComparison.Ordinal);
+            Assert.Equal(0, await RevisionCountAsync(db, Student, exam));
+            Assert.Equal(ExamRecordReceiptState.Pending, (await store.ReceiptAsync(access, key, digest)).State);
+            var stagedId = ExamRecordValidation.OperationId(access, key);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM exam_operation WHERE caller={Caller} AND request_id={stagedId}
+                """);
+        }
+        Assert.Equal(0, await ScalarIntAsync(db, $"""SELECT count(*)::int AS "Value" FROM process_log"""));
+    }
+
     private async Task<TimedRead> TimedAsync(string kind, int revision,
         Func<Task<ExamRecordSnapshot?>> read, Func<ExamRecordSnapshot, int> bytes)
     {

@@ -61,6 +61,16 @@ public sealed class ExamRecordContractTests
             new(0, Guid.NewGuid(), 1, "{\"formatVersion\":2}", Hex()))).Code);
         Assert.Equal("invalid_record", Invalid(() => ExamRecordValidation.ValidateWrite(
             new(0, Guid.NewGuid(), 1, "{\"formatVersion\":1,\"note\":\"\\u0000\"}", Hex()))).Code);
+        Assert.Equal("invalid_record", Invalid(() => ExamRecordValidation.ValidateWrite(
+            new(0, Guid.NewGuid(), 1, "{\"formatVersion\":1,\"note\":\"\\ud800\"}", Hex()))).Code);
+        Assert.Equal("invalid_record", Invalid(() => ExamRecordValidation.ValidateWrite(
+            new(0, Guid.NewGuid(), 1, "{\"formatVersion\":1,\"\\ud800\":1}", Hex()))).Code);
+        Assert.Equal("invalid_record", Invalid(() => ExamRecordValidation.ValidateWrite(
+            new(0, Guid.NewGuid(), 1, "{\"formatVersion\":1,\"value\":1e1000000}", Hex()))).Code);
+        Assert.Equal("invalid_record", Invalid(() => ExamRecordValidation.ValidateWrite(
+            new(0, Guid.NewGuid(), 1, "{\"formatVersion\":1,\"value\":1e-1000000}", Hex()))).Code);
+        ExamRecordValidation.ValidateWrite(new(0, Guid.NewGuid(), 1,
+            "{\"formatVersion\":1,\"large\":1e131071,\"small\":1e-16383,\"zero\":0e1000000}", Hex()));
 
         var tooLarge = Invalid(() => ExamRecordValidation.ValidateWrite(
             new(0, Guid.NewGuid(), 1, new string(' ', ExamRecordLimits.MaxBodyBytes + 1), Hex())));
