@@ -8,6 +8,31 @@ namespace Emenda.Host.Mcp;
 
 internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration config) : IExamHandler
 {
+    // Keep the example static. A plan must never echo an exam's answers, marks or private identifiers.
+    private const string PreviewPurpose = """
+        Check proposed evidence when permitted. Put question text in the statement fact.
+        With page evidence alone, save positions first and read back their resolved refs.
+        For an individually marked answer, add originalMarking to the position and scoreGroups to its question.
+        Keep the printed anchors. Use the position ref in members. Count the award once.
+        Replace all sample refs, evidence IDs and values. Omit unsupported facts. Never split shared credit.
+        Example fragment to merge into an existing question in the next delta:
+        {
+          "ref":"q1",
+          "responsePositions":[{"ref":"p1","originalMarking":[{
+            "id":"m1",
+            "value":{"value":0,"origin":"transcription","evidence":["ev"]},
+            "maximum":{"value":1,"origin":"transcription","evidence":["ev"]},
+            "basis":{"value":"direct","origin":"transcription","evidence":["ev"]}
+          }]}],
+          "scoreGroups":[{
+            "id":"g1","members":["p1"],
+            "earned":{"value":0,"origin":"transcription","evidence":["ev"]},
+            "maximum":{"value":1,"origin":"transcription","evidence":["ev"]},
+            "basis":{"value":"direct","origin":"transcription","evidence":["ev"]}
+          }]
+        }
+        """;
+
     private sealed record Query(string View = "summary", int? Revision = null, string? Cursor = null,
         JsonElement Compatibility = default);
 
@@ -44,7 +69,7 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
             steps = new object[]
             {
                 new { order = 1, operation = "emenda_get_exam_page", purpose = "Inspect authorized original pages and answer cards." },
-                new { order = 2, operation = "emenda_validate_exam_record", purpose = "Check proposed evidence when permitted." },
+                new { order = 2, operation = "emenda_validate_exam_record", purpose = PreviewPurpose },
                 new { order = 3, operation = "emenda_save_exam_record", purpose = "Save requested ranges with independent authorization." },
                 new { order = 4, operation = "emenda_get_exam_record", view = "summary", purpose = "Check coverage and outstanding evidence." }
             }

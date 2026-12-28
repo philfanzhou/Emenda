@@ -244,6 +244,8 @@ Run BackupRestorePostgresTests for the schema 44 upgrade, pg_dump and fresh rest
 
 With the existing exam caller and exam operations enabled, `Emenda:Mcp:ExamRecords` opts the private provider into the additive record handlers. Leave it off until matching gateway admission is ready. The legacy context has no private record fields. `get_exam_record` follows [the record contract](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/integrations/exam-record.md). Use an independent read grant. A summary reports the archive baseline, declared coverage and outstanding work. An empty archive record creates no state.
 
+The validation step in the read work plan includes a static question fragment for an individually awarded mark. For page-only evidence, save the positions and read back resolved identities before submitting scores. Keep the printed anchors, insert the observed `originalMarking` array on its position and the matching `scoreGroups` array on its question. Use `value` for the mark and `earned` for the group. They describe one contribution. Never copy the sample IDs or values as defaults. A joint award has one shared membership and cannot be split by this example.
+
 Use `view=questions` and `view=pages` with the returned revision and opaque cursor. The page slice also carries record context, times and the evidence descriptors that correspond to those pages. Their availability and approximation fields are projections. Page source versions bind the archive position, pixels, orientation, score token, annotation token and extraction result version. Refresh changed material before further capture. Reads keep stored rules and coverage pinned to their original snapshot.
 
 ### Private record preflight

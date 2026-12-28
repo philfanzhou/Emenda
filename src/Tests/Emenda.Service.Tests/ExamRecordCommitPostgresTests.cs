@@ -69,6 +69,45 @@ public sealed class ExamRecordCommitPostgresTests
     }
 
     [Fact]
+    public async Task WorkPlanMarkExamplePreviewsAndPersistsOneAwardAfterPositionCapture()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var (handler, call, config, baseline, delta) = await ExamRecordPreflightPostgresTests.PrepareAsync(db);
+        config["Emenda:Mcp:ExamRecordWrites"] = "true";
+        async Task<JsonObject> Read(object input) => (JsonObject)await handler.ExecuteAsync(
+            call with { Operation = "get_exam_record" }, JsonSerializer.SerializeToElement(input), default);
+        var empty = await Read(new { });
+        var saved = await SendAsync(handler, call, new { requestKey = Guid.NewGuid(), expectedRevision = 0,
+            formatVersion = 1, baselineDigest = baseline.Digest, delta });
+        Assert.Equal("committed", saved["outcome"]!.ToString());
+        var current = await Read(new { });
+        Assert.True(JsonNode.DeepEquals(empty["workPlan"], current["workPlan"]));
+        var plan = current["workPlan"]!["steps"]![1]!["purpose"]!.ToString();
+        var fragment = JsonNode.Parse(plan[plan.IndexOf('{')..])!.AsObject();
+        var question = delta["questions"]![0]!;
+        question["scoreGroups"] = fragment["scoreGroups"]!.DeepClone();
+        question["responsePositions"]![0]!["originalMarking"] =
+            fragment["responsePositions"]![0]!["originalMarking"]!.DeepClone();
+        var preview = (JsonObject)await handler.ExecuteAsync(call, JsonSerializer.SerializeToElement(new
+        {
+            expectedRevision = 1, formatVersion = 1, baselineDigest = baseline.Digest, delta
+        }), default);
+        Assert.True(preview.ContainsKey("coverage"), preview.ToJsonString());
+        Assert.DoesNotContain("score_mismatch", preview.ToJsonString());
+        var result = await SendAsync(handler, call with { Request = Guid.NewGuid() },
+            new { requestKey = Guid.NewGuid(), expectedRevision = 1, formatVersion = 1, baselineDigest = baseline.Digest, delta });
+        Assert.True(result["outcome"]!.ToString() == "committed", result.ToJsonString());
+        var slice = (await Read(new { view = "questions", revision = 2 }))["slice"]!;
+        var stored = Assert.Single(slice.AsArray())!;
+        Assert.Single(stored["responsePositions"]![0]!["originalMarking"]!.AsArray());
+        Assert.Single(stored["scoreGroups"]!.AsArray());
+        var score = ExamRecordValidator.Reconcile(new JsonObject { ["questions"] = slice.DeepClone() });
+        Assert.Equal(0m, score.Overall.Earned);
+        Assert.Equal(1m, score.Overall.Maximum);
+    }
+
+    [Fact]
     public async Task DirectCommitRechecksRulesAndReplaysOnlyWithinGrant()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
