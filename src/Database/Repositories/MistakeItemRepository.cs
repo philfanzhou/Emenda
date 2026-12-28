@@ -35,8 +35,15 @@ public class MistakeItemRepository : IMistakeItemRepository
     {
         ct.ThrowIfCancellationRequested();
         var tracked = _dbContext.MistakeItems.Local.FindEntry(model.Id);
-        var entity = tracked is { State: not EntityState.Added }
-            ? tracked.Entity
+        // A tracked entity can outlive the caller scope that loaded it, so the query filter must
+        // still decide: reuse it only when the scope clauses that need no database read admit it,
+        // and otherwise let the filtered query answer.
+        var reusable = tracked is { State: not EntityState.Added }
+            && (_dbContext.CallerScope is null
+                || tracked.Entity.SourceKind == MistakeSource.Legacy
+                || tracked.Entity.SourceCaller == _dbContext.CallerScope);
+        var entity = reusable
+            ? tracked!.Entity
             : await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == model.Id, ct);
         if (entity == null) return false;
         await EnsureIdentityAsync(entity, model, ct);
