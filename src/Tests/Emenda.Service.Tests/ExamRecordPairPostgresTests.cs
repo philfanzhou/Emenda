@@ -62,9 +62,11 @@ public sealed class ExamRecordPairPostgresTests
         Assert.Equal(linkedPositions, selected.Sum(q => q["responsePositions"]!.AsArray().Count));
         Assert.Equal(correct, selected.Sum(q =>
         {
-            var key = q["referenceAnswer"]!["value"]!.ToString().Split(", ");
-            return q["responsePositions"]!.AsArray().Select((p, i) =>
-                p!["response"]!["finalAnswer"]?["value"]?.ToString() == key[i].Split('=')[1]).Count(match => match);
+            var key = q["referenceAnswer"]!["value"]!.ToString().Split(", ").Select(pair => pair.Split('='))
+                .ToDictionary(parts => parts[0], parts => parts[1]);
+            return q["responsePositions"]!.AsArray().Count(p =>
+                key.TryGetValue(p!["ref"]!.ToString().Split('.')[1], out var expected) &&
+                p["response"]!["finalAnswer"]?["value"]?.ToString() == expected);
         }));
         var positions = rows.SelectMany(q => q["responsePositions"]!.AsArray()).ToList();
         Assert.Equal(60, positions.Count);

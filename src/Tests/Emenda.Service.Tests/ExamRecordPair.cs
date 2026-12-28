@@ -51,9 +51,10 @@ internal static class ExamRecordPair
                 question["externalLinks"] = new JsonArray(Link("mistake", $"{section}-{id}", first));
             for (var slot = 1; slot <= count; slot++, offset++)
             {
-                var correct = physics ? offset < 12 : offset < 23;
+                var correct = physics ? offset is < 12 or >= 33 and <= 51 : offset is < 23 or 48 or 49;
                 var key = (100 + offset).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                keys.Add($"r{slot}={key}");
+                // The joint chemistry mark has no per-position rubric.
+                if (physics || number != 7 || slot <= 5) keys.Add($"r{slot}={key}");
                 positions.Add(new JsonObject
                 {
                     ["ref"] = $"{id}.r{slot}",
@@ -73,6 +74,8 @@ internal static class ExamRecordPair
                 group++;
             }
             question["referenceAnswer"] = TextFact(string.Join(", ", keys), "original_evidence", evidence: first);
+            if (!physics && shared)
+                question["referenceAnswer"]!["note"] = "No separate reference for r6 through r11. One joint award.";
             questions.Add(question);
         }
         body["questions"] = questions;
