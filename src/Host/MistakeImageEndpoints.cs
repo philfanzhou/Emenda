@@ -58,12 +58,13 @@ public static class MistakeImageEndpoints
                 return Error("not_found", 404);
             // Retired conversation evidence belongs to other callers; a legacy row cannot be pointed at it.
             if (MistakeHttpEndpoints.IsRetiredConversationPath(path)) return Error("not_found", 404);
-            if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
+            var objectSize = display == ImageVariants.Full ? await oss.GetObjectSizeAsync(path, ct) : null;
+            if (objectSize is null && !await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
             async Task<byte[]> Parent(CancellationToken token) =>
                 await ReadLegacyStreamAsync(await oss.DownloadAsync(path).WaitAsync(token), token);
             if (display == ImageVariants.Full)
             {
-                if (await oss.GetObjectSizeAsync(path, ct) is > MaxLegacyBytes) return Error("image_unavailable", 503);
+                if (objectSize > MaxLegacyBytes) return Error("image_unavailable", 503);
                 return new StreamedObjectResult(oss, path, MediaType(path), ct);
             }
             return File((await ImageVariants.ReadOrCreateAsync(oss, path, display, Parent, ct), ImageVariants.ContentType));

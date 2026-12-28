@@ -92,7 +92,6 @@ public static class ImageVariants
         Stream stream;
         try
         {
-            if (!await oss.ObjectExistsAsync(path).WaitAsync(ct)) return null;
             stream = await oss.DownloadAsync(path).WaitAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
