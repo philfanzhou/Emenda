@@ -295,3 +295,16 @@ The capture guide 1.2.0 keeps format 1. Bindings in emenda.locations are the act
 Read locationReview on a pinned revision. The first 200 position summaries report purpose, level, uniqueness, eligibility before crop checks, suggestedRole, roleBasis and judgment. Up to 64 tasks identify conflicting local refs and active evidence. Read narrower slices on truncation. Independent bounded handwriting remains locatable when unreadable. Working supports unfinished work. Shared space alone cannot certify a blank. All positive area intersections between competing current responses count regardless of text. Page-only repeated text also competes. A member needs one independent anchor. Inspect sourceDrift before using historical results.
 
 See [score normalization](ScoreNormalization.md) and [candidate scopes](CandidateRecordScopes.md). Corrections cannot publish a report, change an archived grade or create an attempt.
+
+## Visual reading policy visual-1
+
+Use the existing positions, response facts, source descriptors and revisioned locations. No new attempt, schema or permission is introduced. Keep a separate bounded locator per physical fragment in upright coordinates. Resolve the position first. Distinguish these locations before considering a score.
+
+| Observation | Location purpose | Handling |
+|---|---|---|
+| Common unpartitioned space or a question number alone | sharedArea, marker | Keep the shared area on the parent. A marker alone cannot establish work, an empty answer line or a link. |
+| Main writing and a caret insertion | response, insertion | Transcribe the assembled answer only when the connection is clear. Bind both fragments to the same position. An insertion never identifies a position by itself. |
+| Question in a margin beside an empty line | answerArea, marginNote | Keep the response blank and the marginalia separate, even at full credit. |
+| Detached calculations without a conclusion | scratch, working | Bind every attributable piece to the same position. Record process, not finalAnswer. Uncertain attribution remains pending. |
+
+Read locationReview.policy, positions[].reading and tasks on preview or readback. Reading is a conservative projection of the supplied facts, never a pixel verification. The service preserves source facts, prior revisions and mark attribution. Geometry, suggested role and learning judgment remain separate. Replace or withdraw stale regions before retrying a candidate. The gateway runs the paired VisualReading policy on other authorized returned images.

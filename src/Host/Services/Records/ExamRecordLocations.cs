@@ -18,7 +18,8 @@ internal static class ExamRecordLocations
     internal static bool Supports(string collection, string? purpose) => purpose switch
     {
         "question" or "material" or "reference" => collection is "questions" or "subparts",
-        "answerArea" or "response" or "working" or "drawing" => collection == "responsePositions",
+        "answerArea" or "response" or "working" or "drawing" or "insertion" or "scratch" or
+            "marker" or "marginNote" => collection == "responsePositions",
         "sharedArea" => collection is "questions" or "subparts" or "responsePositions",
         "marking" => true,
         _ => false

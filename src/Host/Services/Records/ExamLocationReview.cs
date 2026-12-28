@@ -8,7 +8,7 @@ namespace Emenda.Host.Services.Records;
 internal static class ExamLocationReview
 {
     private sealed record Entry(string Reference, string Level, SortedSet<string> Checks,
-        string[] Evidence, string[] Rivals, string[] Unique, string Purpose, string Role, string RoleBasis);
+        string[] Evidence, string[] Rivals, string[] Unique, string Purpose, string Role, string RoleBasis, string Reading);
 
     internal static IEnumerable<JsonObject> Containers(JsonArray questions)
     {
@@ -40,11 +40,12 @@ internal static class ExamLocationReview
         foreach (var (position, sources) in positions)
         {
             if (Obj(position["response"]) is not { } response || Str(position["ref"]) is not { } reference) continue;
-            var checks = new SortedSet<string>(StringComparer.Ordinal);
+            var reading = index.Reading(position);
+            var checks = new SortedSet<string>(reading.Checks, StringComparer.Ordinal);
             var answer = FactString(response["finalAnswer"]);
             var state = FactString(response["state"]);
             var (unique, rivals) = index.Distinguish(position, positions);
-            var purpose = state switch
+            var purpose = reading.State switch
             {
                 "no_final_answer" => "working", "blank_answer_line" => "answerArea",
                 "missing_answer_region" or "pending" => "unavailable",
@@ -55,11 +56,6 @@ internal static class ExamLocationReview
                 sources.All(id => Str(descriptors[id]["locator"]?["kind"]) == "verified_crop") ? "verified_crop" : "position";
             if (rivals.Count > 0 && unique.Length == 0) checks.Add("disambiguate_response_area");
             if (index.Retired(response["finalAnswer"] ?? response["state"])) checks.Add("refresh_evidence");
-            var hasShared = false;
-            for (JsonNode? cursor = position; cursor != null && !hasShared; cursor = cursor.Parent)
-                if (cursor is JsonObject parent)
-                    hasShared = ExamRecordLocations.Citations(body, parent, "sharedArea").Any();
-            if (hasShared && state == "blank_answer_line") checks.Add("shared_area_not_blank_line");
             if (state is "pending" or "missing_answer_region" or "unreadable" ||
                 FactString(response["uncertainty"]) is not (null or "none")) checks.Add("reading_pending");
             if (state == "blank_answer_line" && response["marginNote"] != null) checks.Add("inspect_margin_note");
@@ -69,23 +65,24 @@ internal static class ExamLocationReview
             if (level == "page" && !string.IsNullOrWhiteSpace(answer)) checks.Add("locate_response");
             if (state == "answer_outside_box" && !ExamRecordLocations.Citations(body, position, "answerArea").Any())
                 checks.Add("locate_expected_area");
-            if (state == "no_final_answer" && !ExamRecordLocations.Citations(body, position, "working").Any())
-                checks.Add("locate_working");
-            var (role, basis) = ExamFocus.Suggest(position);
-            entries.Add(new(reference, level, checks, sources, rivals.ToArray(), unique, purpose, role, basis));
+            var (role, basis) = index.Focus(position);
+            entries.Add(new(reference, level, checks, sources, rivals.ToArray(), unique, purpose, role, basis, reading.State));
         }
         var selected = entries.Where(e => scope == null || scope.Contains(e.Reference))
             .OrderBy(e => e.Reference, StringComparer.Ordinal).ToArray();
         var flagged = selected.Where(e => e.Checks.Count > 0).ToArray();
         return new
         {
+            policy = VisualReading.Version,
+            guidance = "Separate marker, sharedArea, answerArea, response, insertion, marginNote and scratch. " +
+                "Keep each detached fragment. Only attach insertions to a located response. Never infer work from a label or a mark.",
             total = selected.Length, levels = selected.GroupBy(e => e.Level).ToDictionary(g => g.Key, g => g.Count()),
             flagged = flagged.Length, truncated = flagged.Length > 64,
             tasks = flagged.Take(64).Select(e => new { target = e.Reference, level = e.Level, checks = e.Checks,
                 conflicts = e.Rivals.Take(16), evidence = e.Evidence.Take(16),
                 action = e.Rivals.Length > 0 ? "replace_conflicting_area" : "inspect_source" }),
             positions = selected.Take(200).Select(e => new { target = e.Reference, level = e.Level,
-                purpose = e.Purpose, unique = e.Unique.Length > 0, eligible = e.Unique.Length > 0 &&
+                reading = e.Reading, purpose = e.Purpose, unique = e.Unique.Length > 0, eligible = e.Unique.Length > 0 &&
                     !e.Checks.Contains("alignment_pending") && !e.Checks.Contains("shared_area_not_blank_line"),
                 suggestedRole = e.Role, roleBasis = e.RoleBasis, judgment = "unassessed" }),
             positionsTruncated = selected.Length > 200

@@ -97,5 +97,22 @@ public sealed class ExamLocationPostgresTests
         edit["locations"]![0]!["evidence"] = new JsonArray();
         edit.Remove("evidence");
         Assert.Equal("committed", (await Commit(3, edit))["outcome"]!.ToString());
+        var fragments = new JsonObject
+        {
+            ["evidence"] = new JsonArray(Region("base", .12m), Region("insert", .26m), Region("note", .7m)),
+            ["locations"] = JsonNode.Parse("""
+                [{"target":"p1","purpose":"response","evidence":["base"]},
+                 {"target":"p1","purpose":"insertion","evidence":["insert"]},
+                 {"target":"p1","purpose":"marginNote","evidence":["note"]}]
+                """)
+        };
+        var invalidPage = fragments.DeepClone().AsObject();
+        invalidPage["locations"]![1]!["evidence"] = new JsonArray("ev");
+        Assert.Equal("rejected", (await Preview(4, invalidPage))["outcome"]!.ToString());
+        Assert.Contains("retain_inserted_text", (await Preview(4, fragments)).ToJsonString());
+        Assert.Equal("committed", (await Commit(4, fragments))["outcome"]!.ToString());
+        var read = await Invoke("get", new { view = "questions", revision = 5 });
+        Assert.Contains("insertion", read["locations"]!.ToJsonString());
+        Assert.Contains("inspect_margin_note", read["locationReview"]!.ToJsonString());
     }
 }
