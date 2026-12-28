@@ -18,9 +18,15 @@ internal sealed partial class ExamRecordMerge
         }
         for (var i = 0; i < list.Count; i++)
         {
-            if (list[i] is not JsonObject { Count: 3 } item || !ValidId(item["target"]) ||
-                !ValidId(item["purpose"]) || item["evidence"] is not JsonArray { Count: > 0 } ids ||
-                !ValidReferences(ids))
+            if (list[i] is not JsonObject item || item.Any(k => k.Key is not ("target" or "purpose" or "evidence" or "mode" or "remove" or "reason")) || !ValidId(item["target"]) ||
+                !ValidId(item["purpose"]) || item["evidence"] is not JsonArray ids ||
+                (ids.Count > 0 && !ValidReferences(ids)) ||
+                (item.ContainsKey("mode") && Str(item["mode"]) is not ("replace" or "withdraw" or "add")) ||
+                ((Str(item["mode"]) == "withdraw") != (ids.Count == 0)) ||
+                (Str(item["mode"]) is "replace" or "withdraw"
+                    ? item["remove"] is not JsonArray { Count: > 0 } removed || !ValidReferences(removed) ||
+                      Str(item["reason"]) is not { Length: > 0 and <= 256 } reason || string.IsNullOrWhiteSpace(reason)
+                    : item.ContainsKey("remove") || item.ContainsKey("reason")))
             {
                 Fail(Codes.InvalidEvidence, $"/delta/locations/{i}");
                 return false;
@@ -69,8 +75,10 @@ internal sealed partial class ExamRecordMerge
             var owner = matches[0].Item;
             var fact = purpose switch
             {
-                "response" => owner["response"]?["finalAnswer"] ?? owner["response"]?["verbatimText"],
+                "response" => owner["response"]?["finalAnswer"] ?? owner["response"]?["verbatimText"] ?? owner["response"]?["state"],
                 "question" => owner["statement"] ?? owner["printedNumber"],
+                "working" => owner["response"]?["process"] ?? owner["response"]?["state"],
+                "answerArea" or "drawing" => owner["response"]?["state"],
                 _ => null
             };
             if (fact?["evidence"] is JsonArray { Count: > 0 } references &&
@@ -86,8 +94,29 @@ internal sealed partial class ExamRecordMerge
                 continue;
             }
             var existing = (bindings[target] ??= new JsonObject()).AsObject();
-            // Keep prior citations including retired sources. New bindings never replace observed facts.
-            var prior = (Arr(existing[purpose]) ?? []).Select(x => Str(x)!);
+            var prior = Refs(existing[purpose]).ToHashSet(StringComparer.Ordinal);
+            if (item["remove"] is JsonArray remove)
+            {
+                var retired = Refs(remove).ToHashSet(StringComparer.Ordinal);
+                if (!prior.IsSupersetOf(retired) || retired.Overlaps(ids) ||
+                    FactStatus(fact) == "verified" || owner["confirmationScope"] != null ||
+                    retired.Any(id => !sources.TryGetValue(id, out var d) ||
+                        !scope.CurrentPages!.Any(p => p.PageId == Str(d["pageId"]) &&
+                            p.Digest == Str(d["sourceDigest"]) && p.SourceVersion == Str(d["sourceVersion"]))) ||
+                    ids.Any(id => !retired.Any(old => Str(sources[old]["pageId"]) == Str(sources[id]["pageId"]))))
+                {
+                    Fail(Codes.InvalidCorrection, pointer);
+                    continue;
+                }
+                prior.ExceptWith(retired);
+                // The previous immutable snapshot retains full bindings. Keep only this edit per target/purpose.
+                var edits = (index["emenda.location-edits"] ??= new JsonObject()).AsObject();
+                (edits[target] ??= new JsonObject())[purpose] = new JsonObject
+                {
+                    ["fromRevision"] = scope.BaseRevision, ["removed"] = Strings(retired),
+                    ["added"] = Strings(ids), ["reason"] = Str(item["reason"])
+                };
+            }
             var union = prior.Concat(ids).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (union.Length > 64)
             {

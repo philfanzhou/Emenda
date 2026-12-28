@@ -75,3 +75,9 @@ Retry a lost response with the identical direct request and request ID. A link-o
 Read and review alone leave the pinned revision intact. The next authorized capture matching the linked question reconciles its links together through service corrections. Confirmation changes the kind to `mistake`. Withdrawal, rejection or disappearance supersedes the link. Prior values, the historical scope and untouched siblings remain available. Replaying the same capture reuses its receipt.
 
 `CandidateScopeTests` covers repeated text, conflicting regions, role handling, old-link promotion and forged authority. `ExamCandidatesPostgresTests.ScopedCandidateHasOneReviewAndOneReplayableLifecycle` exercises the private readback and both confirmation and withdrawal against a synthetic archive in the [dedicated test database](../../CONTRIBUTING.md#build-and-test).
+
+## Version 2 focus suggestions
+
+Omit role on each entry to use version 2. The service can link a unique response irrespective of reading certainty. An individual loss suggests focus. Full credit with a completed response suggests context. Indeterminate or shared losses and full credit on an empty line suggest undetermined. A modern override requires reason when it differs. Legacy roles keep their meaning. Read state separately. A focused member can remain pending and a linked member can have an unknown judgment. Neither a score nor a role is a diagnosis. Material may support a secondary region only with a bounded question or response anchor.
+
+Pass candidatePreview to validate_exam_record for an optional read-only crop check with reference (the pinned recordReference) and regions (the proposed candidate rectangles). This tests geometry against the proposed snapshot. It does not reserve the business item or grant authority. Recheck revision, source, lifecycle and both grants at submission. A rejected scope cannot disclose other items.

@@ -13,6 +13,7 @@ This synthetic delta uses a heading on one page and marks on two subsequent page
       "id": "section-b",
       "evidence": ["header"],
       "each": 2,
+      "instruction": "2 points each",
       "targets": [
         {
           "question": "q1",
@@ -71,3 +72,11 @@ The service first resolves the proposed inventory in memory. It then checks gene
 Preview exposes the current expansion in `normalizedChanges.scoringRules` and newly proposed groups in `normalizedChanges.questions`. The snapshot retains the resolved rule targets in `extensions["emenda.scoring-rules"]`, with sorted position and check lists and canonical descriptor IDs. Replay of the same resolved target adds no new award. The pinned questions view projects matching targets under `scoringRules`. Score groups contain the evidence and a note naming the rule. The rule history explains their provenance and is excluded from numerical reconciliation.
 
 The synthetic tests in `ExamRecordScoringTests` cover partial credit, shared awards, existing controls, conflict rejection and unscored papers. `ExamRecordScoringPostgresTests` exercises preview, commit and pinned readback using the test database.
+
+## Evidence controls since record guide 1.2.0
+
+get_exam_annotations returns scoreSources with id, kind, text, earned, maximum and normalized anchor. Strict whole-label matches include half credit and explicitly labelled page and aggregate totals. Checks are unpriced. Treat estimates separately. Free prose containing a fraction is ignored.
+
+Send delta.scoreSources entries such as {"markId":"m1","evidence":"mark-box","positions":["q1.a","q2.b"]}. Use current local position refs across questions, including every member of a shared mark. The descriptor must contain the mark anchor on its current source page. The provider rereads stored annotations under learner and subject scope, binds one page/mark identity once, and stores the normalized binding in emenda.scoring-rules alongside rules. Numeric awards require matching direct credits. For a page or aggregate subtotal supply the exact members including cross-page questions. A subtotal constrains each member once, never adds earned points. Only a closed complement supports residual derivation. Incomplete bounds remain constraints. A contradiction rejects the entire delta. Page adjacency cannot establish membership.
+
+Each non-estimated rule containing each now requires a literal instruction and a bounded region in rule evidence. For example use "instruction":"2 points each". A numeric cap does not prove a unit. The provider checks the phrase, value, provenance and declared scope. It does not perform OCR or verify what the pixels say. Older snapshots remain readable. Send the missing citation before resubmitting a unit. Reprice by supplying refreshRules (existing IDs) with complete replacements in scoringRules. The provider replays recorded rules from direct observations and tracks generated groups. Only unverified derived groups created by the named rule can be discarded. Unaffected direct and shared credits remain. Refresh changes revision, never the original award or archive. Resolve stale annotation sources before reuse.

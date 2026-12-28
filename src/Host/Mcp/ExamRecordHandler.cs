@@ -153,6 +153,11 @@ internal sealed class ExamRecordHandler(MistakeDbContext db, IConfiguration conf
             var selected = new JsonArray();
             foreach (var rule in rules.OfType<JsonObject>())
             {
+                if (rule["positions"] is JsonArray members && members.Any(p => refs.Contains(p!.ToString())))
+                {
+                    (response["scoreSources"] ??= new JsonArray()).AsArray().Add(rule.DeepClone());
+                    continue;
+                }
                 var targets = (rule["targets"] as JsonArray ?? []).OfType<JsonObject>()
                     .Where(t => t["question"]?.ToString() is { } q && refs.Contains(q)).ToArray();
                 if (targets.Length == 0) continue;

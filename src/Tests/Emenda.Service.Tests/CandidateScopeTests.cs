@@ -50,6 +50,31 @@ public sealed class CandidateScopeTests
         })!.AsObject();
     }
 
+    [Fact]
+    public void IdentityIsIndependentOfLegibilityLossAndUnfinishedWork()
+    {
+        First["ref"] = "r";
+        First["response"]!["state"]!["value"] = "unreadable";
+        First["response"]!.AsObject().Remove("finalAnswer");
+        document["questions"]![0]!["scoreGroups"] = JsonNode.Parse("""
+            [{"members":["r"],"earned":{"value":0},"maximum":{"value":2},"basis":{"value":"direct"}}]
+            """);
+        var member = Resolve([new { stableId = "p1" }])!.Scope!["positions"]![0]!;
+        Assert.Equal("linked", member["state"]!.ToString());
+        Assert.Equal("focus", member["role"]!.ToString());
+        Assert.Equal("unknown", member["transcription"]!.ToString());
+        Assert.Null(Resolve([Position("p1", "undetermined")]));
+        First["response"]!["state"]!["value"] = "blank_answer_line";
+        document["questions"]![0]!["scoreGroups"]![0]!["earned"]!["value"] = 2;
+        Assert.Equal("undetermined", Resolve([new { stableId = "p1" }])!.Scope!["positions"]![0]!["role"]!.ToString());
+        document["extensions"] = JsonNode.Parse("""
+            {"emenda.locations":{"q":{"material":["foreign"]}}}
+            """);
+        var extra = new Emenda.Service.Intake.ExtractionRegion(secondPage, 0, 0, 1, .5);
+        Assert.NotNull(Resolve([], candidate with { Regions = [.. candidate.Regions, extra] }));
+        Assert.False(Resolve([], candidate with { Regions = [extra] })!.HasUniqueEvidence);
+    }
+
     private JsonObject First => document["questions"]![0]!["responsePositions"]![0]!.AsObject();
 
     private static object Position(string stableId, string role = "error") => new { stableId, role };

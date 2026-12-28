@@ -214,5 +214,8 @@ internal sealed partial class ExamRecordMerge
         Rewrite(input["questions"]);
         Rewrite(_locations);
         Rewrite(_ruleCitations);
+        if (_scoreInputs != null)
+            foreach (var row in _scoreInputs.OfType<JsonObject>())
+                if (Str(row["evidence"]) is { } id) row["evidence"] = names.GetValueOrDefault(id, id);
     }
 }

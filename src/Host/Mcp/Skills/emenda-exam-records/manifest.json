@@ -1,6 +1,6 @@
 {
   "name": "emenda-exam-records",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minimumProviderVersion": 1,
   "requiredCapabilities": [
     "emenda_get_exam_record"
@@ -9,7 +9,7 @@
   "files": [
     {
       "path": "references/capture.md",
-      "sha256": "762672a111ab9a7ce16ddf541ffcc7cbe91975a9b1b92f303089c70f338896ef"
+      "sha256": "b527898590fa7039393206beaff032849bdd81946035ba983b6a45b4809f47b4"
     },
     {
       "path": "references/examples.md",
@@ -21,7 +21,7 @@
     },
     {
       "path": "SKILL.md",
-      "sha256": "9079043afb33fbede1c74549d5ebc66286a5d64f77b9b6a09aff2a0902cd3324"
+      "sha256": "d37db3bd14a0de5cd18342666001cc82c347d144b7d3b80d38519af268075471"
     }
   ]
 }

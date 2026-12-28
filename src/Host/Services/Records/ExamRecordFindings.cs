@@ -128,6 +128,8 @@ public sealed class ExamRecordValidationContext
     /// <summary>Local references known by the reference resolver to be expired from an earlier base or submission.</summary>
     public IReadOnlySet<string>? ExpiredReferences { get; init; }
 
+    internal IReadOnlyDictionary<(string Page, string Id), ScoreSource> Marks { get; init; } = new Dictionary<(string, string), ScoreSource>();
+
     public static ExamRecordValidationContext Empty { get; } = new();
 }
 
