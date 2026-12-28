@@ -1034,6 +1034,40 @@ internal static class ExamRecordFixtures
         return document;
     }
 
+    internal static JsonObject EstimatedMemberInReconstructedGroupDocument()
+    {
+        var document = Clean();
+        PositionOf(document)["originalMarking"] = new JsonArray(Mark("m1", 4, 4, "estimated"));
+        QuestionOf(document)["scoreGroups"] = new JsonArray(
+            Group("g-reconstructed", new[] { "q1.r1" }, null, null, "reconstructed"));
+        return document;
+    }
+
+    internal static JsonObject DirectMemberInRecordedGroupDocument()
+    {
+        var document = Clean();
+        PositionOf(document)["originalMarking"] = new JsonArray(Mark("m1", 3, 4, "direct"));
+        QuestionOf(document)["scoreGroups"] = new JsonArray(
+            Group("g-recorded", new[] { "q1.r1" }, null, null, "recorded"));
+        return document;
+    }
+
+    internal static JsonObject GroupWithAbsentDeclaredMaximumDocument()
+    {
+        var document = Clean();
+        PositionOf(document)["originalMarking"] = new JsonArray(Mark("m1", 2, 5, "reconstructed"));
+        QuestionOf(document)["scoreGroups"] = new JsonArray(
+            Group("g-reconstructed", new[] { "q1.r1" }, 2, null, "reconstructed"));
+        return document;
+    }
+
+    internal static JsonObject ControlWithExplicitDirectGroupDocument()
+    {
+        var document = AcceptanceResidualDocument();
+        QuestionOf(document)["scoreGroups"]!.AsArray().Add(Group("g-direct", new[] { "p6" }, 2, 3, "direct"));
+        return document;
+    }
+
     internal static JsonObject QuestionAlignmentDocument()
     {
         var document = Clean();

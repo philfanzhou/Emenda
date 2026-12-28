@@ -255,6 +255,11 @@ public static partial class ExamRecordValidator
             proposedStableIds.Add(stableId);
             if (!stableSeen.TryAdd(stableId, container.Pointer))
                 hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.DuplicateStableId, container.Pointer + "/stableId", Details: Details(("stableId", stableId), ("firstPointer", stableSeen[stableId]))));
+            // A baseline stable identifier is never reissued for a container of another kind. In a snapshot that
+            // is the retired_stable_id scope (reissued for another container); on a change the same attempt is
+            // unknown_stable_id under the change.stableId scope.
+            if (baseline.ByStableId.TryGetValue(stableId, out var existing) && existing.Kind != container.Kind)
+                hits.Add(new ExamRecordRuleHit(ExamRecordRuleCodes.RetiredStableId, container.Pointer + "/stableId", Details: Details(("stableId", stableId), ("reason", "container_kind_mismatch"))));
         }
         var retired = new HashSet<string>(baseline.RetiredStableIds, StringComparer.Ordinal);
         foreach (var container in containers)

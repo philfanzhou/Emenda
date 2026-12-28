@@ -673,6 +673,202 @@ public sealed class ExamRecordValidationTests
     }
 
     [Fact]
+    public void EstimatedMemberInReconstructedGroupStaysEstimatedAndUnofficial()
+    {
+        var document = ExamRecordFixtures.EstimatedMemberInReconstructedGroupDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete" && finding.Severity == "warning");
+        Assert.Contains(result.Findings, finding => finding.Code == "estimated_score" && finding.Severity == "info");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Null(question.Earned);
+        Assert.Null(question.Maximum);
+        Assert.Equal("none", question.OfficialBasis);
+        Assert.False(question.Complete);
+
+        var reconstructed = Assert.Single(question.Groups, group => group.Id == "g-reconstructed");
+        Assert.Equal("reconstructed", reconstructed.Basis);
+        Assert.Null(reconstructed.ComputedEarned);
+        Assert.Null(reconstructed.ComputedMaximum);
+        Assert.False(reconstructed.Complete);
+        Assert.False(reconstructed.CountsTowardQuestionTotal);
+
+        var estimated = Assert.Single(question.ByBasis, basis => basis.Basis == "estimated");
+        Assert.Equal(4m, estimated.Earned);
+        Assert.Equal(4m, estimated.Maximum!.Value);
+        Assert.Equal(1, estimated.Groups);
+        Assert.DoesNotContain(question.ByBasis, basis => basis.Basis == "reconstructed");
+
+        var estimatedGroup = Assert.Single(question.Groups, group => group.Basis == "estimated");
+        Assert.False(estimatedGroup.CountsTowardQuestionTotal);
+        Assert.Equal(4m, estimatedGroup.ComputedEarned!.Value);
+        Assert.Equal(4m, estimatedGroup.ComputedMaximum!.Value);
+    }
+
+    [Fact]
+    public void DirectMemberInRecordedGroupKeepsDirectBasisAndRecordedGroupIncomplete()
+    {
+        var document = ExamRecordFixtures.DirectMemberInRecordedGroupDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete" && finding.Severity == "warning");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(3m, question.Earned!.Value);
+        Assert.Equal(4m, question.Maximum!.Value);
+        Assert.Equal("direct", question.OfficialBasis);
+        Assert.True(question.Complete);
+
+        var recorded = Assert.Single(question.Groups, group => group.Id == "g-recorded");
+        Assert.Equal("recorded", recorded.Basis);
+        Assert.Null(recorded.ComputedEarned);
+        Assert.Null(recorded.ComputedMaximum);
+        Assert.False(recorded.Complete);
+        Assert.False(recorded.CountsTowardQuestionTotal);
+
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(3m, direct.Earned);
+        Assert.Equal(4m, direct.Maximum!.Value);
+        Assert.Equal(1, direct.Groups);
+        Assert.DoesNotContain(question.ByBasis, basis => basis.Basis == "recorded");
+    }
+
+    [Fact]
+    public void AbsentDeclaredMaximumKeepsGroupIncompleteWithoutScoreMismatch()
+    {
+        var document = ExamRecordFixtures.GroupWithAbsentDeclaredMaximumDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        Assert.Contains(result.Findings, finding => finding.Code == "score_incomplete"
+            && finding.Pointer == "/questions/0/scoreGroups/0/maximum");
+
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(2m, question.Earned!.Value);
+        Assert.Equal(5m, question.Maximum!.Value);
+        Assert.Equal("reconstructed", question.OfficialBasis);
+        Assert.False(question.Complete);
+
+        var group = Assert.Single(question.Groups, candidate => candidate.Id == "g-reconstructed");
+        Assert.Equal(2m, group.DeclaredEarned!.Value);
+        Assert.Null(group.DeclaredMaximum);
+        Assert.Equal(5m, group.ComputedMaximum!.Value);
+        Assert.False(group.Complete);
+
+        var basis = Assert.Single(question.ByBasis, candidate => candidate.Basis == "reconstructed");
+        Assert.Equal(2m, basis.Earned);
+        Assert.Equal(5m, basis.Maximum!.Value);
+        Assert.False(basis.Complete);
+    }
+
+    [Fact]
+    public void ControlDirectContributionIsKeptWhenAnExplicitDirectGroupExists()
+    {
+        var document = ExamRecordFixtures.ControlWithExplicitDirectGroupDocument();
+        var result = ExamRecordValidator.Validate(null, document);
+
+        Assert.True(result.Accepted);
+        Assert.DoesNotContain(result.Findings, finding => finding.Code == "score_mismatch");
+        var question = Assert.Single(result.Reconciliation.Questions);
+        Assert.Equal(9m, question.Earned!.Value);
+        Assert.Equal(13m, question.Maximum!.Value);
+        Assert.Equal("recorded", question.OfficialBasis);
+
+        var direct = Assert.Single(question.ByBasis, basis => basis.Basis == "direct");
+        Assert.Equal(3m, direct.Earned);
+        Assert.Equal(8m, direct.Maximum!.Value);
+        Assert.Equal(2, direct.Groups);
+        var reconstructed = Assert.Single(question.ByBasis, basis => basis.Basis == "reconstructed");
+        Assert.Equal(8m, reconstructed.Earned);
+        Assert.Equal(8m, reconstructed.Maximum!.Value);
+        Assert.True(reconstructed.IncludesDerivedResidual);
+    }
+
+    [Fact]
+    public void SnapshotRejectsBaselineStableIdMovedToAnotherContainerKind()
+    {
+        var baseline = ExamRecordFixtures.Clean();
+        var proposed = baseline.DeepClone().AsObject();
+        var question = proposed["questions"]!.AsArray()[0]!.AsObject();
+        question.Remove("stableId");
+        var position = question["responsePositions"]!.AsArray()[0]!.AsObject();
+        position["stableId"] = "sid-q1";
+
+        var result = ExamRecordValidator.Validate(baseline, proposed);
+        Assert.False(result.Accepted);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("retired_stable_id", finding.Code);
+        Assert.Equal("error", finding.Severity);
+        Assert.Equal("/questions/0/responsePositions/0/stableId", finding.Pointer);
+    }
+
+    [Fact]
+    public void DeltaRejectsBaselineStableIdSuppliedOnAnotherContainerKind()
+    {
+        var baseline = ExamRecordFixtures.Clean();
+        var change = new JsonObject
+        {
+            ["questions"] = new JsonArray(new JsonObject
+            {
+                ["ref"] = "q1",
+                ["responsePositions"] = new JsonArray(new JsonObject
+                {
+                    ["ref"] = "q1.r1",
+                    ["stableId"] = "sid-q1",
+                }),
+            }),
+        };
+
+        var result = ExamRecordValidator.ValidateChange(baseline, change);
+        Assert.False(result.Accepted);
+        var finding = Assert.Single(result.Findings, candidate => candidate.Code == "unknown_stable_id");
+        Assert.Equal("error", finding.Severity);
+        Assert.Equal("/delta/questions/0/responsePositions/0/stableId", finding.Pointer);
+    }
+
+    [Fact]
+    public void DeltaPathDoesNotEvaluateResponseContentWhileFullValidationRejectsConflict()
+    {
+        var baseline = ExamRecordFixtures.Clean();
+        var change = new JsonObject
+        {
+            ["questions"] = new JsonArray(new JsonObject
+            {
+                ["ref"] = "q1",
+                ["stableId"] = "sid-q1",
+                ["responsePositions"] = new JsonArray(new JsonObject
+                {
+                    ["ref"] = "q1.r1",
+                    ["stableId"] = "sid-q1-r1",
+                    ["response"] = new JsonObject
+                    {
+                        ["state"] = ExamRecordFixtures.TextFact("blank_answer_line"),
+                        ["verbatimText"] = ExamRecordFixtures.TextFact("42"),
+                    },
+                }),
+            }),
+        };
+
+        var changeResult = ExamRecordValidator.ValidateChange(baseline, change);
+        Assert.True(changeResult.Accepted);
+        Assert.DoesNotContain(changeResult.Findings, finding => finding.Code == "response_state_conflict");
+
+        var proposed = baseline.DeepClone().AsObject();
+        var position = proposed["questions"]!.AsArray()[0]!.AsObject()["responsePositions"]!.AsArray()[0]!.AsObject();
+        position["response"]!.AsObject()["state"] = ExamRecordFixtures.TextFact("blank_answer_line");
+        var fullResult = ExamRecordValidator.Validate(null, proposed);
+        Assert.False(fullResult.Accepted);
+        Assert.Contains(fullResult.Findings, finding => finding.Code == "response_state_conflict"
+            && finding.Pointer == "/questions/0/responsePositions/0/response/verbatimText");
+    }
+
+    [Fact]
     public void ComputeCoverageAndReconcileMatchValidateResults()
     {
         var document = ExamRecordFixtures.AcceptanceResidualDocument();

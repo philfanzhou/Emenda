@@ -178,7 +178,9 @@ internal static class ExamRecordScoreAnalyzer
 
         internal decimal? ChosenEarned => DeclaredEarned ?? ComputedEarned;
         internal decimal? ChosenMaximum => DeclaredMaximum ?? ComputedMaximum;
-        internal bool Complete => ChosenEarned.HasValue && ChosenMaximum.HasValue;
+        internal bool Complete => IsSynthetic
+            ? ChosenEarned.HasValue && ChosenMaximum.HasValue
+            : DeclaredEarned.HasValue && DeclaredMaximum.HasValue && ChosenEarned.HasValue && ChosenMaximum.HasValue;
         internal string EffectiveBasis => NormalizeBasis(Basis);
     }
 
@@ -218,7 +220,6 @@ internal static class ExamRecordScoreAnalyzer
 
         // Control totals reconcile their directly scored members and derive one residual group.
         var controlGroups = explicitGroups.Where(group => group.Basis == BasisRecorded).ToList();
-        var explicitDirectBasis = explicitGroups.Any(group => group.Basis == BasisDirect);
         foreach (var group in controlGroups)
         {
             var controlPositions = new HashSet<string>(group.MemberPositions, StringComparer.Ordinal);
@@ -279,8 +280,7 @@ internal static class ExamRecordScoreAnalyzer
                     var residualMaximum = group.DeclaredMaximum.Value - directMaximum;
                     if (residualEarned >= 0 && residualMaximum >= 0)
                     {
-                        if (!explicitDirectBasis)
-                            byBasisEntries.Add((BasisDirect, directEarned, directMaximum, true));
+                        byBasisEntries.Add((BasisDirect, directEarned, directMaximum, true));
                         var residualMembers = residualPositions.Select(positionRef => positionByRef[positionRef]).ToList();
                         groupStates.Add(new GroupState
                         {
@@ -307,7 +307,7 @@ internal static class ExamRecordScoreAnalyzer
                 var directMatches = directMaxComplete && directEarned == group.DeclaredEarned.Value && directMaximum == group.DeclaredMaximum.Value;
                 if (!directMatches)
                     hits.Add(MismatchHit(group, residualPositions.Count == 0 ? "recorded_control_direct_sum" : "recorded_control_residual_negative"));
-                else if (residualPositions.Count > 0 && !explicitDirectBasis)
+                else if (residualPositions.Count > 0)
                     byBasisEntries.Add((BasisDirect, directEarned, directMaximum, true));
                 continue;
             }
@@ -341,6 +341,119 @@ internal static class ExamRecordScoreAnalyzer
                             ["maximum"] = control.DeclaredMaximum,
                         }));
                 }
+            }
+        }
+
+        // An explicit score group that omits a declared value falls back only to member marks of its own
+        // basis. Marks of another basis inside such a group stay in their own basis bucket and are never
+        // absorbed or relabelled.
+        if (explicitGroups.Count > 0 && !unscored)
+        {
+            var consumedMarks = new HashSet<string>(StringComparer.Ordinal);
+            var basisBuckets = new Dictionary<string, ImplicitBasisGroup>(StringComparer.Ordinal);
+            ImplicitBasisGroup Bucket(string? declaredBasis)
+            {
+                var basis = NormalizeBasis(declaredBasis);
+                if (!basisBuckets.TryGetValue(basis, out var bucket))
+                {
+                    bucket = new ImplicitBasisGroup { Basis = basis };
+                    basisBuckets[basis] = bucket;
+                }
+                return bucket;
+            }
+            void AddBucketValue(ImplicitBasisGroup bucket, string member, IEnumerable<string> memberPositions, decimal? value, decimal? maximum)
+            {
+                if (!bucket.Members.Contains(member))
+                    bucket.Members.Add(member);
+                foreach (var positionRef in memberPositions)
+                {
+                    if (!bucket.MemberPositions.Contains(positionRef))
+                        bucket.MemberPositions.Add(positionRef);
+                }
+                if (value is { } earned)
+                {
+                    bucket.Earned += earned;
+                    bucket.AnyValue = true;
+                }
+                if (maximum is { } top)
+                    bucket.Maximum += top;
+                else if (value.HasValue)
+                    bucket.MaxComplete = false;
+            }
+            static bool FullyDeclared(GroupState group) =>
+                group.DeclaredEarned.HasValue && group.DeclaredMaximum.HasValue;
+            foreach (var group in explicitGroups.Where(FullyDeclared))
+            {
+                foreach (var member in group.Members)
+                {
+                    if (positionByRef.TryGetValue(member, out var position))
+                    {
+                        foreach (var mark in position.Marks)
+                            consumedMarks.Add(mark.Pointer);
+                    }
+                    else if (sharedById.TryGetValue(member, out var shared))
+                    {
+                        consumedMarks.Add(shared.Pointer);
+                    }
+                }
+            }
+            var missingDeclarationGroups = explicitGroups.Where(group => !FullyDeclared(group)).ToList();
+            foreach (var group in missingDeclarationGroups)
+            {
+                foreach (var member in group.Members)
+                {
+                    if (positionByRef.TryGetValue(member, out var position))
+                    {
+                        foreach (var mark in position.Marks.Where(mark => NormalizeBasis(mark.Basis) == group.EffectiveBasis))
+                            consumedMarks.Add(mark.Pointer);
+                    }
+                    else if (sharedById.TryGetValue(member, out var shared)
+                             && NormalizeBasis(shared.Basis) == group.EffectiveBasis)
+                    {
+                        consumedMarks.Add(shared.Pointer);
+                    }
+                }
+            }
+            foreach (var group in missingDeclarationGroups)
+            {
+                foreach (var member in group.Members)
+                {
+                    if (positionByRef.TryGetValue(member, out var position))
+                    {
+                        foreach (var mark in position.Marks)
+                        {
+                            if (NormalizeBasis(mark.Basis) == group.EffectiveBasis || !consumedMarks.Add(mark.Pointer))
+                                continue;
+                            AddBucketValue(Bucket(mark.Basis), member, [member], mark.Value, mark.Maximum);
+                        }
+                    }
+                    else if (sharedById.TryGetValue(member, out var shared))
+                    {
+                        if (NormalizeBasis(shared.Basis) == group.EffectiveBasis || !consumedMarks.Add(shared.Pointer))
+                            continue;
+                        AddBucketValue(Bucket(shared.Basis), member, shared.AppliesTo, shared.Value, shared.Maximum);
+                    }
+                }
+            }
+            var syntheticBuckets = basisBuckets.Values
+                .Where(bucket => bucket.Members.Count > 0 && bucket.AnyValue)
+                .OrderBy(bucket => BasisRank(bucket.Basis))
+                .ThenBy(bucket => bucket.Basis, StringComparer.Ordinal)
+                .ToList();
+            foreach (var bucket in syntheticBuckets)
+            {
+                groupStates.Add(new GroupState
+                {
+                    Id = "(marks:" + bucket.Basis + ")",
+                    Node = question,
+                    Pointer = questionPointer,
+                    Members = bucket.Members,
+                    Basis = bucket.Basis,
+                    ComputedEarned = bucket.Earned,
+                    ComputedMaximum = bucket.MaxComplete ? bucket.Maximum : null,
+                    MemberPositions = bucket.MemberPositions,
+                    IsSynthetic = true,
+                });
             }
         }
 
@@ -429,7 +542,8 @@ internal static class ExamRecordScoreAnalyzer
         var coveredPositions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var basis in BasisOrder)
         {
-            foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal && group.EffectiveBasis == basis && group.CountsTowardQuestionTotal))
+            foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal && group.EffectiveBasis == basis
+                         && group.CountsTowardQuestionTotal && (group.ChosenEarned.HasValue || group.ChosenMaximum.HasValue)))
             {
                 if (group.MemberPositions.Count > 0 && group.MemberPositions.Any(coveredPositions.Contains))
                 {
@@ -453,7 +567,10 @@ internal static class ExamRecordScoreAnalyzer
                 continue;
             if (group.EffectiveBasis == BasisEstimated)
                 continue;
-            if (!MismatchReported(hits, group.Pointer) && (!SameValue(group.DeclaredEarned, group.ComputedEarned) || !SameValue(group.DeclaredMaximum, group.ComputedMaximum)))
+            var declaredMismatch =
+                (group.DeclaredEarned.HasValue && group.ComputedEarned.HasValue && group.DeclaredEarned.Value != group.ComputedEarned.Value)
+                || (group.DeclaredMaximum.HasValue && group.ComputedMaximum.HasValue && group.DeclaredMaximum.Value != group.ComputedMaximum.Value);
+            if (!MismatchReported(hits, group.Pointer) && declaredMismatch)
                 hits.Add(MismatchHit(group, "member_sum"));
         }
 
@@ -461,7 +578,7 @@ internal static class ExamRecordScoreAnalyzer
         foreach (var group in groupStates.Where(group => !group.DerivedFromControlTotal))
         {
             if (group.ChosenEarned is { } earned && group.ChosenMaximum is { } maximum)
-                byBasisEntries.Add((group.EffectiveBasis, earned, maximum, true));
+                byBasisEntries.Add((group.EffectiveBasis, earned, maximum, group.Complete));
             else if (group.ChosenEarned is { } earnedOnly)
                 byBasisEntries.Add((group.EffectiveBasis, earnedOnly, null, false));
         }
@@ -494,7 +611,7 @@ internal static class ExamRecordScoreAnalyzer
                 if (allMaximum)
                     officialMaximum = counted.Sum(group => group.ChosenMaximum!.Value);
                 hasScore = officialEarned.HasValue;
-                complete = officialEarned.HasValue && officialMaximum.HasValue;
+                complete = officialEarned.HasValue && officialMaximum.HasValue && counted.All(group => group.Complete);
                 officialBasis = counted.Select(group => group.EffectiveBasis).Distinct(StringComparer.Ordinal).Count() == 1
                     ? counted[0].EffectiveBasis
                     : "mixed";
@@ -670,44 +787,69 @@ internal static class ExamRecordScoreAnalyzer
             var pointer = ExamRecordJson.Pointer(questionPointer, "scoreGroups", index);
             var members = ExamRecordJson.Arr(group["members"])?.Select(item => ExamRecordJson.Str(item) ?? "").Where(item => item.Length > 0).ToList()
                 ?? new List<string>();
+            var basis = ExamRecordJson.FactBasis(group["basis"]);
+            var declaredEarned = ExamRecordJson.FactNumber(group["earned"]);
+            var declaredMaximum = ExamRecordJson.FactNumber(group["maximum"]);
+            var effectiveBasis = NormalizeBasis(basis);
             var memberPositions = new List<string>();
-            var computedEarned = 0m;
-            var computedMaximum = 0m;
-            var anyKnown = false;
-            var maxComplete = true;
+            var allEarned = 0m;
+            var allMaximum = 0m;
+            var matchingEarned = 0m;
+            var matchingMaximum = 0m;
+            var allAnyKnown = false;
+            var allMaxComplete = true;
+            var matchingAnyKnown = false;
+            var matchingMaxComplete = true;
+            void AddMark(string? markBasis, decimal? value, decimal? maximum)
+            {
+                var matches = NormalizeBasis(markBasis) == effectiveBasis;
+                if (value is { } earnedValue)
+                {
+                    allEarned += earnedValue;
+                    allAnyKnown = true;
+                    if (matches)
+                    {
+                        matchingEarned += earnedValue;
+                        matchingAnyKnown = true;
+                    }
+                }
+                if (maximum is { } maximumValue)
+                {
+                    allMaximum += maximumValue;
+                    if (matches)
+                        matchingMaximum += maximumValue;
+                }
+                else if (value.HasValue)
+                {
+                    allMaxComplete = false;
+                    if (matches)
+                        matchingMaxComplete = false;
+                }
+            }
             foreach (var member in members)
             {
                 if (positions.TryGetValue(member, out var position))
                 {
                     memberPositions.Add(member);
                     foreach (var mark in position.Marks)
-                    {
-                        if (mark.Value is { } value)
-                        {
-                            computedEarned += value;
-                            anyKnown = true;
-                        }
-                        if (mark.Maximum is { } maximum)
-                            computedMaximum += maximum;
-                        else if (mark.Value.HasValue)
-                            maxComplete = false;
-                    }
+                        AddMark(mark.Basis, mark.Value, mark.Maximum);
                 }
                 else if (sharedMarks.TryGetValue(member, out var shared))
                 {
                     foreach (var positionRef in shared.AppliesTo)
                         memberPositions.Add(positionRef);
-                    if (shared.Value is { } value)
-                    {
-                        computedEarned += value;
-                        anyKnown = true;
-                    }
-                    if (shared.Maximum is { } maximum)
-                        computedMaximum += maximum;
-                    else if (shared.Value.HasValue)
-                        maxComplete = false;
+                    AddMark(shared.Basis, shared.Value, shared.Maximum);
                 }
             }
+            // A fully declared group compares its declared value with the whole member sum. A group that omits a
+            // declared value falls back only to member marks of its own basis so another basis is never absorbed.
+            var fullyDeclared = declaredEarned.HasValue && declaredMaximum.HasValue;
+            decimal? computedEarned = fullyDeclared
+                ? (allAnyKnown ? allEarned : null)
+                : (matchingAnyKnown ? matchingEarned : null);
+            decimal? computedMaximum = fullyDeclared
+                ? (allAnyKnown && allMaxComplete ? allMaximum : null)
+                : (matchingAnyKnown && matchingMaxComplete ? matchingMaximum : null);
             groups.Add(new GroupState
             {
                 Id = ExamRecordJson.Str(group["id"]) ?? "",
@@ -715,11 +857,11 @@ internal static class ExamRecordScoreAnalyzer
                 Node = group,
                 Pointer = pointer,
                 Members = members,
-                Basis = ExamRecordJson.FactBasis(group["basis"]),
-                DeclaredEarned = ExamRecordJson.FactNumber(group["earned"]),
-                DeclaredMaximum = ExamRecordJson.FactNumber(group["maximum"]),
-                ComputedEarned = anyKnown ? computedEarned : null,
-                ComputedMaximum = anyKnown && maxComplete ? computedMaximum : null,
+                Basis = basis,
+                DeclaredEarned = declaredEarned,
+                DeclaredMaximum = declaredMaximum,
+                ComputedEarned = computedEarned,
+                ComputedMaximum = computedMaximum,
                 MemberPositions = memberPositions.Distinct(StringComparer.Ordinal).ToList(),
             });
         }
