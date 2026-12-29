@@ -7,6 +7,16 @@ namespace Emenda.Service.Tests;
 
 public sealed class ReconciliationScopeTests
 {
+    [Fact]
+    public void PinIsOptionalAndCoversBothEndpointAndBucket()
+    {
+        var options = new OssOptions { InternalEndpoint = "http://localhost:8333", BucketName = "images" };
+        Assert.False(StorageCutover.CheckDestination(options, null));
+        Assert.True(StorageCutover.CheckDestination(options, "http://localhost:8333/images"));
+        foreach (var other in new[] { "", "http://localhost:8333/other", "https://localhost:8333/images" })
+            Assert.Throws<InvalidOperationException>(() => StorageCutover.CheckDestination(options, other));
+    }
+
     [Theory]
     [InlineData("uploads/staging/")]
     [InlineData("emenda/worksheet-archives/")]
@@ -37,6 +47,66 @@ public sealed class ReconciliationScopeTests
 
 public sealed class ImageReconciliationPostgresTests
 {
+    [Fact]
+    public async Task CutoverChecksScopeAndPendingWorkWithoutChangingReceipts()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var files = new Store();
+        files.Add(await ReceiptAsync(database));
+        await Pass(database, files);
+        await StorageCutover.ValidateAsync(db, files.Scope, null, true);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StorageCutover.ValidateAsync(db, "other", null, false));
+        await db.Database.ExecuteSqlRawAsync("UPDATE image_reconciliation SET status='preserved'");
+        await StorageCutover.ValidateAsync(db, "other", null, true);
+        await db.Database.ExecuteSqlRawAsync("INSERT INTO image_variant_task (path, attempts, next_attempt) VALUES ('test',0,now())");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StorageCutover.ValidateAsync(db, files.Scope, null, true));
+        await StorageCutover.ValidateAsync(db, files.Scope, null, false);
+        Assert.Equal("fixture", await db.Database.SqlQueryRaw<string>("SELECT scope AS \"Value\" FROM image_reconciliation").SingleAsync());
+    }
+
+    [Fact]
+    public async Task MissingOrDifferentLegacyStoreBlocksActivation()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO managed_legacy_image(path,store,sha256,media_type,item_count)
+                VALUES ('legacy','source','hash','image/png',1)
+            """);
+        await StorageCutover.ValidateAsync(db, "main", "source", false);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StorageCutover.ValidateAsync(db, "main", null, false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StorageCutover.ValidateAsync(db, "main", "other", false));
+    }
+
+    [Fact]
+    public async Task StorageCommandChecksCurrentSchemaUsingReadOnlyAccessWhilePaused()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings__Emenda"] = database.Connection + ";Options=-c default_transaction_read_only=on",
+            ["Oss__MaintenanceMode"] = "true",
+            ["Oss__ExpectedImageStore"] = "http://127.0.0.1:19001/emenda-host-tests"
+        };
+        var check = await HostProcess.RunHostAsync(["--check-storage"], settings);
+        Assert.True(check.ExitCode == 0, check.Output);
+        Assert.Contains("Emenda storage references and image queues checked", check.Output);
+    }
+
+    [Theory]
+    [InlineData("--check-storage", "--upgrade-known-db")]
+    [InlineData("recover-worksheets", "apply")]
+    [InlineData("orient-extraction", "invalid")]
+    public async Task StorageCommandNeverFallsThroughToWrites(string command, string argument)
+    {
+        var result = await HostProcess.RunHostAsync([command, argument],
+            new Dictionary<string, string?> { ["Oss__MaintenanceMode"] = "true" });
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(command == "--check-storage" ? "Usage:" : "Maintenance mode blocks", result.Output);
+        Assert.DoesNotContain("DatabaseConnectionSource", result.Output);
+    }
+
     private sealed class Store : IExtractionInventory
     {
         public string Scope => "fixture";

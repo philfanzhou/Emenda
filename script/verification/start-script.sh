@@ -21,7 +21,7 @@ export -f docker
 deploy() {
     : > "$log"
     (
-        unset "${!EMENDA_@}" "${!OSS_@}" fail previous_id
+        unset Oss__MaintenanceMode Oss__ExpectedImageStore "${!EMENDA_@}" "${!OSS_@}" fail previous_id
         export EMENDA_DB_CONNECTION=fixture EMENDA_API_KEY=fixture OSS_INTERNAL_ENDPOINT=http://s3:8333
         export OSS_ACCESS_KEY=fixture OSS_SECRET_KEY=fixture OSS_PUBLIC_BASE_URL=https://example.invalid
         if (( $# )); then export "$@"; fi
@@ -71,6 +71,10 @@ grep -q '^create .*Emenda__Admin__Oidc__RedirectUri=http://console.local:5007/ad
 deploy previous_id= EMENDA_LOG_MAX_SIZE=99m EMENDA_LOG_MAX_FILE=8
 grep -q '^create .*--log-opt max-size=20m --log-opt max-file=3 ' "$log"
 grep -q '^create .*Oss__InternalEndpoint=http://s3:8333 ' "$log"
+if grep -Eq 'Oss__(MaintenanceMode|ExpectedImageStore)=' "$log"; then exit 1; fi
+deploy previous_id= Oss__MaintenanceMode=true Oss__ExpectedImageStore=http://s3:8333/emenda
+grep -q '^run .*Oss__MaintenanceMode=true .*Oss__ExpectedImageStore=http://s3:8333/emenda ' "$log"
+grep -q '^create .*Oss__MaintenanceMode=true .*Oss__ExpectedImageStore=http://s3:8333/emenda ' "$log"
 deploy previous_id= OSS_INTERNAL_ENDPOINT=https://s3:443 OSS_INTERNAL_SECURE=false
 grep -q '^run .*Oss__InternalEndpoint=https://s3:443 ' "$log"
 grep -q '^create .*Oss__InternalEndpoint=https://s3:443 ' "$log"

@@ -157,6 +157,13 @@ ports=(-p "$PORT:5007")
 read -ra extra_ports <<< "${EMENDA_EXTRA_HTTP_PORTS:-}"
 for port in "${extra_ports[@]}"; do ports+=(-p "$port:5007"); done
 
+if [[ -v Oss__MaintenanceMode ]]; then
+    optional+=(-e Oss__MaintenanceMode="$Oss__MaintenanceMode")
+fi
+if [[ -v Oss__ExpectedImageStore ]]; then
+    optional+=(-e Oss__ExpectedImageStore="$Oss__ExpectedImageStore")
+fi
+
 runtime=(
   -v "$DATA_MOUNT"
   -e TZ="${TZ:-Asia/Shanghai}"
