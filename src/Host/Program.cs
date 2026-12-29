@@ -10,6 +10,7 @@ using Emenda.Database.Repositories;
 using Emenda.Domain.Repositories;
 using Emenda.Domain.Services;
 using Emenda.Host.Services.Layout;
+using Emenda.Host.Services.Images;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Health;
 using Emenda.Host;
@@ -22,6 +23,9 @@ using Emenda.Service;
 // A malformed preflight command must never fall through to a schema upgrade or normal startup.
 if (args.Any(arg => arg.StartsWith("--check-config", StringComparison.OrdinalIgnoreCase)) && args is not ["--check-config"])
     throw new ArgumentException("Usage: dotnet Emenda.Host.dll --check-config");
+
+if (args.Any(arg => arg.StartsWith("--check-storage", StringComparison.OrdinalIgnoreCase)) && args is not ["--check-storage"])
+    throw new ArgumentException("Usage: dotnet Emenda.Host.dll --check-storage");
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -36,6 +40,39 @@ builder.Host.UseSerilog((_, _, logger) => logger
     .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", Serilog.Events.LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .WriteTo.Console());
+
+// Kestrel has one HTTP/1 listener; URLS and Endpoints:Http are not listener authorities.
+const string httpPortKey = "Mistake:Http:Port";
+var configuredHttpPort = builder.Configuration[httpPortKey];
+var httpPort = configuredHttpPort is null ? 5007 :
+    int.TryParse(configuredHttpPort, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedHttpPort) &&
+    parsedHttpPort is >= 1 and <= 65535
+        ? parsedHttpPort
+        : throw new InvalidOperationException($"{httpPortKey} must be an integer from 1 to 65535.");
+
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.ListenAnyIP(httpPort, listenOptions =>
+    {
+        listenOptions.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1;
+    });
+});
+
+// Start only the HTTP listener. No migrations, background jobs or application routes.
+if (builder.Configuration.GetValue<bool>("Oss:MaintenanceMode") && args is not (["--check-config"] or ["--check-storage"]))
+{
+    if (args.Contains("--upgrade-empty-db") || args.Contains("--upgrade-known-db")
+        || args.FirstOrDefault() is "recover-worksheets" or "orient-extraction")
+        throw new InvalidOperationException("Maintenance mode blocks database and image commands.");
+    var paused = builder.Build();
+    paused.Run(context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return Task.CompletedTask;
+    });
+    paused.Run();
+    return;
+}
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
 var gatewayOnly = builder.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
@@ -63,23 +100,6 @@ if (gatewayOnly)
 // configuration leaves the public API running and the console answers 503.
 builder.Services.AddEmendaAdminConsole(builder.Configuration);
 AdminStudentDirectory.Register(builder.Services);
-
-// Kestrel has one HTTP/1 listener; URLS and Endpoints:Http are not listener authorities.
-const string httpPortKey = "Mistake:Http:Port";
-var configuredHttpPort = builder.Configuration[httpPortKey];
-var httpPort = configuredHttpPort is null ? 5007 :
-    int.TryParse(configuredHttpPort, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedHttpPort) &&
-    parsedHttpPort is >= 1 and <= 65535
-        ? parsedHttpPort
-        : throw new InvalidOperationException($"{httpPortKey} must be an integer from 1 to 65535.");
-
-builder.WebHost.ConfigureKestrel(options =>
-{
-    options.ListenAnyIP(httpPort, listenOptions =>
-    {
-        listenOptions.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1;
-    });
-});
 
 // Only the explicit product connection is used; the database must be a
 // dedicated Emenda database.
@@ -110,6 +130,7 @@ if (emptyCommand || knownCommand)
 }
 var ossConfig = new OssOptions();
 builder.Configuration.GetSection("Oss").Bind(ossConfig);
+var storagePinned = StorageCutover.CheckDestination(ossConfig, builder.Configuration["Oss:ExpectedImageStore"]);
 
 builder.Services.AddDbContext<MistakeDbContext>(options =>
 {
@@ -232,6 +253,14 @@ if (args is ["--check-config"])
     return;
 }
 
+if (args is ["--check-storage"])
+{
+    using var check = app.Services.CreateScope();
+    await StorageCutover.ValidateAsync(check.ServiceProvider, checkQueues: true);
+    Console.WriteLine("Emenda storage references and image queues checked. Verify object contents separately.");
+    return;
+}
+
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();
@@ -239,6 +268,7 @@ using (var scope = app.Services.CreateScope())
     {
         var loggerFactory = scope.ServiceProvider.GetRequiredService<ILoggerFactory>();
         await DatabaseInitializer.InitializeAsync(dbContext, loggerFactory);
+        if (storagePinned) await StorageCutover.ValidateAsync(scope.ServiceProvider, checkQueues: false);
         await DynamicCallerStore.InitializeAsync(callerStore, connectionString, configuredNames, checkOnly: false);
     }
     else

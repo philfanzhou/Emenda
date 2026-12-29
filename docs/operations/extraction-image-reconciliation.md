@@ -69,3 +69,37 @@ create. Verify length and SHA-256 on readback. Reconcile any business reference 
 to audit mode. Restore custom metadata from the operator's bucket backup if required.
 The service never automatically expires recovery bytes. Restrict database and backup access and
 include them in the operator's capacity, retention and privacy reviews.
+
+## Changing the image store
+
+These settings are optional. Existing deployments keep their current bucket, legacy image
+configuration and reconciliation mode. Setting reconciliation to `Off` alone does not stop
+relocation, retirement, extraction, thumbnail or other writers.
+
+1. Keep the source active while draining work. Run `dotnet Emenda.Host.dll --check-storage`
+   with the current settings and a current schema. The command opens the database for read-only
+   queries without running migrations or starting workers. It refuses mismatched active
+   reconciliation scopes, missing or mismatched managed legacy stores, unfinished image
+   locations, queued variants, pending non-legacy extraction objects and scheduled legacy work.
+   Use the normal workers to drain pending tasks. Review outstanding records at the source.
+2. Drain incoming traffic and restart **all** replicas with `Oss__MaintenanceMode=true`
+   (default false). The process returns HTTP 503 including readiness. Application routes,
+   migrations and workers are absent. Explicit upgrade and repair commands are blocked.
+   Repeat the check after fencing external writers. Make a consistent database and object backup.
+3. Copy and verify the full inventory independently. Preserve logical handles, physical keys,
+   metadata, private originals and the separate `Oss:LegacyImageBucket` if present. Do not
+   relabel old reconciliation records or apply source deletion decisions to target objects.
+   Resolve open observations on the source before enabling the target. Historical completed
+   receipts stay associated with the original store.
+4. Set the proposed endpoint and bucket. Optionally pin `Oss__ExpectedImageStore` to the
+   internal origin followed by a slash and bucket, e.g. `https://storage.example.org/images`.
+   Match host spelling and explicit port. Repeat `--check-storage` against this configuration.
+   The pin also checks the destination on startup and `--check-config`. Pinned normal startup
+   checks database scopes before launching workers, while allowing matching queues to resume.
+   Offline `--check-config` does not validate database image references.
+5. After verification clear maintenance mode, restart and test original, variant and protected
+   reads plus new uploads. Begin in Audit mode. For rollback fence all writers again, reconcile
+   post-cutover writes and restore the source configuration including its pin before reopening.
+
+This preflight checks database dependencies only. It does not list or copy objects, test storage
+permissions, prove content equality, stop other replicas or revoke previously issued URLs.
