@@ -33,16 +33,16 @@ public sealed class RetiredSourceSchemaPostgresTests
         var result = await DatabaseInitializer.UpgradeToTargetAsync(db);
 
         Assert.Equal(18, result.FromVersion);
-        Assert.Equal(50, result.ToVersion);
+        Assert.Equal(51, result.ToVersion);
         Assert.Equal("retained cause", (await db.MistakeItems.AsNoTracking().SingleAsync()).RootCause);
         Assert.Equal(1, await Scalar<long>(database, "SELECT count(*) FROM process_log"));
         Assert.False(await Scalar<bool>(database, "SELECT to_regclass('public.mistake_analysis') IS NOT NULL"));
         foreach (var table in RetiredTables)
             Assert.False(await Scalar<bool>(database, $"SELECT to_regclass('public.{table}') IS NOT NULL"), table);
-        Assert.Equal("guard_extraction_deletion_receipt,guard_extraction_object_reference,guard_extraction_retention,guard_extraction_revision,guard_legacy_archive,guard_managed_legacy_image",
+        Assert.Equal("clear_material_overlay,guard_extraction_deletion_receipt,guard_extraction_object_reference,guard_extraction_retention,guard_extraction_revision,guard_legacy_archive,guard_managed_legacy_image",
             await Scalar<string>(database, "SELECT string_agg(proname, ',' ORDER BY proname) FROM pg_proc WHERE pronamespace='public'::regnamespace"));
         // The extraction and managed legacy reference guards survive the upgrade.
-        Assert.Equal("trg_extraction_item_reference,trg_managed_legacy_image", await Scalar<string>(database, """
+        Assert.Equal("clear_mistake_overlay,trg_extraction_item_reference,trg_managed_legacy_image", await Scalar<string>(database, """
             SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
             WHERE NOT t.tgisinternal AND c.relname IN ('mistake_item','mistake_practice','process_log','reanalyze_job')
             """));

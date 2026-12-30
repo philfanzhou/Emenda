@@ -74,6 +74,7 @@ internal static class SourceIntakeCatalog
             bodies.Add("guard_extraction_deletion_receipt", ExtractionDeletionSchema.ReceiptGuard);
         }
         if (schema.UnifiedSourceTrigger) bodies.Add("derive_mistake_item_source", UnifiedMistakeSchema.Body);
+        if (schema.Number >= 51) bodies.Add("clear_material_overlay", MaterialAnnotations.Clear);
         if (schema.Number >= 32) bodies.Add("guard_managed_legacy_image", ManagedLegacyImageSchema.Guard);
         var found = new HashSet<string>(StringComparer.Ordinal);
         while (await reader.ReadAsync(ct))
@@ -139,6 +140,10 @@ internal static class SourceIntakeCatalog
             expected.UnionWith(ExtractionDeletionSchema.Triggers);
         }
         if (schema.UnifiedSourceTrigger) expected.Add(UnifiedMistakeSchema.Trigger);
+        if (schema.Number >= 51) expected.UnionWith([
+            "mistake_item|clear_mistake_overlay|9|clear_material_overlay|False|False",
+            "student_worksheet|clear_worksheet_overlay|9|clear_material_overlay|False|False"
+        ]);
         if (schema.Number >= 32) expected.Add("mistake_item|trg_managed_legacy_image|29|guard_managed_legacy_image|False|False");
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 0;

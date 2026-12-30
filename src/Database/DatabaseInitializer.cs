@@ -71,6 +71,7 @@ public static partial class DatabaseInitializer
         ExamOperations.MigrationId,
         ExamExports.MigrationId,
         PaperRecordRevisions.MigrationId,
+        MaterialAnnotations.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -443,6 +444,7 @@ public static partial class DatabaseInitializer
         if (version >= 47) expectedTables.Add("image_reconciliation");
         if (version >= 49) expectedTables.Add("exam_export");
         if (version >= 50) expectedTables.Add("paper_record_revision");
+        if (version >= 51) expectedTables.Add("student_material_annotation");
         if (version >= 48) expectedTables.UnionWith(["exam_operation", "exam_operation_part"]);
         if (version >= 46) expectedTables.Add("exam_publication");
         if (version >= 42) expectedTables.UnionWith(["archive_page_use", "archive_page_cursor"]);
@@ -489,6 +491,7 @@ public static partial class DatabaseInitializer
         if (version >= 47) expectedColumns.UnionWith(ImageReconciliation.Columns);
         if (version >= 49) expectedColumns.UnionWith(ExamExports.Columns);
         if (version >= 50) expectedColumns.UnionWith(PaperRecordRevisions.Columns);
+        if (version >= 51) expectedColumns.UnionWith(MaterialAnnotations.Columns);
         if (version >= 48) expectedColumns.UnionWith(ExamOperations.Columns);
         if (version >= 46) expectedColumns.UnionWith(ExamPublications.Columns);
         if (version >= 44) expectedColumns.UnionWith([
@@ -621,6 +624,7 @@ public static partial class DatabaseInitializer
             "exam_export_exam_idx|exam_export|student_id,exam_id|N",
             "exam_export_expiry_idx|exam_export|expires_at|N"]);
         if (version >= 50) expectedIndexes.UnionWith(PaperRecordRevisions.Indexes);
+        if (version >= 51) expectedIndexes.UnionWith(MaterialAnnotations.Indexes);
         if (version >= 48) expectedIndexes.UnionWith([
             "exam_operation_pkey|exam_operation|caller,request_id|U",
             "exam_operation_expiry_idx|exam_operation|expires_at|N",
@@ -704,6 +708,7 @@ public static partial class DatabaseInitializer
             "exam_export_pkey|p|id|-|-|-|V",
             "exam_export_exam_fk|f|student_id,exam_id|student_exam|student_id,id|c|V"]);
         if (version >= 50) expectedConstraints.UnionWith(PaperRecordRevisions.Constraints);
+        if (version >= 51) expectedConstraints.UnionWith(MaterialAnnotations.Constraints);
         if (version >= 48) expectedConstraints.UnionWith([
             "exam_operation_pkey|p|caller,request_id|-|-|-|V",
             "exam_operation_part_pkey|p|caller,request_id,part_no|-|-|-|V",

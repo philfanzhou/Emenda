@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -106,6 +107,13 @@ public sealed class MistakeHttpContractTests
                 continue;
             }
             // The Homework projection has its own product-caller contract, independent of v15.
+            if (path == "/api/repractice/review/{operation}")
+            {
+                other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().Equal("POST");
+                using var denied = await client.PostAsJsonAsync("/api/repractice/review/context", new { });
+                denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+                continue;
+            }
             if (path == "/api/repractice/sources")
             {
                 other.Metadata.GetMetadata<IEndpointNameMetadata>()!.EndpointName.Should().Be("HomeworkRepracticeSourcesV1");
