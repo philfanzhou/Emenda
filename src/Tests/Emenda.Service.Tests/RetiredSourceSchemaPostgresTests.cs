@@ -39,10 +39,10 @@ public sealed class RetiredSourceSchemaPostgresTests
         Assert.False(await Scalar<bool>(database, "SELECT to_regclass('public.mistake_analysis') IS NOT NULL"));
         foreach (var table in RetiredTables)
             Assert.False(await Scalar<bool>(database, $"SELECT to_regclass('public.{table}') IS NOT NULL"), table);
-        Assert.Equal("clear_material_overlay,guard_extraction_deletion_receipt,guard_extraction_object_reference,guard_extraction_retention,guard_extraction_revision,guard_legacy_archive,guard_managed_legacy_image",
+        Assert.Equal("clear_material_overlay,guard_extraction_deletion_receipt,guard_extraction_object_reference,guard_extraction_retention,guard_extraction_revision,guard_legacy_archive,guard_managed_legacy_image,ruoyu_signal",
             await Scalar<string>(database, "SELECT string_agg(proname, ',' ORDER BY proname) FROM pg_proc WHERE pronamespace='public'::regnamespace"));
         // The extraction and managed legacy reference guards survive the upgrade.
-        Assert.Equal("clear_mistake_overlay,trg_extraction_item_reference,trg_managed_legacy_image", await Scalar<string>(database, """
+        Assert.Equal("clear_mistake_overlay,trg_extraction_item_reference,trg_managed_legacy_image,trg_review_signal", await Scalar<string>(database, """
             SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
             WHERE NOT t.tgisinternal AND c.relname IN ('mistake_item','mistake_practice','process_log','reanalyze_job')
             """));
