@@ -237,7 +237,8 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("sourceHash", out var hash) && hash.ValueKind == JsonValueKind.String &&
         hash.GetString() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigit) &&
         doc.TryGetProperty("reviewEvidence", out var evidence) && evidence.ValueKind == JsonValueKind.Array &&
-        meta.TryGetProperty("skillVersion", out var version) && version.ValueEquals("2.1.0") &&
+        meta.TryGetProperty("skillVersion", out var version) && version.ValueKind == JsonValueKind.String &&
+        version.GetString() is "2.1.0" or "2.2.0" &&
         meta.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.Object &&
         src.TryGetProperty("kind", out var k) && k.ValueEquals(kind) && src.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String && i.TryGetGuid(out var sourceId) && sourceId == id &&
         src.TryGetProperty("position", out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var page) && page == position &&
