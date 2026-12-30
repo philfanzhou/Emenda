@@ -118,7 +118,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             SELECT score::int AS "Value" FROM student_exam WHERE id={emptyExam}
             """));
         var unchanged = await DatabaseInitializer.UpgradeToTargetAsync(db);
-        Assert.Equal(50, unchanged.ToVersion);
+        Assert.Equal(51, unchanged.ToVersion);
         Assert.False(unchanged.Upgraded);
 
         // The only row identity is the scope and revision columns.
@@ -327,7 +327,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             var before = await PublishedAsync(db, seeded);
             var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(db);
             Assert.Equal(49, upgrade.FromVersion);
-            Assert.Equal(50, upgrade.ToVersion);
+            Assert.Equal(51, upgrade.ToVersion);
             Assert.True(upgrade.Upgraded);
             Assert.Equal(before, await PublishedAsync(db, seeded));
             Assert.Equal(0, await TotalRevisionCountAsync(db));
@@ -335,7 +335,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 SELECT COALESCE(to_regclass('public.paper_record_revision')::text,'') AS "Value"
                 """));
             var repeated = await DatabaseInitializer.UpgradeToTargetAsync(db);
-            Assert.Equal(50, repeated.ToVersion);
+            Assert.Equal(51, repeated.ToVersion);
             Assert.False(repeated.Upgraded);
 
             await WriteAsync(db, Student, seeded.Exam, Guid.NewGuid(),
@@ -344,7 +344,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 1), PaperRecordDocuments.CreatedAt(1), Teacher);
             Assert.Equal(2, await RevisionCountAsync(db, Student, seeded.Exam));
 
-            // Safe rollback refuses while private revisions exist and changes nothing.
+            // Empty overlay storage rolls back first. Schema 50 then protects private revisions.
             var blocked = await Assert.ThrowsAnyAsync<Exception>(() => db.GetService<IMigrator>().MigrateAsync(Schema49));
             Assert.Contains("Retain private paper revisions during recovery", blocked.ToString());
             Assert.Equal(2, await RevisionCountAsync(db, Student, seeded.Exam));
@@ -360,7 +360,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             await db.GetService<IMigrator>().MigrateAsync(Schema49);
             var seeded = await SeedPublishedArchiveAsync(db);
             var before = await PublishedAsync(db, seeded);
-            Assert.Equal(50, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+            Assert.Equal(51, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
             Assert.Equal(0, await TotalRevisionCountAsync(db));
 
             // An empty table rolls back cleanly; scores, mistake references and published reports survive.
@@ -370,7 +370,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 """));
             Assert.Equal(before, await PublishedAsync(db, seeded));
             var reapplied = await DatabaseInitializer.UpgradeToTargetAsync(db);
-            Assert.Equal(50, reapplied.ToVersion);
+            Assert.Equal(51, reapplied.ToVersion);
             Assert.True(reapplied.Upgraded);
             Assert.Equal(0, await TotalRevisionCountAsync(db));
         }

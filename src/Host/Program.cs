@@ -189,6 +189,7 @@ builder.Services.AddHttpClient(MistakeReadinessProbe.HttpClientName)
 builder.Services.AddScoped<MistakeReadinessProbe>();
 
 
+builder.Services.AddScoped<MaterialReview>();
 var app = builder.Build();
 
 app.Logger.LogInformation("Mistake Service starting");
@@ -343,6 +344,8 @@ app.MapMistakeHttpEndpoints();
 app.MapAdminConsole();
 app.MapExtractionEndpoints();
 app.MapMistakeImageEndpoints();
+app.MapPost("/api/repractice/review/{operation}", MaterialReview.InvokeAsync)
+    .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(32 * 1024 * 1024));
 app.MapPost("/api/repractice/sources", RepracticeSources.ReadAsync).WithName("HomeworkRepracticeSourcesV1");
 app.MapMistakeContractEndpoints();
 // Health endpoints (IKJFIX): anonymous, outside the /api group.

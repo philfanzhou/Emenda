@@ -98,6 +98,8 @@ A signed collection caller can read `exams/{id}/annotations/summary` and `exams/
 
 ### Private paper record revisions (schema v50)
 
+Schema 51 adds private worksheet and confirmed mistake overlays for the Ruoyu review workflow. See [migration and access requirements](docs/database/migrations.md#schema-51--material-annotations). Original exam pages keep their existing annotation store.
+
 Schema 50 adds `paper_record_revision`, the only table that stores formatVersion 1 private exam record snapshots. Each row is one complete, independently readable snapshot scoped to an archived exam by `(student_id, exam_id)` with a cascading foreign key to `student_exam`, and identified by a monotonic `revision` starting at 1. The request key and its SHA-256 digest, the format version, the service-supplied actor and the creation time are columns outside the `jsonb` body; activity context, position lineage and fact provenance stay inside the body per [the private exam record specification](docs/design/ExamRecords.md). A revision is never updated or deleted individually: a correction is a new revision. Deleting the archived exam deletes every revision and leaves no detached copy, while removing a mistake link, a catalog link or a source page leaves revisions untouched. There is no GIN index and no per-question table. See [storage and sizing](docs/database/paper-record-revision.md) and [migration history](docs/database/migrations.md).
 
 ### Worksheet collection and archival (schema v35)
