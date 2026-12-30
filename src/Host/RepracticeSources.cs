@@ -44,9 +44,16 @@ internal static class RepracticeSources
         catch (System.Text.Json.JsonException) { return null; }
     }
 
-    internal static Task<List<Source>> PageAsync(MistakeDbContext db, Query input, CancellationToken ct)
+    internal static async Task<List<Source>> PageAsync(MistakeDbContext db, Query input, CancellationToken ct)
     {
-        var rows = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == input.StudentId &&
+        // Suspend only disputed sources, retaining other originals for the same question.
+        var disputed = !db.Database.IsRelational() ? Array.Empty<Guid>() : await db.Database.SqlQuery<Guid>($"""
+            SELECT DISTINCT source_id AS "Value" FROM review_task
+            WHERE owner={db.CallerScope} AND student_id={input.StudentId} AND kind='mistake'
+              AND state IN ('pending','processing','retrying','waiting_evidence')
+              AND payload->>'category' IN ('misjudged','other','answer','wrongCrop','merged')
+            """).ToArrayAsync(ct);
+        var rows = db.MistakeItems.AsNoTracking().Where(m => !disputed.Contains(m.Id) && m.StudentId == input.StudentId &&
             input.Subjects.Contains(m.Subject) && m.ReviewStatus == (int)ReviewStatus.Confirmed);
         if (input.ExamId is Guid exam) rows = rows.Where(m => m.SourceExamId == exam);
         if (input.After is Guid after) rows = rows.Where(m => m.Id.CompareTo(after) > 0);
@@ -56,7 +63,7 @@ internal static class RepracticeSources
             var keys = ids.SelectMany(x => new[] { Guid.Parse(x).ToString("D"), Guid.Parse(x).ToString("N") }).ToArray();
             rows = rows.Where(m => m.QuestionId != null && keys.Contains(m.QuestionId.ToLower()));
         }
-        return rows.OrderBy(m => m.Id).Take(201)
+        return await rows.OrderBy(m => m.Id).Take(201)
             .Select(m => new Source(m.Id, m.StudentId, m.Subject, m.Grade, m.QuestionId,
                 m.ReviewedAt ?? m.CreatedAt, m.UpdatedAt ?? m.CreatedAt, history ? m.RootCause : null,
                 m.SourceExamId, history ? null : Preview(m.Content)))

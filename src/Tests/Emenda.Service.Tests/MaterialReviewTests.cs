@@ -17,7 +17,7 @@ public sealed class MaterialReviewTests
             JsonSerializer.SerializeToElement(new
             {
                 version = 1, marks = Array.Empty<object>(), reviewEvidence = Array.Empty<object>(),
-                reviewMeta = new { skillVersion = "2.0.0", sourceHash = new string('F', 64),
+                reviewMeta = new { skillVersion = "2.1.0", sourceHash = new string('F', 64),
                     source = new { kind, id, position = 1 }, coverage = new { status, gaps } }
             });
         Assert.True(MaterialReview.Valid(Page([]), kind, id, 1));

@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using ReviewWork;
+using Emenda.Host.Services.Reports;
 using System.Text.Json;
 using Emenda.Common.Oss;
 using Emenda.Database;
@@ -14,11 +16,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Emenda.Host;
 
 // Private, fixed product route. The review engine never receives an arbitrary storage path.
-internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extraction,
+internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublicationService publications, IConfiguration settings, MistakeDbContext db, ExtractionService extraction,
     IOssService oss, ManagedLegacyImageStore managed, ILoggerFactory logs)
 {
     internal sealed record Input(Guid Student, Guid Actor, int[] Subjects, string Kind, Guid Id,
-        int Position = 0, Change[]? Changes = null, string? Revision = null, int Offset = 0);
+        int Position = 0, Change[]? Changes = null, string? Revision = null, int Offset = 0, Guid Grant = default, Ticket? Work = null, bool PendingOnly = false);
     internal sealed record Change(int Position, Guid? EditToken, JsonElement Document);
     private sealed record Sheet(Guid Id, int? Subject, string Title, Guid[] Pages, DateTimeOffset? Submitted, Guid? Score);
     private sealed record Stored(int Position, string Key, Guid EditToken, string Document);
@@ -39,9 +41,11 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
             return Results.Unauthorized();
         if (input.Student == Guid.Empty || input.Actor == Guid.Empty || input.Subjects is not { Length: > 0 and <= 9 } ||
             input.Subjects.Any(x => x is < 1 or > 9) || input.Kind is not ("exam" or "worksheet" or "mistake") ||
-            operation is not ("context" or "list" or "page" or "save") || input.Offset < 0 ||
-            operation != "list" && input.Id == Guid.Empty) return Results.BadRequest();
+            operation is not ("context" or "list" or "page" or "save" or "tasks" or "feedback" or "status" or "claim" or "renew" or "resolve" or "withdraw" or "feedback-context") || input.Offset < 0 ||
+            operation is not ("list" or "tasks") && input.Id == Guid.Empty) return Results.BadRequest();
         try { return await service.RunAsync(caller, input, operation, ct); }
+        catch (WorkConflict ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (ExamReportStore.Conflict) { return Results.Conflict(); }
         catch (ExtractionException) { return Results.Conflict(); }
         catch (JsonException) { return Results.BadRequest(); }
         catch (FormatException) { return Results.BadRequest(); }
@@ -53,10 +57,15 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
         var student = q.Student.ToString();
         var subjectIds = q.Subjects;
         var owner = "caller:" + caller;
+        var queue = new ReviewQueueStore(db, caller, student, q.Kind, q.Kind == "worksheet" ? [0] : subjectIds,
+            q.Actor, q.Grant, q.Id, q.Work ?? new());
+        if (op == "tasks") return Results.Json(await queue.List(q.Offset, ct));
+        var work = op is not ("list" or "context" or "page" or "save");
         var exam = q.Kind == "exam";
         var mistake = q.Kind == "mistake";
         var mistakes = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == student &&
-            m.ReviewStatus == (int)ReviewStatus.Confirmed && subjectIds.Contains(m.Subject));
+            (m.ReviewStatus == (int)ReviewStatus.Confirmed || work && m.ReviewStatus == 1 ||
+             (op == "status" || op == "resolve") && m.ReviewStatus == 3) && subjectIds.Contains(m.Subject));
         var sheets = exam ? db.Database.SqlQuery<Sheet>($"""
             SELECT id AS "Id", subject AS "Subject", coalesce(title,'Exam') AS "Title", pages AS "Pages",
                 exam_date::timestamp AT TIME ZONE 'Asia/Shanghai' AS "Submitted", score_token AS "Score"
@@ -68,6 +77,17 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
             """);
         if (op == "list")
         {
+            if (q.PendingOnly)
+            {
+                var marked = exam ? db.Database.SqlQuery<Guid>($"""
+                    SELECT DISTINCT exam_id AS "Value" FROM student_exam_annotation WHERE student_id={student}
+                    """) : db.Database.SqlQuery<Guid>($"""
+                    SELECT DISTINCT source_id AS "Value" FROM student_material_annotation
+                    WHERE student_id={student} AND caller={caller} AND source_kind={q.Kind}
+                    """);
+                mistakes = mistakes.Where(m => !marked.Contains(m.Id));
+                sheets = sheets.Where(m => !marked.Contains(m.Id));
+            }
             var cards = mistake ? await mistakes.OrderByDescending(m => m.CreatedAt).ThenBy(m => m.Id)
                 .Skip(q.Offset).Take(101).Select(m => new Card(m.Id, m.Subject, "Mistake", m.CreatedAt)).ToArrayAsync(ct)
                 : await sheets.OrderByDescending(s => s.Submitted).ThenBy(s => s.Id).Skip(q.Offset).Take(101)
@@ -75,7 +95,7 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
             return Results.Json(new { candidates = cards.Take(100), next = cards.Length == 101 ? q.Offset + 100 : (int?)null });
         }
 
-        await using var tx = op == "save" ? await db.Database.BeginTransactionAsync(ct) : null;
+        await using var tx = op == "save" || work ? await db.Database.BeginTransactionAsync(ct) : null;
         if (tx != null)
         {
             if (exam) await db.Database.ExecuteSqlInterpolatedAsync(
@@ -89,6 +109,8 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
         var sheet = mistake ? null : await sheets.SingleOrDefaultAsync(s => s.Id == q.Id, ct);
         if (item == null && sheet == null) return Results.NotFound();
         var count = item?.SourceRegions.Count ?? sheet!.Pages.Length;
+        if (work && mistake && item!.SourceRegions.Count == 0)
+            return Results.Conflict();
         if (count is < 1 or > 100) return Results.Conflict();
         async Task<byte[]> ImageAsync(int i)
         {
@@ -127,10 +149,26 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
         var revision = Digest(JsonSerializer.SerializeToUtf8Bytes(new { q.Student, q.Id, q.Kind, sheet, item?.UpdatedAt,
             item?.Subject, pages = pages.Select(p => new { p.Key, p.Digest, p.EditToken }) }));
         var subject = item?.Subject ?? sheet?.Subject;
+        if (work)
+        {
+            var answer = await WorkAsync(q, op, queue, revision, item, subject ?? 0, pages, caller, ct);
+            await tx!.CommitAsync(ct);
+            return answer;
+        }
         if (op == "context") return Results.Json(new Inventory(sheet?.Title ?? "Mistake", subject, pages, revision, item?.QuestionId));
         if (q.Revision != revision || q.Changes is not { Length: > 0 } changes ||
             changes.DistinctBy(c => c.Position).Count() != changes.Length) return Results.Conflict();
 
+        ReviewQueueStore.Row? task = null;
+        if (q.Work != null)
+        {
+            task = await queue.Lock(ct);
+            queue.Require(task, revision);
+            var target = ReviewQueueStore.Target(task!);
+            if (target.Page > 0 && !changes.Any(c => c.Position == target.Page) ||
+                ReviewQueueStore.Suggestion(target.Category!) || target.Category is "crop" or "wrongCrop")
+                throw new WorkConflict("Wrong feedback scope.");
+        }
         foreach (var change in changes)
         {
             var pos = change.Position;
@@ -163,6 +201,8 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
             if (!after.TryGetValue(c.Position, out var a) || a.EditToken == c.EditToken ||
                 !JsonElement.DeepEquals(c.Document, JsonSerializer.Deserialize<JsonElement>(a.Document))) return Results.Conflict();
         }
+        if (task != null)
+            await queue.Finish(task, new { decision = "corrected", reason = q.Work!.Reason, verified = true }, ct);
         await tx!.CommitAsync(ct);
         return Results.Json(new { verified = true, q.Id, pages = changes.Select(c => new { c.Position, after[c.Position].EditToken }) });
     }
@@ -172,7 +212,7 @@ internal sealed class MaterialReview(MistakeDbContext db, ExtractionService extr
         meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("sourceHash", out var hash) && hash.ValueKind == JsonValueKind.String &&
         hash.GetString() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigit) &&
         doc.TryGetProperty("reviewEvidence", out var evidence) && evidence.ValueKind == JsonValueKind.Array &&
-        meta.TryGetProperty("skillVersion", out var version) && version.ValueEquals("2.0.0") &&
+        meta.TryGetProperty("skillVersion", out var version) && version.ValueEquals("2.1.0") &&
         meta.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.Object &&
         src.TryGetProperty("kind", out var k) && k.ValueEquals(kind) && src.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.String && i.TryGetGuid(out var sourceId) && sourceId == id &&
         src.TryGetProperty("position", out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var page) && page == position &&
