@@ -29,7 +29,7 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
         var rows = await db.Database.SqlQuery<string>($"""
             SELECT jsonb_build_object('id',source_id,'taskId',id,'kind',kind,'subject',subject,'state',state,
                 'target',payload->>'category','page',payload->'page','attempts',attempts,
-                'createdAt',created_at,'available',due<=now() AND state<>'waiting_evidence')::text AS "Value"
+                'due',due,'createdAt',created_at,'available',due<=now() AND state<>'waiting_evidence')::text AS "Value"
             FROM review_task WHERE owner={owner} AND student_id={student} AND kind={kind}
                 AND subject=ANY({subjects}) AND state IN ('pending','processing','retrying','waiting_evidence')
             ORDER BY created_at,id LIMIT 51 OFFSET {offset}
@@ -52,6 +52,13 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
 
     private Guid Holder => new(System.Security.Cryptography.SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes($"{grant}/{actor}"))[..16]);
+
+    internal Task<bool> HoldsInitialAsync(CancellationToken ct) =>
+        db.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM review_task WHERE owner={owner} AND student_id={student} AND kind={kind}
+                AND source_id={id} AND subject=ANY({subjects}) AND state='processing' AND due>now()
+                AND holder={Holder} AND payload->>'category'='initial'
+            """).AnyAsync(ct);
 
     internal void Require(Row? row, string version)
     {
@@ -97,7 +104,8 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
             var payload = JsonSerializer.Serialize(ticket, Options);
             var prior = await db.Database.SqlQuery<Guid>($"""
                 SELECT t.id AS "Value" FROM review_task t WHERE owner={owner} AND student_id={student} AND kind={kind}
-                    AND source_id={id} AND version={version} AND payload={payload}::jsonb
+                    AND source_id={id} AND subject={subject}
+                    AND (({initial} AND payload->>'category'='initial') OR (version={version} AND payload={payload}::jsonb))
                     AND state IN ('pending','retrying','processing','waiting_evidence')
                     AND ({initial} OR EXISTS(SELECT 1 FROM data_feedback f WHERE f.task_id=t.id AND actor={actor}))
                 """).FirstOrDefaultAsync(ct);
@@ -125,6 +133,13 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
                     AND EXISTS(SELECT FROM data_feedback WHERE task_id={key} AND actor={actor})
                 """, ct) != 1) throw new WorkConflict("Cannot withdraw this feedback.");
             reply = new { withdrawn = true };
+        }
+        else if (operation == "claim" && Target(row).Category == "initial" && !canStart)
+        {
+            if (row.State == "processing" && row.Active || row.State is not ("pending" or "processing" or "retrying"))
+                throw new WorkConflict("Task is not available.");
+            reply = new { state = "superseded" };
+            await Finish(row, reply, ct, "superseded");
         }
         else if (operation == "claim") reply = await Claim(key, version, ct);
         else if (operation == "resolve" && row.State == "completed" && row.Holder == Holder && row.Lease == input.Lease)

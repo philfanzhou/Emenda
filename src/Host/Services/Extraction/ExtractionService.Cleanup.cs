@@ -176,7 +176,7 @@ public sealed partial class ExtractionService
                 {
                     if (job?.Status != "Staging") entry.Pending = false;
                     entry.Attempts = 0;
-                    entry.NextAttempt = now.AddMinutes(CleanupRetryDelayMinutes);
+                    entry.NextAttempt = entry.Pending ? now.AddMinutes(CleanupRetryDelayMinutes) : DateTimeOffset.MaxValue;
                     continue;
                 }
                 entry.Pending = true;

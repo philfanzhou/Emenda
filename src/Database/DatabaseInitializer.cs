@@ -73,6 +73,7 @@ public static partial class DatabaseInitializer
         PaperRecordRevisions.MigrationId,
         MaterialAnnotations.MigrationId,
         ReviewQueue.MigrationId,
+        ReviewSignals.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;

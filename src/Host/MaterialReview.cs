@@ -63,8 +63,9 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         var work = op is not ("list" or "context" or "page" or "save");
         var exam = q.Kind == "exam";
         var mistake = q.Kind == "mistake";
+        var leased = mistake && !work && op != "list" && q.Grant != Guid.Empty && await queue.HoldsInitialAsync(ct);
         var mistakes = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == student &&
-            (m.ReviewStatus == (int)ReviewStatus.Confirmed || work && m.ReviewStatus == 1 ||
+            (m.ReviewStatus == (int)ReviewStatus.Confirmed || (work || leased) && m.ReviewStatus == 1 ||
              (op == "status" || op == "resolve") && m.ReviewStatus == 3) && subjectIds.Contains(m.Subject));
         var sheets = exam ? db.Database.SqlQuery<Sheet>($"""
             SELECT id AS "Id", subject AS "Subject", coalesce(title,'Exam') AS "Title", pages AS "Pages",
@@ -169,6 +170,12 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
                 ReviewQueueStore.Suggestion(target.Category!) || target.Category is "crop" or "wrongCrop")
                 throw new WorkConflict("Wrong feedback scope.");
         }
+        if (item?.ReviewStatus == 1)
+        {
+            if (task == null || ReviewQueueStore.Target(task).Category != "initial" || changes.Length != count)
+                throw new WorkConflict("An active initial task and all images are required.");
+            ExamPilot.Require(settings, student, ExamPilot.Capability.Review);
+        }
         foreach (var change in changes)
         {
             var pos = change.Position;
@@ -200,6 +207,24 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         {
             if (!after.TryGetValue(c.Position, out var a) || a.EditToken == c.EditToken ||
                 !JsonElement.DeepEquals(c.Document, JsonSerializer.Deserialize<JsonElement>(a.Document))) return Results.Conflict();
+        }
+        if (item?.ReviewStatus == 1)
+        {
+            var evidence = changes.SelectMany(c => c.Document.GetProperty("reviewEvidence").EnumerateArray())
+                .Select(a => a.GetProperty("judgement").GetString()).ToArray();
+            if (!evidence.Contains("wrong") || evidence.Contains("unclear"))
+                throw new WorkConflict("A conclusive error is required for automatic confirmation.");
+            var record = await db.MistakeItems.SingleAsync(m => m.Id == item.Id, ct);
+            record.ReviewStatus = (int)ReviewStatus.Confirmed;
+            record.ReviewerId = q.Actor.ToString();
+            record.ReviewedAt = record.UpdatedAt = DateTimeOffset.UtcNow;
+            db.ProcessLogs.Add(new() { Id = Guid.NewGuid(), MistakeItemId = item.Id, StudentId = student,
+                Action = (int)ProcessAction.ReviewConfirmed, CreatedAt = DateTimeOffset.UtcNow,
+                Details = JsonSerializer.Serialize(new { operation = "automatic_confirmation", actor = q.Actor, task = task!.Id }) });
+            await db.SaveChangesAsync(ct);
+            var located = await ExtractionService.LocateAsync(db, record, ct);
+            if (located?.Job.Status == "Succeeded")
+                await ExtractionService.ArchiveIfReviewedAsync(db, located.Job, ct);
         }
         if (task != null)
             await queue.Finish(task, new { decision = "corrected", reason = q.Work!.Reason, verified = true }, ct);

@@ -76,7 +76,7 @@ internal sealed partial class MaterialReview
             if (work.Decision == "recrop" && target.Category is "crop" or "wrongCrop" && located != null &&
                 work.Revision == located.Job.Version)
                 return await extraction.RecropAsync(db, located, q.Actor, work, ct);
-            if (work.Decision != "reject" || target.Category != "misjudged" || string.IsNullOrWhiteSpace(work.Reason))
+            if (work.Decision != "reject" || (target.Category != "misjudged" && !(target.Category == "initial" && item.ReviewStatus == 1)) || string.IsNullOrWhiteSpace(work.Reason))
                 throw new WorkConflict("Wrong correction type.");
             ExamPilot.Require(settings, student, ExamPilot.Capability.Review);
             // A rejected item retains its picture, review history and question association.
@@ -102,7 +102,7 @@ internal sealed partial class MaterialReview
             return new { item.Id, record.ReviewStatus, verified = true };
         }
         var result = await queue.Execute(op, subject, revision, ct, Apply, context,
-            canStart: pages.All(p => p.EditToken == null) && (item == null || item.ReviewStatus == 2));
+            canStart: pages.All(p => p.EditToken == null) && (item == null || item.ReviewStatus is 1 or 2));
         return Results.Json(new { data = result, images });
     }
 

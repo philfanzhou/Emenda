@@ -240,35 +240,60 @@ public sealed partial class ExtractionService
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
+
+    internal async Task SubscribeAsync(WorkSignal wake, CancellationToken ct)
+    {
+        await using var db = Open();
+        await wake.ListenAsync(db.Database.GetConnectionString()!, ct);
+    }
+
+    internal async Task<DateTimeOffset?> NextWakeAsync(CancellationToken ct)
+    {
+        await using var db = Open();
+        var due = await db.ExtractionObjects.Where(o => !o.Legacy && o.NextAttempt < DateTimeOffset.MaxValue)
+            .MinAsync(o => (DateTimeOffset?)o.NextAttempt, ct);
+        if (options.Value.IsConfigured)
+        {
+            var lease = await db.ExtractionJobs.Where(j => j.Status == "Running").MinAsync(j => j.LeaseUntil, ct);
+            if (lease.HasValue && (!due.HasValue || lease < due)) due = lease;
+            if (await db.ExtractionJobs.AnyAsync(j => j.Status == "Queued", ct) ||
+                await ActiveCorrections(db).AnyAsync(ct) ||
+                await db.ExtractionSupplements.AnyAsync(s => s.Status == "Queued" &&
+                    db.ExtractionJobs.Any(j => j.Id == s.JobId && j.Status != "Archived"), ct))
+                return DateTimeOffset.UtcNow.AddSeconds(2);
+        }
+        return due < DateTimeOffset.UtcNow ? DateTimeOffset.UtcNow.AddSeconds(2) : due;
+    }
 }
 
 public sealed class ExtractionHostedService(IServiceProvider services, ILogger<ExtractionHostedService> logger) : BackgroundService
 {
-    /// <summary>The seconds the worker waits between polling iterations.</summary>
-    private const int IterationDelaySeconds = 1;
-
-    /// <summary>The seconds the worker waits before another iteration after an unexpected error.</summary>
-    private const int ErrorRetryDelaySeconds = 5;
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await using var wake = new WorkSignal();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                using var scope = services.CreateScope();
-                var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
-                await service.RunQueuedAsync(stoppingToken);
-                await service.RunQueuedSupplementOrientationAsync(stoppingToken);
-                await service.RunQueuedReanalysisAsync(stoppingToken);
-                await service.RunCleanupAsync(stoppingToken);
-                await Task.Delay(TimeSpan.FromSeconds(IterationDelaySeconds), stoppingToken);
+                DateTimeOffset? due;
+                await using (var scope = services.CreateAsyncScope())
+                {
+                    var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+                    await service.SubscribeAsync(wake, stoppingToken);
+                    await service.RunQueuedAsync(stoppingToken);
+                    await service.RunQueuedSupplementOrientationAsync(stoppingToken);
+                    await service.RunQueuedReanalysisAsync(stoppingToken);
+                    await service.RunCleanupAsync(stoppingToken);
+                    due = await service.NextWakeAsync(stoppingToken);
+                }
+                await wake.WaitAsync(due, stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception error)
             {
-                logger.LogError(error, "Extraction worker iteration failed");
-                await Task.Delay(TimeSpan.FromSeconds(ErrorRetryDelaySeconds), stoppingToken);
+                logger.LogError(error, "Extraction worker disconnected");
+                await wake.DisposeAsync();
+                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
             }
         }
     }

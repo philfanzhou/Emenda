@@ -45,7 +45,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(24, upgraded.FromVersion);
-        Assert.Equal(52, upgraded.ToVersion);
+        Assert.Equal(53, upgraded.ToVersion);
         var retained = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == school);
         Assert.Null(retained.QuestionId);
         Assert.Equal(extractionQuestionId, JsonSerializer.Deserialize<JsonElement>(retained.SourceDetail!).GetProperty("questionId").GetGuid());

@@ -74,6 +74,7 @@ internal static class SourceIntakeCatalog
             bodies.Add("guard_extraction_deletion_receipt", ExtractionDeletionSchema.ReceiptGuard);
         }
         if (schema.UnifiedSourceTrigger) bodies.Add("derive_mistake_item_source", UnifiedMistakeSchema.Body);
+        if (schema.Number >= 53) bodies.Add("ruoyu_signal", ReviewSignals.Body);
         if (schema.Number >= 51) bodies.Add("clear_material_overlay", MaterialAnnotations.Clear);
         if (schema.Number >= 32) bodies.Add("guard_managed_legacy_image", ManagedLegacyImageSchema.Guard);
         var found = new HashSet<string>(StringComparer.Ordinal);
@@ -109,6 +110,7 @@ internal static class SourceIntakeCatalog
     internal static async Task<string?> VerifyTriggersAsync(DbConnection connection, SchemaVersion schema, CancellationToken ct)
     {
         var expected = new HashSet<string>(StringComparer.Ordinal);
+        if (schema.Number >= 53) expected.UnionWith(ReviewSignals.Triggers);
         if (schema.ManagedIntake) expected.UnionWith([
             "source_intake|trg_source_intake|31|guard_source_intake|False|False",
             "mistake_item|trg_managed_item|31|guard_managed_item|False|False",

@@ -12,6 +12,36 @@ namespace Emenda.Service.Tests;
 public sealed class ExtractionSchemaPostgresTests
 {
     [Fact]
+    public async Task CommittedPicturesQueueOnceAndRollbackHasNoSideEffects()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var id = Guid.NewGuid();
+        await using var listener = new NpgsqlConnection(db.Database.GetConnectionString());
+        await listener.OpenAsync();
+        await using var cmd = new NpgsqlCommand("LISTEN ruoyu_review", listener);
+        await cmd.ExecuteNonQueryAsync();
+        async Task Write()
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,created_at,source_kind,content)
+                VALUES ({id},'existing',1,7,'source',jsonb_build_array(jsonb_build_object('index',0)),1,now(),'legacy',jsonb_build_object('version',1,'images','[]'::jsonb))
+                """);
+        }
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await Write();
+            await tx.RollbackAsync();
+        }
+        (await listener.WaitAsync(150)).Should().BeFalse();
+        await Write();
+        (await listener.WaitAsync(3000)).Should().BeTrue();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET updated_at=now() WHERE id={id}");
+        (await db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM review_task WHERE source_id={id} AND state='pending'")
+            .SingleAsync()).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Version15Upgrade_PreservesRows_AndVerifiesExactTargetAsync()
     {
         await using var database = await PostgresTestDatabase.CreateAsync(initialize: false);
@@ -21,7 +51,7 @@ public sealed class ExtractionSchemaPostgresTests
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,created_at) VALUES ({itemId},'existing',1,7,'source','[]'::jsonb,1,now())");
         var result = await DatabaseInitializer.UpgradeToTargetAsync(db);
         result.FromVersion.Should().Be(15);
-        result.ToVersion.Should().Be(52);
+        result.ToVersion.Should().Be(53);
         (await db.MistakeItems.SingleAsync()).Id.Should().Be(itemId);
         (await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded.Should().BeFalse();
         (await db.Database.GetAppliedMigrationsAsync()).Should().Contain("20261116000000_AddExtractions");
@@ -46,7 +76,7 @@ public sealed class ExtractionSchemaPostgresTests
         await db.SaveChangesAsync();
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         upgraded.FromVersion.Should().Be(16);
-        upgraded.ToVersion.Should().Be(52);
+        upgraded.ToVersion.Should().Be(53);
         db.ChangeTracker.Clear();
         (await db.ExtractionJobs.SingleAsync()).SourcesJson.Should().Contain("original-digest");
         (await db.ExtractionRevisions.SingleAsync()).RequestKey.Should().Be(receipt.RequestKey);
