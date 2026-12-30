@@ -58,8 +58,16 @@ public sealed partial class ExtractionService
         var state = job.Status;
         await PublishRevisionAsync(db, job, next, prior, key, Payload.HashJson(question), actor.ToString(),
             input.Reason!, "feedback", ct, geometryOnly: true, retainedQuestions: other);
+        // Archived items are read through a private integrity manifest. Publish the new
+        // primary image and its metadata in the same transaction as the revision.
+        var changed = await db.MistakeItems.SingleAsync(m => m.Id == target.ItemId, ct);
+        if (changed.SourceRegions.Count != 1 || changed.SourceRegions[0].SourceImagePath != image.Path)
+            throw new WorkConflict("The revised crop is not the current item image.");
+        MistakeSource.SetRetainedFiles(changed, System.Text.Json.JsonSerializer.SerializeToNode(
+            new[] { new RetainedFile(image.Path, "image/png", image.Length, image.Sha256) }, Payload.Json)!);
         job.Status = state;
         await db.SaveChangesAsync(ct);
+        await ReadRetainedFileAsync(changed, job.Id, image.Path, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             DELETE FROM student_material_annotation WHERE student_id={job.StudentId} AND caller={db.CallerScope}
                 AND source_kind='mistake' AND source_id={target.ItemId}

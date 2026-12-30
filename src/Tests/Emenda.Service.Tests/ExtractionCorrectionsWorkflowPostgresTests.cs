@@ -16,6 +16,33 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
     private static readonly ExtractionAccess Caller = new("correction-tests", "teacher");
 
     [Fact]
+    public async Task FeedbackRecropReplacesTheArchivedIntegrityManifest()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var service = Service(db, new Analyzer());
+        var job = await Completed(service);
+        await using var context = db.CreateContext();
+        context.CallerScope = Caller.Caller;
+        var item = await context.MistakeItems.SingleAsync();
+        var before = item.SourceRegions.Single().SourceImagePath;
+        MistakeSource.SetRetainedFiles(item, new System.Text.Json.Nodes.JsonArray());
+        await context.SaveChangesAsync();
+        await using var tx = await context.Database.BeginTransactionAsync();
+        var located = await ExtractionService.LocateAsync(context, item, default);
+        Assert.NotNull(located);
+        var box = job.Questions[0].Question.Regions[0];
+        await service.RecropAsync(context, located, Guid.NewGuid(), new ReviewWork.Ticket(Reason: "Correct crop",
+            Regions: [new(box.SourceId, box.X0, box.Y0, box.X1, box.Y1)]), default);
+        await tx.CommitAsync();
+        context.ChangeTracker.Clear();
+        var after = await context.MistakeItems.SingleAsync();
+        Assert.NotEqual(before, after.SourceRegions.Single().SourceImagePath);
+        var read = await service.ReadItemImageAsync(after, job.Id, 0, Emenda.Common.Oss.ImageVariants.Full, default);
+        Assert.NotEmpty(read.Bytes);
+        Assert.Contains(Payload.HashBytes(read.Bytes), MistakeSource.RetainedFiles(after));
+    }
+
+    [Fact]
     public async Task PicturesAreOnlyForMistakes_ChangingOnePartRedrawsIt_RetireHistory_AndRecoverFailedDeletion()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
