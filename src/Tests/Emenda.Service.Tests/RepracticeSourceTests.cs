@@ -30,6 +30,24 @@ public class RepracticeSourcePostgresTests
         var query = new RepracticeSources.Query(student,[2], ExamId:exam);
         var first = await RepracticeSources.PageAsync(db,query,default);
         Assert.Equal(201, first.Count);
+        var issue = Guid.NewGuid();
+        var queue = new ReviewWork.ReviewQueueStore(db, "school", student, "mistake", [2], issue, issue, first[0].Id,
+            new(Category: "misjudged"));
+        var ack = await queue.Execute("feedback", 2, "v1", default);
+        var task = System.Text.Json.JsonSerializer.SerializeToElement(ack).GetProperty("taskId").GetGuid();
+        var suppressed = await RepracticeSources.PageAsync(db, query, default);
+        Assert.DoesNotContain(suppressed, s => s.Id == first[0].Id);
+        var worker = new ReviewWork.ReviewQueueStore(db, "school", student, "mistake", [2], issue, issue,
+            first[0].Id, new(TaskId: task));
+        var claim = await worker.Execute("claim", 2, "v1", default);
+        var lease = System.Text.Json.JsonSerializer.SerializeToElement(claim).GetProperty("lease").GetGuid();
+        await Assert.ThrowsAsync<ReviewWork.WorkConflict>(() => worker.Execute("claim", 2, "v1", default));
+        var resolve = new ReviewWork.ReviewQueueStore(db, "school", student, "mistake", [2], issue, issue,
+            first[0].Id, new(TaskId: task, Lease: lease, Decision: "confirmed", Reason: "original verified"));
+        await Assert.ThrowsAsync<ReviewWork.WorkConflict>(() => resolve.Execute("resolve", 2, "v2", default));
+        await resolve.Execute("resolve", 2, "v1", default);
+        await resolve.Execute("resolve", 2, "v1", default);
+        Assert.Contains(await RepracticeSources.PageAsync(db, query, default), s => s.Id == first[0].Id);
         var rest = await RepracticeSources.PageAsync(db,query with { After = first[199].Id, QuestionIds = [question] }, default);
         Assert.Equal(2, rest.Count);
         Assert.Equal(202,first.Take(200).Concat(rest).Select(x => x.Id).Distinct().Count());
