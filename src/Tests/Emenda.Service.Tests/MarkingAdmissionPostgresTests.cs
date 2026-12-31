@@ -246,6 +246,34 @@ public sealed class MarkingAdmissionPostgresTests
                     INSERT INTO student_material_annotation VALUES ({student.ToString()},'http-tests','worksheet',{material},1,
                         {first.ToString()},'hash',{doc}::jsonb,gen_random_uuid(),{actor},now())
                     """);
+            var prior = await db.ExtractionQuestions.AsNoTracking().SingleAsync(q => q.ItemId == item);
+            Guid existing;
+            if (kind == "exam")
+            {
+                existing = prior.Id;
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE student_exam SET analysis_job={prior.JobId} WHERE id={material}
+                    """);
+            }
+            else
+            {
+                existing = Guid.NewGuid();
+                var recovery = JsonSerializer.Serialize(new { items = new[] {
+                    new { kind, id = material, questionId = existing, itemId = item } } });
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE student_material_annotation
+                    SET document_json=document_json || jsonb_build_object('recovery',{recovery}::jsonb)
+                    WHERE source_id={material}
+                    """);
+            }
+            var lookup = new { ids = new[] { existing, id } };
+            Assert.Equal(existing, Assert.Single((await Success("admitted", lookup, material))
+                .GetProperty("ids").EnumerateArray()).GetGuid());
+            Assert.Empty((await Success("admitted", lookup, Guid.NewGuid())).GetProperty("ids").EnumerateArray());
+            var beforeCount = await db.ExtractionJobs.CountAsync();
+            var duplicate = request with { question = request.question with { id = existing } };
+            Assert.Equal(HttpStatusCode.Conflict, (await Call("admit", duplicate, material)).StatusCode);
+            Assert.Equal(beforeCount, await db.ExtractionJobs.CountAsync());
             var saved = await Success("admit", request with { requestId = Guid.NewGuid() }, material);
             Assert.NotEqual(item, saved.GetProperty("itemId").GetGuid());
             Assert.Equal(HttpStatusCode.Conflict, (await Call("sync", sync, material)).StatusCode);

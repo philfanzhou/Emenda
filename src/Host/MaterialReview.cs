@@ -189,6 +189,15 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
             var pos = change.Position;
             if (pos < 1 || pos > count || change.EditToken != pages[pos - 1].EditToken ||
                 !Valid(change.Document, q.Kind, q.Id, pos)) return Results.Conflict();
+            if (q.Kind == "worksheet")
+            {
+                var previous = pages[pos - 1].Document;
+                using var oldDocument = previous == null ? null : JsonDocument.Parse(previous);
+                var oldRecovery = default(JsonElement);
+                var existed = oldDocument?.RootElement.TryGetProperty("recovery", out oldRecovery) == true;
+                if (change.Document.TryGetProperty("recovery", out var recovery) != existed ||
+                    existed && !JsonElement.DeepEquals(oldRecovery, recovery)) return Results.Conflict();
+            }
             var hash = Digest(await ImageAsync(pos - 1));
             if (hash != change.Document.GetProperty("reviewMeta").GetProperty("sourceHash").GetString()) return Results.Conflict();
             if (exam)
