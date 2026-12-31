@@ -24,3 +24,5 @@ The extraction source key uses a private manual namespace. The stable extraction
 The existing source_detail.marking object holds the material kind, id, markingQuestionId, snapshot, revision and the response identities and judgements. The full educational body stays in the source documents. A failed downstream write is retried from the committed source. A recrop uses the existing extraction publisher. Legacy extraction semantics are unchanged.
 
 Use a disposable PostgreSQL instance with MISTAKE_MIGRATION_TEST_CONNECTION. Run MarkingAdmissionTests, MaterialReviewTests and ExtractionSchemaPostgresTests. The admission test uses the HTTP host and file-backed storage with real PNGs. It checks concurrent admission, cross-page composition, receipt reuse, scoped identity, independent submissions, corrections and the absence of recursive review tasks.
+
+When a committed source correction rejects an admitted item, the same transaction supersedes open feedback tickets for that caller, student and mistake. The correction invalidates the previous lease. Completed and withdrawn history remains available.

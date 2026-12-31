@@ -228,6 +228,18 @@ public sealed partial class ExtractionService
                 """, ct);
         }
         await db.SaveChangesAsync(ct);
+        if (op == "sync" && !eligible)
+        {
+            // Rejection invalidates the old source lease and makes the item
+            // unavailable for a new claim. Retire only this caller's open work.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE review_task SET state='superseded',lease=NULL,
+                    result=jsonb_build_object('state','superseded','decision','superseded',
+                        'reason','Source marking no longer qualifies as a mistake.','verified',true)
+                WHERE owner={caller} AND student_id={student} AND kind='mistake' AND source_id={item.Id}
+                  AND state IN ('pending','processing','retrying','waiting_evidence')
+                """, ct);
+        }
         if (item.SourceRegions.Single().SourceImagePath != current.PrimaryImage?.Path)
             throw new ExtractionException("marking_image_mismatch", 409);
         await tx.CommitAsync(ct);
