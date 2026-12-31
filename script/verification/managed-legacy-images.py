@@ -156,6 +156,10 @@ def verify(image, previous_image=None):
             assert sql("select count(*) from managed_legacy_image") == "0"
             object_request("PUT", private)
             object_request("PUT", private + "?versioning", b'<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>Enabled</Status></VersioningConfiguration>')
+            # A withdrawn item must be inaccessible even to the legacy image writer.
+            sql(f"UPDATE mistake_item SET withdrawn_at=now() WHERE id='{ids[0]}'")
+            call("PUT", urls[0] + "/images/0", original, "image/png", expected=404)
+            sql(f"UPDATE mistake_item SET withdrawn_at=NULL WHERE id='{ids[0]}'")
             path = json.loads(call("PUT", urls[0] + "/images/0", original, "image/png"))["sourceImagePath"]
             assert json.loads(call("PUT", urls[0] + "/images/0", original, "image/png"))["sourceImagePath"] == path
 

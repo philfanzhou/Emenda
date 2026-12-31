@@ -141,6 +141,8 @@ public sealed partial class ExamCandidatesPostgresTests
         await f.InvokeAsync(Submit, Input(new { stableId, revision = 1 }), denied: true);
         f.Config["Emenda:ExamPilot:Records"] = "true";
         var rejected = await f.Data(Submit, Input(new { stableId = "foreign", revision = 1 }));
+        Assert.False(rejected.TryGetProperty("pending", out _));
+        Assert.Equal(0, rejected.GetProperty("collected").GetInt32());
         Assert.Equal("record_reference_rejected", rejected.GetProperty("recordAssociation").GetProperty("code").GetString());
         foreach (var invalid in new object?[] { null, "wrong", new { stableId, revision = 2 },
             new { stableId, revision = 1, extra = true }, new { stableId, revision = "1" } })

@@ -144,7 +144,7 @@ public sealed class ReportDocumentTests
                 Evidence with { Pages = [Evidence.Pages.Single() with { Owner = foreign }] }));
         }
         Assert.Throws<ReportDocument.Invalid>(() => ReportDocument.Parse(directive, Scope,
-            Evidence with { Items = [Evidence.Items.Single() with { Confirmed = false }] }));
+            Evidence with { Items = [Evidence.Items.Single() with { Active = false }] }));
         Assert.Throws<ReportDocument.Invalid>(() => ReportDocument.Parse(directive, Scope, Evidence with { Attachments = [] }));
         Assert.Throws<ReportDocument.Invalid>(() => ReportDocument.Parse(new string('字', 400000), Scope, Evidence));
     }

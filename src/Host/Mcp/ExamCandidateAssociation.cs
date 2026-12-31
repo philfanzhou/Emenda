@@ -157,7 +157,7 @@ internal sealed partial class ExamCandidateAssociation
         {
             foreach (var transition in await ExamCandidateLifecycle.InspectAsync(db, call, body, ct))
             {
-                if (!transition.Confirmed || Str(transition.Fact["value"]?["targetId"]) != target ||
+                if (!transition.IsActive || Str(transition.Fact["value"]?["targetId"]) != target ||
                     !bindings.Any(b => b.Container == transition.Fact.Parent?.Parent)) continue;
                 ExamCandidateLifecycle.Correct(transition.Fact, transition);
                 changed = true;

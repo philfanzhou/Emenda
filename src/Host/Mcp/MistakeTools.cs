@@ -22,19 +22,18 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     private McpKey Key => accessor.HttpContext?.Features.Get<McpKey>() ?? throw new McpException("Authorization required.");
 
     // The key supplies both dimensions. Tool arguments can only narrow the result.
-    private IQueryable<MistakeItemEntity> Confirmed()
+    private IQueryable<MistakeItemEntity> AvailableItems()
     {
         var key = Key;
         db.CallerScope = key.Caller;
-        return db.LearningItems(key.StudentId).Where(m =>
-            m.StudentId == key.StudentId);
+        return db.LearningItems(key.StudentId);
     }
 
     [McpServerTool(Name = "mistake_summary", ReadOnly = true, Destructive = false, OpenWorld = false)]
     [Description("统计当前授权学生已收录的错题，按学科编号和年级分组。")]
     public async Task<object> Summary(CancellationToken ct)
     {
-        var groups = await Confirmed().GroupBy(m => new { m.Subject, m.Grade })
+        var groups = await AvailableItems().GroupBy(m => new { m.Subject, m.Grade })
             .Select(g => new { g.Key.Subject, g.Key.Grade, count = g.Count() })
             .OrderBy(g => g.Subject).ThenBy(g => g.Grade).ToArrayAsync(ct);
         var result = new { total = groups.Sum(g => g.count), groups };
@@ -48,7 +47,7 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     {
         if (page is < 1 or > 10000) throw new McpException("页码应在 1 到 10000 之间。");
         const int size = 10;
-        var query = Confirmed();
+        var query = AvailableItems();
         if (subject.HasValue) query = query.Where(m => m.Subject == subject.Value);
         if (grade.HasValue) query = query.Where(m => m.Grade == grade.Value);
         var rows = await query.OrderByDescending(m => m.CreatedAt).ThenBy(m => m.Id)
@@ -65,7 +64,7 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     [Description("按 list_mistakes 返回的 id 读取错题的题干、作答、参考答案、解析和题图数量 imageCount。查看原图请调用 get_mistake_image。")]
     public async Task<object> Get(Guid id, CancellationToken ct)
     {
-        var row = await Confirmed().Where(m => m.Id == id)
+        var row = await AvailableItems().Where(m => m.Id == id)
             .Select(m => new { m.Id, m.Subject, m.Grade, m.CreatedAt, m.Content, m.SourceRegions }).SingleOrDefaultAsync(ct)
             ?? throw new McpException("未找到该错题。");
         using var json = JsonDocument.Parse(row.Content);
@@ -87,7 +86,7 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
         try
         {
             var picture = await MistakeImageReader.ReadAsync(id, index, ImageVariants.Full,
-                db, oss, managed, extraction, logs, ct, Confirmed());
+                db, oss, managed, extraction, logs, ct, AvailableItems());
             return ImageContentBlock.FromBytes(await picture.ReadBytesAsync(ct), picture.ContentType);
         }
         catch (ExtractionException error)

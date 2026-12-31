@@ -78,7 +78,7 @@ internal static class ReportChecks
             if (!m.Success || !Guid.TryParseExact(m.Groups["item"].Value, "D", out var item))
                 throw new ReportDocument.Invalid("invalid_recovery", line, column);
             ReportDocument.Invalid Error(string code) => new(code, line, column, itemId: item);
-            if (!evidence.Items.Any(i => i.Id == item && i.Confirmed && i.Owner == evidence.Owner))
+            if (!evidence.Items.Any(i => i.Id == item && i.Active && i.Owner == evidence.Owner))
                 throw Error("missing_confirmed_mistake");
             var part = m.Groups["part"].Value;
             var loss = decimal.Parse(m.Groups["loss"].Value, CultureInfo.InvariantCulture);

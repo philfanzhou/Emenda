@@ -154,7 +154,7 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
         private Node Resolve(ParagraphBlock token, string text)
         {
             var line = token.Line + 1;
-            var confirmed = source.Items.Where(i => i.Owner == source.Owner && i.Confirmed);
+            var active = source.Items.Where(i => i.Owner == source.Owner && i.Active);
             if (text.StartsWith("::recovery", StringComparison.Ordinal))
             {
                 Count(token);
@@ -173,7 +173,7 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
                             if (evidenceCharacters > 4_194_304) throw Error(token, "expanded_evidence_too_large");
                         }
                     return new("score-breakdown", line, Value: source.Breakdown);
-                case "::mistake-list": return new("mistake-list", line, Value: confirmed.Select(i => Correction(i, token)).ToArray());
+                case "::mistake-list": return new("mistake-list", line, Value: active.Select(i => Correction(i, token)).ToArray());
                 case "::page-break": return new("page-break", line);
             }
             var page = Regex.Match(text, @"\A::(exam-page|annotated-page)\{page=([1-9][0-9]{0,5})\}\z");
@@ -190,7 +190,7 @@ internal sealed record ReportDocument(int Version, IReadOnlyList<ReportDocument.
             var mistake = Regex.Match(text, "\\A::mistake\\{id=\"([a-fA-F0-9-]{36})\"\\}\\z");
             if (mistake.Success && Guid.TryParseExact(mistake.Groups[1].Value, "D", out var id))
             {
-                var item = confirmed.SingleOrDefault(i => i.Id == id)
+                var item = active.SingleOrDefault(i => i.Id == id)
                     ?? throw new Invalid("missing_confirmed_mistake", line, token.Column + 1, itemId: id);
                 return new("mistake", line, Target: id.ToString("D"), Value: Correction(item, token));
             }

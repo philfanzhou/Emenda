@@ -28,7 +28,7 @@ internal sealed class ExamCandidatesHandler(MistakeDbContext db, ExtractionServi
             {
                 association = await ExamCandidateAssociation.ResolveAsync(db, call, request, ct);
                 if (association is null)
-                    return new { version = request.ExpectedVersion, submitted = 0, pending = 0,
+                    return new { version = request.ExpectedVersion, submitted = 0, collected = 0,
                         recordAssociation = new { state = "rejected", code = "record_reference_rejected" } };
             }
             var outcome = await extraction.SubmitExamCandidatesAsync(db, new(call.Caller, call.Actor.ToString()),
