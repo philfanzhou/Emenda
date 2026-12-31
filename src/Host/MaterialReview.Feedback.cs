@@ -42,7 +42,9 @@ internal sealed partial class MaterialReview
             {
                 if (q.Position > 0)
                     images.Add(Convert.ToBase64String(await extraction.OriginalAsync(located, q.Position, ct)));
-                context = new { located.Job.Version, located.Target.Question, located.Target.ItemId,
+                var marking = item?.SourceDetail == null ? null :
+                    System.Text.Json.Nodes.JsonNode.Parse(item.SourceDetail)?["marking"];
+                context = new { located.Job.Version, located.Target.Question, located.Target.ItemId, marking,
                     sources = located.Pages.Select((p,i) => new { position = i+1, p.Id, p.Width, p.Height, p.Sha256 }) };
             }
             else if (q.Kind == "exam" && ReviewQueueStore.Suggestion(target.Category!))
@@ -76,8 +78,10 @@ internal sealed partial class MaterialReview
             if (work.Decision == "recrop" && target.Category is "crop" or "wrongCrop" && located != null &&
                 work.Revision == located.Job.Version)
                 return await extraction.RecropAsync(db, located, q.Actor, work, ct);
-            if (work.Decision != "reject" || (target.Category != "misjudged" && !(target.Category == "initial" && item.ReviewStatus == 1)) || string.IsNullOrWhiteSpace(work.Reason))
+            if (work.Decision != "reject" || target.Category != "misjudged" || string.IsNullOrWhiteSpace(work.Reason))
                 throw new WorkConflict("Wrong correction type.");
+            if (item.SourceDetail != null && System.Text.Json.Nodes.JsonNode.Parse(item.SourceDetail)?["marking"] != null)
+                throw new WorkConflict("Correct the original response through marking-submit before resolving this feedback.");
             ExamPilot.Require(settings, student, ExamPilot.Capability.Review);
             // A rejected item retains its picture, review history and question association.
             if (located != null)
@@ -102,7 +106,7 @@ internal sealed partial class MaterialReview
             return new { item.Id, record.ReviewStatus, verified = true };
         }
         var result = await queue.Execute(op, subject, revision, ct, Apply, context,
-            canStart: pages.All(p => p.EditToken == null) && (item == null || item.ReviewStatus is 1 or 2));
+            canStart: item == null && pages.All(p => p.EditToken == null));
         return Results.Json(new { data = result, images });
     }
 

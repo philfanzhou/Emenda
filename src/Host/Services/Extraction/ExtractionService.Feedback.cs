@@ -48,7 +48,15 @@ public sealed partial class ExtractionService
             Composition = null
         };
         if (question.Regions.SequenceEqual(target.Question.Regions)) throw new WorkConflict("No crop changed.");
-        Rules.ValidateQuestions([question], sources, automatic: false);
+        if (job.SourceKey.StartsWith(MarkingPrefix,StringComparison.Ordinal))
+        {
+            // A confirmed blank or image-only question has no mandatory text to validate.
+            if (question.Regions.Distinct().Count() != question.Regions.Count ||
+                question.Regions.Any(r => !sources.Any(s => s.Id == r.SourceId) ||
+                    !(r.X0 >= 0 && r.X0 < r.X1 && r.X1 <= 1 && r.Y0 >= 0 && r.Y0 < r.Y1 && r.Y1 <= 1)))
+                throw new WorkConflict("Invalid marking crop.");
+        }
+        else Rules.ValidateQuestions([question], sources, automatic: false);
         var key = Guid.NewGuid();
         var drafts = prior.Questions.Select(q => q.Question.Id == question.Id ? question : q.Question).ToList();
         var other = drafts.Where(q => q.Id != question.Id).Select(q => q.Id).ToHashSet();

@@ -55,7 +55,7 @@ public static partial class ExtractionEndpoints
     }
 
     internal static async Task<Guid> StoreAnnotationAsync(string student, Guid id, int position, AnnotationWrite input,
-        MistakeDbContext db, CancellationToken ct)
+        MistakeDbContext db, CancellationToken ct, bool publishMarking = false)
     {
         if (input.TeacherId == Guid.Empty || input.Subject is < MinExamSubject or > MaxExamSubject ||
             !ValidAnnotation(input.Document)) throw new ExtractionException("invalid_annotation");
@@ -66,10 +66,21 @@ public static partial class ExtractionEndpoints
             WHERE student_id={student} AND id={id} AND subject={input.Subject} FOR SHARE
             """).SingleOrDefaultAsync(ct) ?? throw new ExtractionException("exam_not_found", 404);
         var editToken = Guid.NewGuid();
-        var json = input.Document.GetRawText();
+        var incoming = System.Text.Json.Nodes.JsonNode.Parse(input.Document.GetRawText())!.AsObject();
+        if (!publishMarking)
+        {
+            incoming.Remove("marking");
+            if (incoming["reviewMeta"] is System.Text.Json.Nodes.JsonObject meta &&
+                meta["origin"]?.ToString() == "marking")
+                meta["origin"] = "editor";
+        }
+        var json = incoming.ToJsonString();
         var changed = input.BaseEditToken is Guid expected
             ? await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE student_exam_annotation SET document_json={json}::jsonb, edit_token={editToken},
+                UPDATE student_exam_annotation SET document_json={json}::jsonb ||
+                    CASE WHEN NOT {publishMarking} AND document_json ? 'marking'
+                        THEN jsonb_build_object('marking',document_json->'marking') ELSE jsonb_build_object() END,
+                    edit_token={editToken},
                     updated_by={input.TeacherId}, updated_at=now()
                 WHERE student_id={student} AND exam_id={id} AND position={position} AND page_id={page}
                     AND edit_token={expected}

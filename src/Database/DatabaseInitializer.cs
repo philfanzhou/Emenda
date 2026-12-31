@@ -74,6 +74,7 @@ public static partial class DatabaseInitializer
         MaterialAnnotations.MigrationId,
         ReviewQueue.MigrationId,
         ReviewSignals.MigrationId,
+        MaterialOnlySignals.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;

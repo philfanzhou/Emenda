@@ -74,7 +74,7 @@ internal static class SourceIntakeCatalog
             bodies.Add("guard_extraction_deletion_receipt", ExtractionDeletionSchema.ReceiptGuard);
         }
         if (schema.UnifiedSourceTrigger) bodies.Add("derive_mistake_item_source", UnifiedMistakeSchema.Body);
-        if (schema.Number >= 53) bodies.Add("ruoyu_signal", ReviewSignals.Body);
+        if (schema.Number >= 53) bodies.Add("ruoyu_signal", schema.Number >= 54 ? MaterialOnlySignals.Body : ReviewSignals.Body);
         if (schema.Number >= 51) bodies.Add("clear_material_overlay", MaterialAnnotations.Clear);
         if (schema.Number >= 32) bodies.Add("guard_managed_legacy_image", ManagedLegacyImageSchema.Guard);
         var found = new HashSet<string>(StringComparer.Ordinal);

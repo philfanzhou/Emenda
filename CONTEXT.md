@@ -83,3 +83,5 @@ _Avoid_: Score Bucket、Total Group
 **Verified External Link** (target):
 A service-verified link from a record container to an existing paper, extraction question, mistake candidate, confirmed mistake or catalog identity. A catalog link is optional and never collapses distinct learner activities.
 _Avoid_: Catalog Match、Binding
+
+**Marking Question** is the complete question in a particular submitted material, including all its responses. One such question can yield one mistake item. Its identity is distinct from reusable catalog content. Feedback can update the item without initiating a second review.

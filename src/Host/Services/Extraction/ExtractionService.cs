@@ -144,7 +144,7 @@ public sealed partial class ExtractionService(
             }
             var existing = suppliedSourceKey is null
                 ? await db.ExtractionJobs.Where(j => j.Caller == owner && j.StudentId == studentId && j.Status != "Archived" &&
-                    !j.SourceKey.StartsWith(ExamKeyPrefix) && !j.SourceKey.StartsWith("images-manual:worksheet:") && (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
+                    !j.SourceKey.StartsWith(MarkingPrefix) && !j.SourceKey.StartsWith(ExamKeyPrefix) && !j.SourceKey.StartsWith("images-manual:worksheet:") && (j.ContentHash == contentHash || j.ContentHash == null && legacyHashes.Contains(j.PayloadHash)))
                     .OrderBy(j => j.CreatedAt).ThenBy(j => j.Id).FirstOrDefaultAsync(ct)
                 : await db.ExtractionJobs.SingleOrDefaultAsync(j => j.Caller == owner && j.SourceKey == suppliedSourceKey, ct);
             if (existing is not null)
@@ -157,7 +157,8 @@ public sealed partial class ExtractionService(
             }
             else
             {
-                if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
+                if (!options.Value.IsConfigured && suppliedSourceKey?.StartsWith(MarkingPrefix, StringComparison.Ordinal) != true)
+                    throw new ExtractionException("extraction_disabled", 503);
                 jobId = Guid.NewGuid();
                 var originals = new List<ExtractionSource>();
                 for (var i = 0; i < identity.Count; i++)
@@ -206,7 +207,8 @@ public sealed partial class ExtractionService(
             }
             await tx.CommitAsync(ct);
         }
-        if (!options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
+        if (!options.Value.IsConfigured && suppliedSourceKey?.StartsWith(MarkingPrefix, StringComparison.Ordinal) != true)
+            throw new ExtractionException("extraction_disabled", 503);
         // The immutable payload binding survives storage failure or a lost upload response.
         await using var jobLock = await SerializeJobAsync(jobId, ct);
         await using var staged = Open();
@@ -389,7 +391,8 @@ public sealed partial class ExtractionService(
         await LockAsync(db, id.ToString(), ct);
         var job = await FindAsync(db, access, id, ct);
         // Any later state means the job was already started, so a repeated request replays the current job.
-        if (job.Status == "Staging") throw new ExtractionException("start_not_available", 409);
+        if (job.Status == "Staging" || job.SourceKey.StartsWith(MarkingPrefix, StringComparison.Ordinal))
+            throw new ExtractionException("start_not_available", 409);
         var started = job.Status == "AwaitingStart";
         if (started)
         {

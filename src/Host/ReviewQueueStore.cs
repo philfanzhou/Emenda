@@ -31,6 +31,7 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
                 'target',payload->>'category','page',payload->'page','attempts',attempts,
                 'due',due,'createdAt',created_at,'available',due<=now() AND state<>'waiting_evidence')::text AS "Value"
             FROM review_task WHERE owner={owner} AND student_id={student} AND kind={kind}
+                AND (kind <> 'mistake' OR payload->>'category' IS DISTINCT FROM 'initial')
                 AND subject=ANY({subjects}) AND state IN ('pending','processing','retrying','waiting_evidence')
             ORDER BY created_at,id LIMIT 51 OFFSET {offset}
             """).ToListAsync(ct);
@@ -46,19 +47,13 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
             SELECT id AS "Id",version AS "Version",state AS "State",lease AS "Lease",holder AS "Holder",
                 due>now() AS "Active",attempts AS "Attempts",payload::text AS "Payload",result::text AS "Result"
             FROM review_task WHERE owner={owner} AND student_id={student} AND kind={kind} AND source_id={id}
-                AND id={input.TaskId} AND subject=ANY({subjects}) FOR UPDATE
+                AND id={input.TaskId} AND subject=ANY({subjects})
+                AND (kind <> 'mistake' OR payload->>'category' IS DISTINCT FROM 'initial') FOR UPDATE
             """).ToListAsync(ct)).SingleOrDefault();
     }
 
     private Guid Holder => new(System.Security.Cryptography.SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes($"{grant}/{actor}"))[..16]);
-
-    internal Task<bool> HoldsInitialAsync(CancellationToken ct) =>
-        db.Database.SqlQuery<int>($"""
-            SELECT 1 AS "Value" FROM review_task WHERE owner={owner} AND student_id={student} AND kind={kind}
-                AND source_id={id} AND subject=ANY({subjects}) AND state='processing' AND due>now()
-                AND holder={Holder} AND payload->>'category'='initial'
-            """).AnyAsync(ct);
 
     internal void Require(Row? row, string version)
     {

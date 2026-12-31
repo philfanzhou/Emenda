@@ -20,7 +20,7 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
     IOssService oss, ManagedLegacyImageStore managed, ILoggerFactory logs)
 {
     internal sealed record Input(Guid Student, Guid Actor, int[] Subjects, string Kind, Guid Id,
-        int Position = 0, Change[]? Changes = null, string? Revision = null, int Offset = 0, Guid Grant = default, Ticket? Work = null, bool PendingOnly = false);
+        int Position = 0, Change[]? Changes = null, string? Revision = null, int Offset = 0, Guid Grant = default, Ticket? Work = null, bool PendingOnly = false, ExtractionService.Admission? Admission = null);
     internal sealed record Change(int Position, Guid? EditToken, JsonElement Document);
     private sealed record Sheet(Guid Id, int? Subject, string Title, Guid[] Pages, DateTimeOffset? Submitted, Guid? Score);
     private sealed record Stored(int Position, string Key, Guid EditToken, string Document);
@@ -40,8 +40,9 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
                 Encoding.UTF8.GetBytes(http.Request.Headers["X-Material-Review"].ToString())))
             return Results.Unauthorized();
         if (input.Student == Guid.Empty || input.Actor == Guid.Empty || input.Subjects is not { Length: > 0 and <= 9 } ||
-            input.Subjects.Any(x => x is < 1 or > 9) || input.Kind is not ("exam" or "worksheet" or "mistake") ||
-            operation is not ("context" or "list" or "page" or "save" or "tasks" or "feedback" or "status" or "claim" or "renew" or "resolve" or "withdraw" or "feedback-context") || input.Offset < 0 ||
+            input.Subjects.Any(x => x is < 1 or > 9) || input.Kind is not ("exam" or "worksheet" or "mistake" or "homework") ||
+            input.Kind == "homework" && operation is not ("admitted" or "admit" or "recrop" or "sync") ||
+            operation is not ("admit" or "admitted" or "recrop" or "sync" or "context" or "list" or "page" or "save" or "tasks" or "feedback" or "status" or "claim" or "renew" or "resolve" or "withdraw" or "feedback-context") || input.Offset < 0 ||
             operation is not ("list" or "tasks") && input.Id == Guid.Empty) return Results.BadRequest();
         try { return await service.RunAsync(caller, input, operation, ct); }
         catch (WorkConflict ex) { return Results.Conflict(new { error = ex.Message }); }
@@ -54,6 +55,11 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
 
     private async Task<IResult> RunAsync(string caller, Input q, string op, CancellationToken ct)
     {
+        if (op is "admit" or "admitted" or "recrop" or "sync")
+        {
+            if (q.Grant == Guid.Empty || q.Admission == null || q.Kind == "mistake") return Results.StatusCode(403);
+            return await extraction.MarkingAsync(caller, q, op, q.Admission, ct);
+        }
         var student = q.Student.ToString();
         var subjectIds = q.Subjects;
         var owner = "caller:" + caller;
@@ -63,9 +69,8 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         var work = op is not ("list" or "context" or "page" or "save");
         var exam = q.Kind == "exam";
         var mistake = q.Kind == "mistake";
-        var leased = mistake && !work && op != "list" && q.Grant != Guid.Empty && await queue.HoldsInitialAsync(ct);
         var mistakes = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == student &&
-            (m.ReviewStatus == (int)ReviewStatus.Confirmed || (work || leased) && m.ReviewStatus == 1 ||
+            (m.ReviewStatus == (int)ReviewStatus.Confirmed || work && m.ReviewStatus == 1 ||
              (op == "status" || op == "resolve") && m.ReviewStatus == 3) && subjectIds.Contains(m.Subject));
         var sheets = exam ? db.Database.SqlQuery<Sheet>($"""
             SELECT id AS "Id", subject AS "Subject", coalesce(title,'Exam') AS "Title", pages AS "Pages",
@@ -78,6 +83,7 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
             """);
         if (op == "list")
         {
+            if (q.PendingOnly && mistake) return Results.Json(new { candidates = Array.Empty<Card>(), next = (int?)null });
             if (q.PendingOnly)
             {
                 var marked = exam ? db.Database.SqlQuery<Guid>($"""
@@ -166,16 +172,14 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
             task = await queue.Lock(ct);
             queue.Require(task, revision);
             var target = ReviewQueueStore.Target(task!);
+            if (changes.Any(c => c.Document.TryGetProperty("marking",out _)) &&
+                target.Category != "initial" && (q.Work.Category != target.Category || target.Category == "cause"))
+                throw new WorkConflict("Use the category of the claimed feedback.");
             if (target.Page > 0 && !changes.Any(c => c.Position == target.Page) ||
                 ReviewQueueStore.Suggestion(target.Category!) || target.Category is "crop" or "wrongCrop")
                 throw new WorkConflict("Wrong feedback scope.");
         }
-        if (item?.ReviewStatus == 1)
-        {
-            if (task == null || ReviewQueueStore.Target(task).Category != "initial" || changes.Length != count)
-                throw new WorkConflict("An active initial task and all images are required.");
-            ExamPilot.Require(settings, student, ExamPilot.Capability.Review);
-        }
+        if (item?.ReviewStatus == 1) return Results.Conflict();
         foreach (var change in changes)
         {
             var pos = change.Position;
@@ -185,7 +189,8 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
             if (hash != change.Document.GetProperty("reviewMeta").GetProperty("sourceHash").GetString()) return Results.Conflict();
             if (exam)
                 await ExtractionEndpoints.StoreAnnotationAsync(student, q.Id, pos,
-                    new(q.Actor, subject!.Value, change.EditToken, change.Document), db, ct);
+                    new(q.Actor, subject!.Value, change.EditToken, change.Document), db, ct,
+                    publishMarking: change.Document.TryGetProperty("marking", out _));
             else
             {
                 var doc = change.Document.GetRawText();
@@ -208,26 +213,14 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
             if (!after.TryGetValue(c.Position, out var a) || a.EditToken == c.EditToken ||
                 !JsonElement.DeepEquals(c.Document, JsonSerializer.Deserialize<JsonElement>(a.Document))) return Results.Conflict();
         }
-        if (item?.ReviewStatus == 1)
-        {
-            var evidence = changes.SelectMany(c => c.Document.GetProperty("reviewEvidence").EnumerateArray())
-                .Select(a => a.GetProperty("judgement").GetString()).ToArray();
-            if (!evidence.Contains("wrong") || evidence.Contains("unclear"))
-                throw new WorkConflict("A conclusive error is required for automatic confirmation.");
-            var record = await db.MistakeItems.SingleAsync(m => m.Id == item.Id, ct);
-            record.ReviewStatus = (int)ReviewStatus.Confirmed;
-            record.ReviewerId = q.Actor.ToString();
-            record.ReviewedAt = record.UpdatedAt = DateTimeOffset.UtcNow;
-            db.ProcessLogs.Add(new() { Id = Guid.NewGuid(), MistakeItemId = item.Id, StudentId = student,
-                Action = (int)ProcessAction.ReviewConfirmed, CreatedAt = DateTimeOffset.UtcNow,
-                Details = JsonSerializer.Serialize(new { operation = "automatic_confirmation", actor = q.Actor, task = task!.Id }) });
-            await db.SaveChangesAsync(ct);
-            var located = await ExtractionService.LocateAsync(db, record, ct);
-            if (located?.Job.Status == "Succeeded")
-                await ExtractionService.ArchiveIfReviewedAsync(db, located.Job, ct);
-        }
         if (task != null)
             await queue.Finish(task, new { decision = "corrected", reason = q.Work!.Reason, verified = true }, ct);
+        if (task == null && changes.Any(c => c.Document.TryGetProperty("marking", out _)))
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE review_task SET state='superseded', result=jsonb_build_object('verified',true)
+                WHERE owner={caller} AND student_id={student} AND kind={q.Kind} AND source_id={q.Id}
+                    AND payload->>'category'='initial' AND state IN ('pending','retrying','waiting_evidence')
+                """,ct);
         await tx!.CommitAsync(ct);
         return Results.Json(new { verified = true, q.Id, pages = changes.Select(c => new { c.Position, after[c.Position].EditToken }) });
     }

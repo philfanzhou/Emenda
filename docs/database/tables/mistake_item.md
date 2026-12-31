@@ -106,3 +106,7 @@ v26（阶段 C）起这四列就是错题来源的唯一记录：旧列 `analysi
 - `updated_at` 字段使用 `[ConcurrencyCheck]` 实现乐观并发控制
 - `source_regions` 使用 JSONB 存储，序列化为 camelCase 命名的 JSON 数组
 - 实体关系：[relations.md](../relations.md)
+
+## Marking source
+
+For a result admitted through the [marking adapter](../../Integration/Marking.md), source_detail.marking records the native source and response identities. Keep question_id reserved for catalog links. The extraction question retains the stable item receipt across recrops.

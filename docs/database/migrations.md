@@ -460,3 +460,7 @@ The private POST endpoint `/api/repractice/review/{operation}` accepts list, con
 
 
 Schema v52 adds review_task and data_feedback. See [material feedback](../Integration/Feedback.md).
+
+## Schema 54 (20261231010000_MaterialOnlySignals)
+
+Replace the review signal function to remove initial review dispatch for mistake items. Preserve change notifications, exam and worksheet dispatch, extraction wakeups and existing feedback. Downgrade restores the schema 53 function. No table or column is added. See [admission](../Integration/Marking.md).

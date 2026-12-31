@@ -1,0 +1,154 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Emenda.Service.Intake;
+using Emenda.Host;
+using Emenda.TestFixtures;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Emenda.Host.Services.Extraction;
+using Microsoft.EntityFrameworkCore;
+
+namespace Emenda.Service.Tests;
+
+public sealed class MarkingAdmissionPostgresTests
+{
+    [Fact]
+    public async Task ConcurrentCrossPageAdmissionIsUniqueAndDoesNotScheduleAnotherInitialReview()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        const string key = "marking-integration-tests-material-secret";
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var app = factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("MaterialReview:Key", key);
+            b.ConfigureTestServices(services => services.AddSingleton(Options.Create(new ExtractionOptions())));
+        });
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        client.DefaultRequestHeaders.Add("X-Material-Review", key);
+        var student = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var grant = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var images = new[] { new { sourceId = first, bytes = ExtractionTestImages.Page(1).Content },
+            new { sourceId = second, bytes = ExtractionTestImages.Page(2).Content } };
+        var regions = new[] { new ExtractionRegion(first, 0, 0, 1, 1), new ExtractionRegion(second, 0, 0, 1, 1) };
+        var evidenceId = Guid.NewGuid();
+        var request = new
+        {
+            requestId = Guid.NewGuid(),
+            snapshot = "v1",
+            subject = 2,
+            images,
+            regions,
+            composition = new { rows = new[] { new[] { 0 }, new[] { 1 } } },
+            question = new
+            {
+                id,
+                statement = "Problem",
+                contextMissing = false,
+                answers = new[] { new { evidenceId, @ref = "3.1", judgement = "missing", basis = new { rule = "Visible empty line" } } }
+            }
+        };
+        var kind = "homework";
+        Task<HttpResponseMessage> Call(string operation, object admission, Guid? material = null) =>
+            client.PostAsJsonAsync("/api/repractice/review/" + operation,
+                new { kind, student, actor, grant, subjects = new[] { 2 }, id = material ?? source, admission });
+        async Task<JsonElement> Success(string operation, object admission, Guid? material = null)
+        {
+            using var reply = await Call(operation, admission, material);
+            Assert.True(reply.IsSuccessStatusCode, $"{reply.StatusCode}: {await reply.Content.ReadAsStringAsync()}");
+            return await reply.Content.ReadFromJsonAsync<JsonElement>();
+        }
+        var query = new { ids = new[] { id } };
+        Assert.Empty((await Success("admitted", query)).GetProperty("ids").EnumerateArray());
+        var writes = await Task.WhenAll(Success("admit", request), Success("admit", request));
+        Assert.Single(writes.Where(w => !w.GetProperty("replayed").GetBoolean()));
+        var item = writes[0].GetProperty("itemId").GetGuid();
+        Assert.Equal(item, writes[1].GetProperty("itemId").GetGuid());
+        Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
+        var retry = await Success("admit", request with { requestId = Guid.NewGuid() });
+        Assert.Equal(item, retry.GetProperty("itemId").GetGuid());
+        Assert.Equal(HttpStatusCode.Conflict, (await Call("admit", request with { snapshot = "changed" })).StatusCode);
+        var revised = await Success("recrop", request with
+        {
+            requestId = Guid.NewGuid(),
+            regions = new[] { regions[0] with { X0 = .25 }, regions[1] }
+        });
+        Assert.Equal(item, revised.GetProperty("itemId").GetGuid());
+        var sync = new
+        {
+            requestId = Guid.NewGuid(),
+            snapshot = "v2",
+            revision = 2,
+            subject = 2,
+            question = request.question with { answers = new[] { request.question.answers[0] with { judgement = "correct" } } }
+        };
+        Assert.Equal(item, (await Success("sync", sync)).GetProperty("itemId").GetGuid());
+        Assert.True((await Success("sync", sync)).GetProperty("replayed").GetBoolean());
+        await using (var corrected = database.CreateContext())
+            Assert.Equal(3, (await corrected.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
+        await Success("sync", sync with { revision = 3, requestId = Guid.NewGuid(), question = request.question });
+        var other = await Success("admit", request with { requestId = Guid.NewGuid() }, Guid.NewGuid());
+        Assert.NotEqual(item, other.GetProperty("itemId").GetGuid());
+        await using var db = database.CreateContext();
+        Assert.Equal(2, await db.MistakeItems.IgnoreQueryFilters().CountAsync());
+        Assert.Equal(2, await db.ExtractionQuestions.CountAsync());
+        Assert.Equal(2, (await db.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
+        Assert.Equal(0, await db.ExtractionJobs.CountAsync(j => j.Status == "Queued"));
+        foreach (var native in new[] { "worksheet", "exam" })
+        {
+            kind = native;
+            var material = Guid.NewGuid();
+            var doc = JsonSerializer.Serialize(new
+            {
+                version = 1, marks = Array.Empty<object>(),
+                marking = new
+                {
+                    questions = new[] {
+                new { request.question.id, request.question.statement, request.question.contextMissing, request.question.answers, subject = 2 }
+            },
+                    receipts = new[] { request.requestId }
+                }
+            });
+            if (kind == "exam")
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO student_exam(student_id,id,pages,subject,admission_hash,score)
+                    VALUES ({student.ToString()},{material},ARRAY[{first}],2,'test',55)
+                    """);
+                var document = JsonSerializer.Deserialize<JsonElement>(doc);
+                var token = await ExtractionEndpoints.StoreAnnotationAsync(student.ToString(), material, 1,
+                    new(actor, 2, null, document), db, default, publishMarking: true);
+                var edited = JsonSerializer.SerializeToElement(new
+                {
+                    version = 1, marks = Array.Empty<object>(), marking = new { questions = Array.Empty<object>() },
+                    reviewMeta = new { origin = "marking" }
+                });
+                await ExtractionEndpoints.StoreAnnotationAsync(student.ToString(), material, 1,
+                    new(actor, 2, token, edited), db, default);
+                Assert.Equal("editor", await db.Database.SqlQuery<string>($"""
+                    SELECT document_json->'reviewMeta'->>'origin' AS "Value" FROM student_exam_annotation
+                    WHERE exam_id={material}
+                    """).SingleAsync());
+            }
+            else
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO student_worksheet(student_id,caller,id,pages,admission_hash,created_at)
+                    VALUES ({student.ToString()},'caller:http-tests',{material},ARRAY[{first}],'test',now());
+                    INSERT INTO student_material_annotation VALUES ({student.ToString()},'http-tests','worksheet',{material},1,
+                        {first.ToString()},'hash',{doc}::jsonb,gen_random_uuid(),{actor},now())
+                    """);
+            var saved = await Success("admit", request with { requestId = Guid.NewGuid() }, material);
+            Assert.NotEqual(item, saved.GetProperty("itemId").GetGuid());
+            Assert.Equal(HttpStatusCode.Conflict, (await Call("sync", sync, material)).StatusCode);
+        }
+        Assert.Equal(0, await db.Database.SqlQueryRaw<int>("""SELECT count(*)::int AS "Value" FROM review_task WHERE kind='mistake'""").SingleAsync());
+    }
+}
