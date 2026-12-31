@@ -228,14 +228,28 @@ public sealed partial class ExtractionService
                 """, ct);
         }
         await db.SaveChangesAsync(ct);
+        if (op == "admit" && old == null)
+        {
+            // The link is scoped to caller, student, parent and question. Neither
+            // source revisions nor changing image bytes create a new audit.
+            var task = Payload.Identity($"mistake-audit:{id:N}:{item.Id:N}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO review_task(id,owner,student_id,subject,kind,source_id,version,state,due,attempts,payload,created_at)
+                VALUES ({task},{caller},{student},{item.Subject},'mistake',{item.Id},{input.Snapshot},
+                    'pending',now(),0,jsonb_build_object('category','mistakeAudit','question',{id},
+                    'job',{job.Id},'revision',{job.Version}),now())
+                """, ct);
+        }
         if (op == "sync" && !eligible)
         {
             // Rejection invalidates the old source lease and makes the item
             // unavailable for a new claim. Retire only this caller's open work.
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE review_task SET state='superseded',lease=NULL,
-                    result=jsonb_build_object('state','superseded','decision','superseded',
-                        'reason','Source marking no longer qualifies as a mistake.','verified',true)
+                UPDATE review_task SET state=CASE WHEN payload->>'category'='mistakeAudit' THEN 'completed' ELSE 'superseded' END,lease=NULL,
+                    result=CASE WHEN payload->>'category'='mistakeAudit'
+                        THEN jsonb_build_object('outcome','rejected','verified',true,'revision',{input.Revision})
+                        ELSE jsonb_build_object('state','superseded','decision','superseded',
+                            'reason','Source marking no longer qualifies as a mistake.','verified',true) END
                 WHERE owner={caller} AND student_id={student} AND kind='mistake' AND source_id={item.Id}
                   AND state IN ('pending','processing','retrying','waiting_evidence')
                 """, ct);

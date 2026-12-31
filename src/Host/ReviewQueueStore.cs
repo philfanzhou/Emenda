@@ -33,6 +33,7 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
             FROM review_task WHERE owner={owner} AND student_id={student} AND kind={kind}
                 AND (kind <> 'mistake' OR payload->>'category' IS DISTINCT FROM 'initial')
                 AND subject=ANY({subjects}) AND state IN ('pending','processing','retrying','waiting_evidence')
+                AND NOT (state='waiting_evidence' AND payload->>'category'='mistakeAudit')
             ORDER BY created_at,id LIMIT 51 OFFSET {offset}
             """).ToListAsync(ct);
         return new { tasks = rows.Take(50).Select(v => JsonSerializer.Deserialize<JsonElement>(v)),
@@ -61,6 +62,11 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
             row.Holder != Holder || row.Version != version)
             throw new WorkConflict("The lease or source changed. Reclaim the current task.");
     }
+
+    // A parent revision or recrop increments the source version. Permit the active
+    // holder to read the new evidence, but require its current digest on acceptance.
+    internal void RequireContext(Row? row, string version) =>
+        Require(row, row != null && Target(row).Category == "mistakeAudit" ? row.Version : version);
 
     internal static Ticket Target(Row row) => JsonSerializer.Deserialize<Ticket>(row.Payload, Options)!;
     internal async Task<object> Execute(string operation, int subject, string version, CancellationToken ct,
@@ -136,12 +142,22 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
             reply = new { state = "superseded" };
             await Finish(row, reply, ct, "superseded");
         }
+        else if (operation == "claim" && Target(row).Category == "mistakeAudit" &&
+            row is { State: "processing", Active: false, Attempts: >= 3 })
+        {
+            // A worker can die before resolving a failed attempt. Bound recovery
+            // even when every lease expires without a response.
+            reply = new { state = "waiting_evidence", outcome = "uncertain", reason = "Audit lease limit reached." };
+            await Finish(row, reply, ct, "waiting_evidence");
+        }
         else if (operation == "claim") reply = await Claim(key, version, ct);
         else if (operation == "resolve" && row.State == "completed" && row.Holder == Holder && row.Lease == input.Lease)
             reply = JsonSerializer.Deserialize<JsonElement>(row.Result!);
         else
         {
-            Require(row, version);
+            var audit = Target(row).Category == "mistakeAudit";
+            if (audit) RequireContext(row, version);
+            else Require(row, version);
             if (operation == "feedback-context") reply = new { taskId = key, target = Target(row), version, context };
             else if (operation == "renew")
             {
@@ -151,6 +167,8 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
             else if (operation == "resolve" && input.Reason is { Length: > 0 and <= 1000 } reason)
             {
                 if (string.IsNullOrWhiteSpace(reason)) throw new WorkConflict("Provide a reason.");
+                if (audit && input.Decision is not ("retry" or "confirmed" or "insufficient_evidence"))
+                    throw new WorkConflict("Correct the parent before resolving an audit.");
                 var state = input.Decision switch
                 {
                     "retry" when row.Attempts < 3 => "retrying",
@@ -160,7 +178,17 @@ internal sealed class ReviewQueueStore(DbContext db, string owner, string studen
                     _ => throw new WorkConflict("Use submit_review to save corrections.")
                 };
                 var result = input.Decision is "recrop" or "reject" or "publish" ? await apply!(row) : null;
-                reply = new { decision = input.Decision, reason, result, state };
+                if (audit)
+                {
+                    if (input.Decision == "confirmed" && (input.Fragment != version ||
+                        input.Revision < Target(row).Revision || string.IsNullOrWhiteSpace(input.Body) || input.Body.Length > 256))
+                        throw new WorkConflict("Verify the latest audit source and identify the model.");
+                    var outcome = state == "completed" ? input.Revision == Target(row).Revision ? "passed" : "corrected"
+                        : state == "retrying" ? "retrying" : "uncertain";
+                    reply = new { decision = input.Decision, reason, state, outcome, model = input.Body,
+                        revision = input.Revision, version, verified = state == "completed" };
+                }
+                else reply = new { decision = input.Decision, reason, result, state };
                 await Finish(row, reply, ct, state);
             }
             else throw new WorkConflict("Invalid task operation.");

@@ -11,7 +11,7 @@ namespace Emenda.Host;
 internal sealed partial class MaterialReview
 {
     private async Task<IResult> WorkAsync(Input q, string op, ReviewQueueStore queue, string revision,
-        MistakeItemEntity? item, int subject, Source[] pages, string caller, CancellationToken ct)
+        MistakeItemEntity? item, int subject, Source[] pages, string caller, Func<int, Task<byte[]>> image, CancellationToken ct)
     {
         var work = q.Work ?? new Ticket();
         if (op is not ("feedback" or "withdraw" or "status") && q.Grant == Guid.Empty)
@@ -36,11 +36,18 @@ internal sealed partial class MaterialReview
         if (op == "feedback-context")
         {
             var ticket = await queue.Lock(ct);
-            queue.Require(ticket, revision);
+            queue.RequireContext(ticket, revision);
             var target = ReviewQueueStore.Target(ticket!);
             if (located != null)
             {
-                if (q.Position > 0)
+                if (target.Category == "mistakeAudit")
+                {
+                    if (located.Target.ItemId != q.Id || located.Job.Id != target.Job ||
+                        located.Target.Question.Id != target.Question || q.Position != 0)
+                        throw new WorkConflict("Invalid audit target.");
+                    images.Add(Convert.ToBase64String(await image(0)));
+                }
+                else if (q.Position > 0)
                     images.Add(Convert.ToBase64String(await extraction.OriginalAsync(located, q.Position, ct)));
                 var marking = item?.SourceDetail == null ? null :
                     System.Text.Json.Nodes.JsonNode.Parse(item.SourceDetail)?["marking"];
@@ -104,6 +111,14 @@ internal sealed partial class MaterialReview
             if (located?.Job.Status == "Succeeded")
                 await ExtractionService.ArchiveIfReviewedAsync(db, located.Job, ct);
             return new { item.Id, record.ReviewStatus, verified = true };
+        }
+        if (op == "resolve" && work.Decision == "confirmed")
+        {
+            var row = await queue.Lock(ct);
+            if (row != null && row.State != "completed" && ReviewQueueStore.Target(row).Category == "mistakeAudit" &&
+                (located == null || located.Job.Version != work.Revision || located.Job.Id != ReviewQueueStore.Target(row).Job ||
+                 located.Target.ItemId != q.Id || item?.ReviewStatus != (int)ReviewStatus.Confirmed))
+                throw new WorkConflict("The audited picture changed.");
         }
         var result = await queue.Execute(op, subject, revision, ct, Apply, context,
             canStart: item == null && pages.All(p => p.EditToken == null));
