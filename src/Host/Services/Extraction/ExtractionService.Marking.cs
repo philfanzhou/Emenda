@@ -22,6 +22,43 @@ public sealed partial class ExtractionService
     internal static Guid LinkId(string caller, Guid student, string kind, Guid material, Guid question) =>
         Payload.Identity($"marking:{caller}:{student:N}:{kind}:{material:N}:{question:N}");
 
+    // A material can carry a completed extraction independently of a marking admission.
+    // Only use the owning archive and immutable page provenance, never a client-provided item ID.
+    private static async Task<Guid[]> MaterialQuestionsAsync(MistakeDbContext db, string caller,
+        MaterialReview.Input scope, Guid[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0 || scope.Kind is not ("worksheet" or "exam")) return [];
+        var student = scope.Student.ToString();
+        var owner = "caller:" + caller;
+        var linked = await db.Database.SqlQuery<Guid>($"""
+            WITH archive AS (
+                SELECT analysis_job FROM student_exam WHERE {scope.Kind}='exam'
+                    AND id={scope.Id} AND student_id={student} AND subject=ANY({scope.Subjects})
+                UNION ALL
+                SELECT analysis_job FROM student_worksheet WHERE {scope.Kind}='worksheet'
+                    AND id={scope.Id} AND student_id={student} AND caller={owner}
+            )
+            SELECT q.id AS "Value" FROM archive h
+            JOIN extraction_job j ON j.id=h.analysis_job AND j.student_id={student} AND j.caller={owner}
+            JOIN extraction_question q ON q.job_id=j.id AND q.active AND q.id=ANY({ids})
+            JOIN mistake_item m ON m.id=q.item_id AND m.student_id={student}
+                AND m.source_caller={caller} AND m.subject=ANY({scope.Subjects})
+            """).ToArrayAsync(ct);
+        if (scope.Kind != "worksheet" || linked.Length == ids.Length) return linked;
+        var requested = ids.Select(i => i.ToString()).ToArray();
+        var recovered = await db.Database.SqlQuery<string>($"""
+            SELECT r->>'questionId' AS "Value" FROM student_worksheet h
+            JOIN student_material_annotation a ON a.student_id=h.student_id AND a.caller={caller}
+                AND a.source_kind='worksheet' AND a.source_id=h.id AND a.source_image_key=h.pages[a.position]::text
+            CROSS JOIN LATERAL jsonb_array_elements(a.document_json->'recovery'->'items') r
+            JOIN mistake_item m ON m.student_id=h.student_id AND m.id::text=r->>'itemId'
+                AND (m.source_caller={caller} OR m.source_caller IS NULL) AND m.subject=ANY({scope.Subjects})
+            WHERE h.id={scope.Id} AND h.student_id={student} AND h.caller={owner}
+                AND r->>'kind'='worksheet' AND r->>'id'=h.id::text AND r->>'questionId'=ANY({requested})
+            """).ToArrayAsync(ct);
+        return linked.Union(recovered.Select(Guid.Parse)).ToArray();
+    }
+
     internal async Task<IResult> MarkingAsync(string caller, MaterialReview.Input scope, string op, Admission input, CancellationToken ct)
     {
         var student = scope.Student.ToString();
@@ -39,7 +76,8 @@ public sealed partial class ExtractionService
                                where links.Contains(q.Id) && j.StudentId == student && j.Caller == owner &&
                                    j.SourceKey.StartsWith(MarkingPrefix) && q.ItemId != null
                                select q.Id).ToArrayAsync(ct);
-            return Results.Json(new { ids = found.Select(k => keys[k]) });
+            var existing = await MaterialQuestionsAsync(db, caller, scope, ids, ct);
+            return Results.Json(new { ids = found.Select(k => keys[k]).Union(existing) });
         }
         if (input.Question is not { Answers: { Length: > 0 } } question || question.Id == Guid.Empty ||
             input.Revision < 1 || input.RequestId == Guid.Empty || !scope.Subjects.Contains(input.Subject) || string.IsNullOrWhiteSpace(input.Snapshot))
@@ -71,6 +109,11 @@ public sealed partial class ExtractionService
         }
         if (jobId == null && op != "admit")
             return op == "sync" ? Results.Json(new { linked = false }) : Results.Conflict();
+        // An existing material question is already owned by its original extraction.
+        // Never create a staging job, crop, audit or second item for a stale collection request.
+        if (op == "admit" && jobId == null &&
+            (await MaterialQuestionsAsync(db, caller, scope, [question.Id], ct)).Length != 0)
+            return Results.Conflict(new { error = "already_collected" });
         if (op == "admit" && (jobId == null || await db.ExtractionJobs.AnyAsync(j => j.Id == jobId && j.Status == "Staging", ct)))
         {
             var staged = await SubmitCoreAsync(new(caller, actor), student, null, sourceKey, sourceBytes, true, ct);

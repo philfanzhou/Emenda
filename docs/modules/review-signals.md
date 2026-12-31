@@ -7,3 +7,7 @@ Migration 54 keeps initial review dispatch for newly eligible exams and caller-o
 Extraction uses a separate PostgreSQL session listening on ruoyu_extraction before draining jobs, corrections, supplements and storage cleanup. Retries and running leases set the next deadline. Retained objects sleep until revision or deletion. Reconnect performs a fresh drain. Do not use transaction pooling for listeners. Roll back with the matching database snapshot.
 
 First admission also sends the existing transactional review notification for a separate mistakeAudit ticket. No new listener or polling interval is required. The [admission contract](../Integration/Marking.md#first-admission-audit) defines gating, resolution and replay.
+
+## Admission identity
+
+The material review adapter recognizes questions already attached through the owning archive's extraction or its immutable recovery evidence. Lookup requires the same caller, student, material, subject scope and question ID. A stale attempt to collect such a question returns a conflict before staging a new extraction, preserving the original item and its learning history. A new marking admission still uses its regular idempotent receipt. Worksheet saves cannot create, drop or replace page recovery provenance.
