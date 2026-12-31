@@ -10,7 +10,6 @@ using Emenda.Host.Security;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Images;
 using Emenda.Service.Intake;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host;
@@ -53,6 +52,10 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         try { return await service.RunAsync(caller, input, operation, ct); }
         catch (WorkConflict ex) { return Results.Conflict(new { error = ex.Message }); }
         catch (ExamReportStore.Conflict) { return Results.Conflict(); }
+        catch (ExtractionException ex) when (input.Kind == "mistake" && ex.Status is 404 or 503)
+        {
+            return Results.StatusCode(ex.Status);
+        }
         catch (ExtractionException) { return Results.Conflict(); }
         catch (JsonException) { return Results.BadRequest(); }
         catch (FormatException) { return Results.BadRequest(); }
@@ -128,14 +131,9 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         async Task<byte[]> ImageAsync(int i)
         {
             if (!mistake) return (await extraction.ReadPageAsync(student, sheet!.Pages[i], null, ct, exam ? q.Id : null)).Bytes;
-            var result = await MistakeImageEndpoints.ReadImageCoreAsync(q.Id, i, ImageVariants.Full, db, oss,
+            var picture = await MistakeImageReader.ReadAsync(q.Id, i, ImageVariants.Full, db, oss,
                 managed, extraction, logs, ct, mistakes);
-            return result switch
-            {
-                FileContentHttpResult file => file.FileContents.ToArray(),
-                FileStreamHttpResult file => await MistakeImageEndpoints.ReadLegacyStreamAsync(file.FileStream, ct),
-                _ => throw new ExtractionException("picture_unavailable", 409)
-            };
+            return await picture.ReadBytesAsync(ct);
         }
         if (op == "page")
         {
