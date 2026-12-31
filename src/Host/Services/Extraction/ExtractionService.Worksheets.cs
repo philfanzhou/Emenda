@@ -34,7 +34,16 @@ public sealed partial class ExtractionService
         {
             var pages = await ArchivePageChecks.ClaimAsync(db, student, owner, false, id, ids, reuse, historical != null || observeOnly, ct);
             await BindArchiveFilesAsync(db, student, id, pages, ct, worksheet: true);
-            if (historical != null) await PreserveWorksheetSummaryAsync(db, historical, ct);
+            if (historical != null)
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE mistake_item m SET material_kind='worksheet', material_id={id}, material_question_id=q.id
+                    FROM extraction_question q WHERE q.job_id={historical.Id} AND q.item_id=m.id
+                      AND m.student_id={student} AND m.material_id IS NULL AND m.source_exam_id IS NULL
+                      AND 'caller:'||m.source_caller={owner}
+                    """, ct);
+                await PreserveWorksheetSummaryAsync(db, historical, ct);
+            }
         }
         await tx.CommitAsync(ct);
     }
@@ -57,7 +66,7 @@ public sealed partial class ExtractionService
         await using var db = Open();
         var candidates = await db.ExtractionJobs.AsNoTracking().Where(j => j.Caller.StartsWith("caller:") &&
             (j.SourceKey.StartsWith("images:") || j.SourceKey.StartsWith("images-manual:")) &&
-            !j.SourceKey.StartsWith(ExamKeyPrefix) && !j.SourceKey.StartsWith("images-manual:worksheet:"))
+            !j.SourceKey.StartsWith(MarkingPrefix) && !j.SourceKey.StartsWith(ExamKeyPrefix) && !j.SourceKey.StartsWith("images-manual:worksheet:"))
             .Select(j => j.Id).ToListAsync(ct);
         int checkedCount = 0, imported = 0, failed = 0;
         foreach (var id in candidates)

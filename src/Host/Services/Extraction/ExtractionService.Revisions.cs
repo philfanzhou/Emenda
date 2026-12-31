@@ -128,6 +128,12 @@ public sealed partial class ExtractionService
             SELECT CASE WHEN count(*) = 1 THEN (array_agg(id))[1] END AS "Value"
             FROM student_exam WHERE student_id={job.StudentId} AND analysis_job={job.Id}
             """).SingleAsync(ct);
+        var worksheetId = await db.Database.SqlQuery<Guid?>($"""
+            SELECT id AS "Value" FROM student_worksheet
+            WHERE student_id={job.StudentId} AND caller={job.Caller} AND analysis_job={job.Id}
+            """).SingleOrDefaultAsync(ct);
+        if (examId.HasValue && worksheetId.HasValue)
+            throw new ExtractionException("question_source_conflict", 409);
         var published = new List<ExtractionQuestionView>();
         foreach (var proposed in snapshot.Questions)
         {
@@ -166,7 +172,10 @@ public sealed partial class ExtractionService
             if (collected && row.ItemId is null && proposed.HasImage())
             {
                 item = new() { Id = Guid.NewGuid(), StudentId = job.StudentId, Subject = proposed.Question.Subject,
-                    SourceExamId = examId, Grade = proposed.Question.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",
+                    MaterialKind = examId.HasValue ? "exam" : worksheetId.HasValue ? "worksheet" : null,
+                    MaterialId = examId ?? worksheetId,
+                    MaterialQuestionId = examId.HasValue || worksheetId.HasValue ? row.Id : null,
+                    SourceExamId = examId, Grade = proposed.Question.Grade ?? job.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",
                     SourceDetail = Payload.Serialize(new { questionId = row.Id }),
                     SourceRegions = PublishedRegions(proposed),
                     ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = now };
@@ -184,7 +193,7 @@ public sealed partial class ExtractionService
                     throw new ExtractionException("review_conflict", 409);
                 RetainBeforeCorrection(db, item, actor, reason, job.Version + 1, now);
                 item.Subject = proposed.Question.Subject;
-                item.Grade = proposed.Question.Grade ?? 0;
+                item.Grade = proposed.Question.Grade ?? item.Grade;
                 item.SourceRegions = PublishedRegions(proposed);
                 item.ReviewStatus = collected ? (int)ReviewStatus.PendingReview : (int)ReviewStatus.Rejected;
                 MistakeSource.SetAnalysis(item, collected

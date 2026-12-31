@@ -25,6 +25,7 @@ public static partial class MistakeHttpEndpoints
         var group = app.MapGroup("/api");
         group.MapGet("/mistakes/{id:guid}", GetMistakeItem);
         group.MapGet("/mistakes/by-upload/{sourceUploadId}", GetMistakeItemsByUpload);
+        group.MapGet("/mistakes/material-counts", CountMaterialsAsync);
         group.MapGet("/mistakes", GetMistakeItemList);
         group.MapPut("/mistakes/{id:guid}", UpdateMistakeItem);
         group.MapDelete("/mistakes/{id:guid}", DeleteMistakeItem);
@@ -59,6 +60,18 @@ public static partial class MistakeHttpEndpoints
         });
     }
 
+    private static bool ValidMaterial(string? kind) => kind is "exam" or "worksheet" or "homework";
+
+    private static async Task<IResult> CountMaterialsAsync([FromQuery] string studentId,
+        [FromQuery] string materialKind, [FromQuery] Guid[] ids, IMistakeDomainService service, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(studentId) || !ValidMaterial(materialKind)
+            || ids.Length is 0 or > 20 || ids.Contains(Guid.Empty))
+            return ErrorKind("invalid_material", 400);
+        var counts = await service.CountMaterialsAsync(studentId, materialKind, ids, ct);
+        return MistakeHttpResponse.Ok(new { materialKind, counts });
+    }
+
     // GET /api/mistakes
     private static async Task<IResult> GetMistakeItemList(
         [FromQuery] string? studentId,
@@ -68,8 +81,15 @@ public static partial class MistakeHttpEndpoints
         [FromQuery] int page,
         [FromQuery] int size,
         [FromQuery] Guid? examId,
+        [FromQuery] string? materialKind,
+        [FromQuery] Guid? materialId,
         IMistakeDomainService mistakeService)
     {
+        if ((materialKind != null || materialId.HasValue) &&
+            (!ValidMaterial(materialKind) || !materialId.HasValue || materialId == Guid.Empty
+                || examId.HasValue || string.IsNullOrWhiteSpace(studentId) || reviewStatus is not (0 or 2 or 4)))
+            return ErrorKind("invalid_material", 400);
+
         (page, size) = MistakeListPaging.Normalize(page, size);
 
         var (items, totalCount) = await mistakeService.GetMistakeItemListAsync(
@@ -78,9 +98,11 @@ public static partial class MistakeHttpEndpoints
             grade,
             reviewStatus,
             page,
-            size, examId);
+            size, examId, materialKind, materialId);
 
         var result = BuildPageResult(items, totalCount, page, size);
+        result.MaterialKind = materialKind;
+        result.MaterialId = materialId;
         result.ExamId = examId;
         return MistakeHttpResponse.Ok(result);
     }

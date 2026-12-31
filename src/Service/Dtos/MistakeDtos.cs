@@ -38,6 +38,9 @@ public class MistakeItemDto
     public string StudentId { get; set; } = string.Empty;
     public int Subject { get; set; }
     public int Grade { get; set; }
+    public string? MaterialKind { get; set; }
+    public Guid? MaterialId { get; set; }
+    public Guid? MaterialQuestionId { get; set; }
     public string SourceUploadId { get; set; } = string.Empty;
     public List<SourceRegionDto> SourceRegions { get; set; } = new();
     public ReviewStatus ReviewStatus { get; set; }
@@ -89,6 +92,8 @@ public sealed record MistakeAnalysisSnapshotDto(string Statement, string? Studen
 
 public class MistakeItemPageResult
 {
+    public string? MaterialKind { get; set; }
+    public Guid? MaterialId { get; set; }
     public Guid? ExamId { get; set; }
     public List<MistakeItemDto> Items { get; set; } = new();
     public PageMetaDto PageMeta { get; set; } = new();

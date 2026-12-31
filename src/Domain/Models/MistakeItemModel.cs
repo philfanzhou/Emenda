@@ -9,6 +9,9 @@ public class MistakeItemModel
     public string StudentId { get; set; } = string.Empty;
     public int Subject { get; set; }
     public int Grade { get; set; }
+    public string? MaterialKind { get; set; }
+    public Guid? MaterialId { get; set; }
+    public Guid? MaterialQuestionId { get; set; }
     public string SourceUploadId { get; set; } = string.Empty;
     public List<SourceRegionModel> SourceRegions { get; set; } = new();
     public int ReviewStatus { get; set; }

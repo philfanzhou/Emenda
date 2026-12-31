@@ -472,6 +472,10 @@ namespace Emenda.Database.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("source_regions");
 
+                    b.Property<string>("MaterialKind").HasColumnType("text").HasColumnName("material_kind");
+                    b.Property<Guid?>("MaterialId").HasColumnType("uuid").HasColumnName("material_id");
+                    b.Property<Guid?>("MaterialQuestionId").HasColumnType("uuid").HasColumnName("material_question_id");
+
                     b.Property<Guid?>("SourceExamId").HasColumnType("uuid").HasColumnName("source_exam_id");
 
                     b.Property<string>("SourceUploadId")
@@ -502,6 +506,9 @@ namespace Emenda.Database.Migrations
                     b.HasIndex("ReviewStatus");
 
                     b.HasIndex("SourceUploadId");
+
+                    b.HasIndex("StudentId", "MaterialKind", "MaterialId", "MaterialQuestionId", "SourceCaller")
+                        .IsUnique().HasDatabaseName("mistake_material_idx");
 
                     b.HasIndex("StudentId", "SourceExamId").HasDatabaseName("mistake_item_source_exam_idx");
 

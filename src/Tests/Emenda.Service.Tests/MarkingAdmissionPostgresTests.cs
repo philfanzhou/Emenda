@@ -48,6 +48,7 @@ public sealed class MarkingAdmissionPostgresTests
         {
             requestId = Guid.NewGuid(),
             snapshot = "v1",
+            grade = 9,
             subject = 2,
             images,
             regions,
@@ -75,6 +76,28 @@ public sealed class MarkingAdmissionPostgresTests
         var writes = await Task.WhenAll(Success("admit", request), Success("admit", request));
         Assert.Single(writes.Where(w => !w.GetProperty("replayed").GetBoolean()));
         var item = writes[0].GetProperty("itemId").GetGuid();
+        using var reader = app.CreateClient();
+        reader.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var filter = $"/api/mistakes?studentId={student}&grade=0&subject=0&reviewStatus=4&page=1&size=10";
+        var sourceFilter = $"&materialKind=homework&materialId={source}";
+        var countsUrl = $"/api/mistakes/material-counts?studentId={student}&materialKind=homework&ids={source}";
+        async Task AssertCountAsync(int expected)
+        {
+            var page = (await reader.GetFromJsonAsync<JsonElement>(filter + sourceFilter)).GetProperty("data");
+            Assert.Equal(source, page.GetProperty("materialId").GetGuid());
+            Assert.Equal(expected, page.GetProperty("pageMeta").GetProperty("totalCount").GetInt32());
+            var counts = (await reader.GetFromJsonAsync<JsonElement>(countsUrl)).GetProperty("data").GetProperty("counts");
+            Assert.Equal(expected, counts.GetProperty(source.ToString()).GetInt32());
+            if (expected == 0) return;
+            var linked = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(id, linked.GetProperty("materialQuestionId").GetGuid());
+            Assert.Equal(item, linked.GetProperty("id").GetGuid());
+            Assert.Equal(9, linked.GetProperty("grade").GetInt32());
+        }
+        await AssertCountAsync(1);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(filter + "&materialKind=exam")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(filter + sourceFilter + $"&examId={source}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(countsUrl + string.Concat(Enumerable.Repeat($"&ids={source}", 20)))).StatusCode);
         Assert.Equal(item, writes[1].GetProperty("itemId").GetGuid());
         Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
         // Adopt the standard header without changing the owner or weakening the legacy pair.
@@ -101,7 +124,10 @@ public sealed class MarkingAdmissionPostgresTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/mistakes")).StatusCode);
         await store.UpdateAsync("exercita", null, null, scopes: ["review.read"]);
         var owner = (await registry.ListAsync()).Single(c => c.Name == "http-tests");
-        Assert.NotNull(await store.RotateAsync(owner, ApiCredential.GenerateKey(), "operator", default));
+        var productKey = ApiCredential.GenerateKey();
+        Assert.NotNull(await store.RotateAsync(owner, productKey, "operator", default));
+        reader.DefaultRequestHeaders.Remove("X-Emenda-Api-Key");
+        reader.DefaultRequestHeaders.Add("X-Api-Key", productKey);
         await store.UpdateAsync(owner.Name, false, null);
         Assert.Equal(HttpStatusCode.Forbidden, (await Call("admitted", query)).StatusCode);
         await store.UpdateAsync(owner.Name, true, null);
@@ -192,8 +218,10 @@ public sealed class MarkingAdmissionPostgresTests
         Assert.True((await Success("sync", sync)).GetProperty("replayed").GetBoolean());
         await using (var corrected = database.CreateContext())
             Assert.Equal(3, (await corrected.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
+        await AssertCountAsync(0);
         await Success("sync", sync with { revision = 3, requestId = Guid.NewGuid(), question = request.question });
         var otherSource = Guid.NewGuid();
+        await AssertCountAsync(1);
         var other = await Success("admit", request with { requestId = Guid.NewGuid() }, otherSource);
         await Success("sync", sync with { requestId = Guid.NewGuid() }, otherSource);
         Assert.NotEqual(item, other.GetProperty("itemId").GetGuid());
