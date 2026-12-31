@@ -1,12 +1,9 @@
 using Emenda.Host.Services.Images;
 using Emenda.Common.Oss;
 using Emenda.Database;
-using Emenda.Database.Entities;
 using Emenda.Host.Security;
 using Emenda.Host.Services.Extraction;
-using Emenda.Service;
 using Emenda.Service.Intake;
-using Microsoft.EntityFrameworkCore;
 
 namespace Emenda.Host;
 
@@ -16,8 +13,6 @@ namespace Emenda.Host;
 /// </summary>
 public static class MistakeImageEndpoints
 {
-    internal const int MaxLegacyBytes = 15 * 1024 * 1024;
-
     public static WebApplication MapMistakeImageEndpoints(this WebApplication app)
     {
         app.MapGet("/api/mistakes/{id:guid}/images/{index:int}", ReadImageAsync);
@@ -36,64 +31,15 @@ public static class MistakeImageEndpoints
     }
 
     internal static async Task<IResult> ReadImageCoreAsync(Guid id, int index, string? size,
-        MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct,
-        IQueryable<MistakeItemEntity>? visibleItems = null)
+        MistakeDbContext db, IOssService oss, ManagedLegacyImageStore managed, ExtractionService extraction, ILoggerFactory loggers, CancellationToken ct)
     {
-        if (ImageVariants.Normalize(size) is not { } display) return Error("invalid_size", 400);
         try
         {
-            // Apply any additional student/review restrictions in the same query that loads the file references.
-            var item = await (visibleItems ?? db.MistakeItems).AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
-            if (item is null || index < 0 || index >= item.SourceRegions.Count) return Error("not_found", 404);
-            var path = item.SourceRegions[index].SourceImagePath ?? "";
-            if (item.SourceKind == MistakeSource.Extraction)
-            {
-                if (MistakeSource.ExtractionJobId(item) is not { } jobId) return Error("not_found", 404);
-                return File(await extraction.ReadItemImageAsync(item, jobId, index, display, ct));
-            }
-            if (path.StartsWith(ManagedLegacyImageSchema.Prefix, StringComparison.Ordinal))
-                return await managed.ReadAsync(db, path, display, ct);
-            if (MistakeHttpEndpoints.IsWorksheetPagePath(path) || !path.StartsWith("mistakes/", StringComparison.Ordinal) || path.StartsWith("mistakes/extractions/", StringComparison.Ordinal)
-                || ThumbnailHelper.IsThumbnailPath(path))
-                return Error("not_found", 404);
-            // Retired conversation evidence belongs to other callers; a legacy row cannot be pointed at it.
-            if (MistakeHttpEndpoints.IsRetiredConversationPath(path)) return Error("not_found", 404);
-            var objectSize = display == ImageVariants.Full ? await oss.GetObjectSizeAsync(path, ct) : null;
-            if (objectSize is null && !await oss.ObjectExistsAsync(path).WaitAsync(ct)) return Error("not_found", 404);
-            async Task<byte[]> Parent(CancellationToken token) =>
-                await ReadLegacyStreamAsync(await oss.DownloadAsync(path).WaitAsync(token), token);
-            if (display == ImageVariants.Full)
-            {
-                if (objectSize > MaxLegacyBytes) return Error("image_unavailable", 503);
-                return new StreamedObjectResult(oss, path, MediaType(path), ct);
-            }
-            return File((await ImageVariants.ReadOrCreateAsync(oss, path, display, Parent, ct), ImageVariants.ContentType));
+            var picture = await MistakeImageReader.ReadAsync(id, index, size, db, oss, managed, extraction, loggers, ct);
+            return picture.ToResponse(ct);
         }
         catch (ExtractionException error) { return Error(error.Code, error.Status); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception error) when (error is ImageMagick.MagickException or InvalidDataException or IOException)
-        {
-            loggers.CreateLogger("MistakeImages").LogWarning("Mistake image unavailable {ErrorType}", error.GetType().Name);
-            return Error("image_unavailable", 503);
-        }
     }
-
-    internal static async Task<byte[]> ReadLegacyStreamAsync(Stream source, CancellationToken ct)
-    {
-        await using var stream = source;
-        return await ImageBytes.ReadAsync(stream, MaxLegacyBytes, ct)
-            ?? throw new InvalidDataException("Image exceeds its size budget.");
-    }
-
-    private static string MediaType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".png" => "image/png",
-        ".webp" => "image/webp",
-        _ => "image/jpeg"
-    };
-
-    // The item address is stable while a correction can replace its picture, so responses are not cached.
-    private static IResult File((byte[] Bytes, string ContentType) image) => Results.File(image.Bytes, image.ContentType);
 
     // Same error envelope as the rest of the /api/mistakes namespace.
     private static IResult Error(string code, int status) => Results.Json(new { success = false, errorKind = code }, statusCode: status);

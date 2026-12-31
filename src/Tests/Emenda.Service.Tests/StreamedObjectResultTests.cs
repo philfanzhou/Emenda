@@ -18,7 +18,9 @@ public sealed class StreamedObjectResultTests
         try
         {
             var storage = new LocalFileOssService(root);
-            var result = new StreamedObjectResult(storage, path, "image/jpeg", default);
+            var picture = MistakePicture.Stored(storage, path, "image/jpeg");
+            var result = Assert.IsType<StreamedObjectResult>(picture.ToResponse(default));
+            Assert.Equal(bytes, await picture.ReadBytesAsync(default));
             var context = new DefaultHttpContext();
             context.Response.Body = new MemoryStream();
 
