@@ -127,12 +127,52 @@ public sealed class MarkingAdmissionPostgresTests
         var retry = await Success("admit", request with { requestId = Guid.NewGuid() });
         Assert.Equal(item, retry.GetProperty("itemId").GetGuid());
         Assert.Equal(HttpStatusCode.Conflict, (await Call("admit", request with { snapshot = "changed" })).StatusCode);
+        using (var denied = await client.PostAsJsonAsync("/api/repractice/review/tasks", new
+        {
+            kind = "mistake", student, actor, grant, subjects = new[] { 2 }, id = item, work = new { }
+        })) Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        await store.UpdateAsync(previous.Name, null, null, scopes: ["review.read", "review.tasks", "mistake.collect",
+            "mistake.recrop", "mistake.sync"]);
+        async Task<JsonElement> Audit(string op, object work)
+        {
+            using var reply = await client.PostAsJsonAsync("/api/repractice/review/" + op,
+                new { kind = "mistake", student, actor, grant, subjects = new[] { 2 }, id = item, work });
+            var json = await reply.Content.ReadAsStringAsync();
+            Assert.True(reply.IsSuccessStatusCode, $"{reply.StatusCode}: {json}");
+            return JsonSerializer.Deserialize<JsonElement>(json);
+        }
+        var task = Assert.Single((await Audit("tasks", new { })).GetProperty("tasks").EnumerateArray());
+        Assert.Equal("mistakeAudit", task.GetProperty("target").GetString());
+        var taskId = task.GetProperty("taskId").GetGuid();
+        var lease = (await Audit("claim", new { taskId })).GetProperty("data").GetProperty("lease").GetGuid();
+        var before = await Audit("feedback-context", new { taskId, lease });
+        Assert.NotEmpty(Assert.Single(before.GetProperty("images").EnumerateArray()).GetBytesFromBase64());
+        await using (var gate = database.CreateContext())
+            Assert.False(await gate.LearningItems(student.ToString()).IgnoreQueryFilters().AnyAsync());
         var revised = await Success("recrop", request with
         {
             requestId = Guid.NewGuid(),
             regions = new[] { regions[0] with { X0 = .25 }, regions[1] }
         });
         Assert.Equal(item, revised.GetProperty("itemId").GetGuid());
+        var after = await Audit("feedback-context", new { taskId, lease });
+        var current = after.GetProperty("data");
+        Assert.NotEqual(Assert.Single(before.GetProperty("images").EnumerateArray()).GetString(),
+            Assert.Single(after.GetProperty("images").EnumerateArray()).GetString());
+        var decision = new { taskId, lease, decision = "confirmed", reason = "Picture verified", body = "fixture",
+            fragment = current.GetProperty("version").GetString(),
+            revision = current.GetProperty("context").GetProperty("version").GetInt32() };
+        Assert.NotEqual(before.GetProperty("data").GetProperty("version").GetString(), decision.fragment);
+        using (var stale = await client.PostAsJsonAsync("/api/repractice/review/resolve", new
+        {
+            kind = "mistake", student, actor, grant, subjects = new[] { 2 }, id = item,
+            work = decision with { fragment = before.GetProperty("data").GetProperty("version").GetString() }
+        })) Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        for (var i = 0; i < 2; i++)
+            Assert.Equal("corrected", (await Audit("resolve", decision)).GetProperty("data").GetProperty("outcome").GetString());
+        Assert.Empty((await Audit("tasks", new { })).GetProperty("tasks").EnumerateArray());
+        await using (var gate = database.CreateContext())
+            Assert.True(await gate.LearningItems(student.ToString()).IgnoreQueryFilters().AnyAsync());
         var sync = new
         {
             requestId = Guid.NewGuid(),
@@ -153,7 +193,9 @@ public sealed class MarkingAdmissionPostgresTests
         await using (var corrected = database.CreateContext())
             Assert.Equal(3, (await corrected.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
         await Success("sync", sync with { revision = 3, requestId = Guid.NewGuid(), question = request.question });
-        var other = await Success("admit", request with { requestId = Guid.NewGuid() }, Guid.NewGuid());
+        var otherSource = Guid.NewGuid();
+        var other = await Success("admit", request with { requestId = Guid.NewGuid() }, otherSource);
+        await Success("sync", sync with { requestId = Guid.NewGuid() }, otherSource);
         Assert.NotEqual(item, other.GetProperty("itemId").GetGuid());
         await using var db = database.CreateContext();
         Assert.Equal(2, await db.MistakeItems.IgnoreQueryFilters().CountAsync());
@@ -208,7 +250,14 @@ public sealed class MarkingAdmissionPostgresTests
             Assert.NotEqual(item, saved.GetProperty("itemId").GetGuid());
             Assert.Equal(HttpStatusCode.Conflict, (await Call("sync", sync, material)).StatusCode);
         }
-        Assert.Equal(issue, await db.Database.SqlQueryRaw<Guid>("""SELECT id AS "Value" FROM review_task WHERE kind='mistake'""").SingleAsync());
+        Assert.Equal(1, await db.Database.SqlQueryRaw<int>("""
+            SELECT count(*)::int AS "Value" FROM review_task WHERE payload->>'category'='mistakeAudit'
+                AND state='completed' AND result->>'outcome'='rejected'
+            """).SingleAsync());
+        Assert.Equal(4, await db.Database.SqlQueryRaw<int>("""
+            SELECT count(*)::int AS "Value" FROM review_task WHERE payload->>'category'='mistakeAudit'
+            """).SingleAsync());
+        Assert.Equal(issue, await db.Database.SqlQueryRaw<Guid>("""SELECT id AS "Value" FROM review_task WHERE kind='mistake' AND payload->>'category'='misjudged'""").SingleAsync());
         Assert.Equal(1, await db.Database.SqlQueryRaw<int>("""
             SELECT count(*)::int AS "Value" FROM review_task
             WHERE kind='mistake' AND state='superseded' AND lease IS NULL AND result->>'verified'='true'

@@ -26,7 +26,7 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     {
         var key = Key;
         db.CallerScope = key.Caller;
-        return db.MistakeItems.AsNoTracking().Where(m =>
+        return db.LearningItems(key.StudentId).Where(m =>
             m.StudentId == key.StudentId && m.ReviewStatus == (int)ReviewStatus.Confirmed);
     }
 

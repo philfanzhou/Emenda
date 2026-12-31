@@ -164,7 +164,7 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         var subject = item?.Subject ?? sheet?.Subject;
         if (work)
         {
-            var answer = await WorkAsync(q, op, queue, revision, item, subject ?? 0, pages, caller, ct);
+            var answer = await WorkAsync(q, op, queue, revision, item, subject ?? 0, pages, caller, ImageAsync, ct);
             await tx!.CommitAsync(ct);
             return answer;
         }

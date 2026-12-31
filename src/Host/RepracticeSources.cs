@@ -53,7 +53,7 @@ internal static class RepracticeSources
               AND state IN ('pending','processing','retrying','waiting_evidence')
               AND payload->>'category' IN ('misjudged','other','answer','wrongCrop','merged')
             """).ToArrayAsync(ct);
-        var rows = db.MistakeItems.AsNoTracking().Where(m => !disputed.Contains(m.Id) && m.StudentId == input.StudentId &&
+        var rows = db.LearningItems(input.StudentId).Where(m => !disputed.Contains(m.Id) && m.StudentId == input.StudentId &&
             input.Subjects.Contains(m.Subject) && m.ReviewStatus == (int)ReviewStatus.Confirmed);
         if (input.ExamId is Guid exam) rows = rows.Where(m => m.SourceExamId == exam);
         if (input.After is Guid after) rows = rows.Where(m => m.Id.CompareTo(after) > 0);

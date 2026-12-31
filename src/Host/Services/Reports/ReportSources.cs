@@ -99,7 +99,7 @@ internal sealed class ReportSources(MistakeDbContext db)
             throw new ExtractionException("report_original_unavailable", 409);
         var originals = pages.Select(p => new Original(p.Id, p.Sha256, p.Mime, p.Position, p.Width, p.Height, p.Orientation,
             p.AnnotationVersion, p.Annotations == null ? null : VisibleMarks(p.Annotations))).ToArray();
-        var rows = await db.MistakeItems.AsNoTracking()
+        var rows = await db.LearningItems(scope.Student)
             .Where(i => i.StudentId == scope.Student && i.SourceExamId == scope.Exam && i.Subject == scope.Subject)
             .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
             .Select(i => new { i.Id, i.ReviewStatus, i.Content, i.SourceRegions, i.UpdatedAt, i.ReviewedAt }).ToListAsync(ct);
