@@ -64,8 +64,6 @@
     <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/references/physics.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/SKILL.md" />
     <TeachingSkill Include="Mcp/Skills/emenda-mistake-analysis/manifest.json" />
-    <TeachingSkill Include="Mcp/Skills/emenda-mistake-review/SKILL.md" />
-    <TeachingSkill Include="Mcp/Skills/emenda-mistake-review/manifest.json" />
     <Content Include="@(TeachingSkill)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="@(TeachingSkill)" />
     <InternalsVisibleTo Include="Emenda.Service.Tests" />

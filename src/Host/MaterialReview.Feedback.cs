@@ -81,7 +81,7 @@ internal sealed partial class MaterialReview
                 var result = await publications.PublishAsync(access, new(saved.Number, report, preview.Fingerprint, Guid.NewGuid()), ct);
                 return new { result.Revision, result.PublishedAt, verified = true };
             }
-            if (item == null || item.ReviewStatus is not (1 or 2)) throw new WorkConflict("Invalid mistake scope.");
+            if (item == null || item.WithdrawnAt != null) throw new WorkConflict("Invalid mistake scope.");
             if (work.Decision == "recrop" && target.Category is "crop" or "wrongCrop" && located != null &&
                 work.Revision == located.Job.Version)
                 return await extraction.RecropAsync(db, located, q.Actor, work, ct);
@@ -99,25 +99,22 @@ internal sealed partial class MaterialReview
                     throw new WorkConflict("The extraction changed.");
             }
             var record = await db.MistakeItems.SingleAsync(m => m.Id == item.Id, ct);
-            var old = record.ReviewStatus;
-            record.ReviewStatus = (int)ReviewStatus.Rejected;
-            record.ReviewerId = q.Actor.ToString();
-            record.ReviewedAt = record.UpdatedAt = DateTimeOffset.UtcNow;
+            record.WithdrawnAt = record.UpdatedAt = DateTimeOffset.UtcNow;
             db.ProcessLogs.Add(new() { Id = Guid.NewGuid(), MistakeItemId = item.Id, StudentId = student,
-                Action = (int)ProcessAction.ReviewRejected, CreatedAt = DateTimeOffset.UtcNow,
-                Details = JsonSerializer.Serialize(new { operation = "feedback_rejected", actor = q.Actor, previous = old,
+                Action = (int)ProcessAction.Withdrawn, CreatedAt = DateTimeOffset.UtcNow,
+                Details = JsonSerializer.Serialize(new { operation = "feedback_rejected", actor = q.Actor,
                     task = row.Id, returnReason = work.Reason }) });
             await db.SaveChangesAsync(ct);
             if (located?.Job.Status == "Succeeded")
-                await ExtractionService.ArchiveIfReviewedAsync(db, located.Job, ct);
-            return new { item.Id, record.ReviewStatus, verified = true };
+                await ExtractionService.ArchiveIfEmptyAsync(db, located.Job, ct);
+            return new { item.Id, record.WithdrawnAt, verified = true };
         }
         if (op == "resolve" && work.Decision == "confirmed")
         {
             var row = await queue.Lock(ct);
             if (row != null && row.State != "completed" && ReviewQueueStore.Target(row).Category == "mistakeAudit" &&
                 (located == null || located.Job.Version != work.Revision || located.Job.Id != ReviewQueueStore.Target(row).Job ||
-                 located.Target.ItemId != q.Id || item?.ReviewStatus != (int)ReviewStatus.Confirmed))
+                 located.Target.ItemId != q.Id || item is not { WithdrawnAt: null }))
                 throw new WorkConflict("The audited picture changed.");
         }
         var result = await queue.Execute(op, subject, revision, ct, Apply, context,

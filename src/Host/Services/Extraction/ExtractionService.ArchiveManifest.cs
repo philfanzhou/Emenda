@@ -30,7 +30,7 @@ public sealed partial class ExtractionService
             }
         foreach (var item in retained)
         {
-            // Confirmed items produced by extraction retain local crops, not Student originals.
+            // Active items produced by extraction retain local crops, not Student originals.
             // Do not release the job if a nonstandard record still references a shared parent.
             if (item.SourceRegions.Any(r => StudentOriginalReference.From(r.SourceImagePath) is not null ||
                 r.SourceImagePath.StartsWith("uploads/originals/", StringComparison.Ordinal)))

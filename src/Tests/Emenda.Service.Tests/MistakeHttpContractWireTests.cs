@@ -26,7 +26,7 @@ public sealed class MistakeHttpContractWireTests
             {
                 Id = id, StudentId = "synthetic-student", Subject = 1, Grade = 7, SourceUploadId = "synthetic-source",
                 SourceRegions = [new SourceRegionEntry { SourceImagePath = "mistakes/synthetic.png" }],
-                ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = DateTimeOffset.UtcNow
+                CreatedAt = DateTimeOffset.UtcNow
             });
             await db.SaveChangesAsync();
         }
@@ -45,7 +45,7 @@ public sealed class MistakeHttpContractWireTests
         }
         await Send("GET", "/api/mistakes/" + id);
         await Send("GET", "/api/mistakes/by-upload/synthetic-source");
-        var page = await Send("GET", "/api/mistakes?page=0&size=200&subject=0&grade=0&reviewStatus=0");
+        var page = await Send("GET", "/api/mistakes?page=0&size=200&subject=0&grade=0");
         page.GetProperty("data").GetProperty("pageMeta").GetProperty("size").GetInt32().Should().Be(100);
         await Send("PUT", "/api/mistakes/" + id, new { sourceRegions = Array.Empty<object>(), subject = 2 });
         await Send("POST", "/api/mistakes/presigned-url", new { objectPath = "mistakes/synthetic.png", expirySeconds = 0 });
@@ -58,7 +58,7 @@ public sealed class MistakeHttpContractWireTests
 
     [Theory]
     [InlineData("GET", "/api/mistakes", null, 400)]
-    [InlineData("GET", "/api/mistakes?page=bad&size=10&subject=0&grade=0&reviewStatus=0", null, 400)]
+    [InlineData("GET", "/api/mistakes?page=bad&size=10&subject=0&grade=0", null, 400)]
     [InlineData("GET", "/api/mistakes/not-a-guid", null, 404)]
     [InlineData("GET", "/api/mistakes/00000000-0000-0000-0000-000000000001", null, 404)]
     [InlineData("POST", "/api/mistakes/presigned-url", "{\"objectPath\":\"uploads/wrong.png\"}", 400)]

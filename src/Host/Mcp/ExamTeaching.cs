@@ -32,16 +32,14 @@ internal sealed class ExamTeaching
 
     internal static readonly Release[] Releases =
     [
-        new("emenda-exam-analysis", "19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28",
-            ["emenda_get_exam_analysis_context", "emenda_get_exam_page"], "1.1.0"),
+        new("emenda-exam-analysis", "a69b49fb72984f8b22220d698757abae54df9d42ebe7190f2ecc802a048e160b",
+            ["emenda_get_exam_analysis_context", "emenda_get_exam_page"], "1.2.0"),
         new("emenda-exam-grading", "8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702",
             ["emenda_get_exam"]),
         new("emenda-exam-annotation", "2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e",
             ["emenda_get_exam_annotations", "emenda_preview_exam_annotations"]),
-        new("emenda-mistake-analysis", "62e7f6004bdaaf00a7ab686bfcefc65000cd3445f72a5fd221fa306c03b46b80",
-            ["emenda_get_exam_page"], "1.3.0"),
-        new("emenda-mistake-review", "d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024",
-            ["emenda_get_exam_review"]),
+        new("emenda-mistake-analysis", "2bf949a8bcc8648861e83dabbfed648791490d0a36a819931a077a2f83cdb761",
+            ["emenda_get_exam_page"], "1.4.0"),
         RecordGuide,
     ];
 

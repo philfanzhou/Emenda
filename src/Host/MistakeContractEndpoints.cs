@@ -7,8 +7,8 @@ namespace Emenda.Host;
 /// <summary>Immutable release metadata, independent of every business dependency.</summary>
 public static class MistakeContractEndpoints
 {
-    public const string Version = "mistake-http-v15";
-    public const string ExtractionVersion = "emenda-extraction-v27";
+    public const string Version = "mistake-http-v16";
+    public const string ExtractionVersion = "emenda-extraction-v28";
     private static readonly byte[] Document = ReadDocument(Version);
     private static readonly IReadOnlyDictionary<string, byte[]> CurrentDocuments = new Dictionary<string, byte[]>
     {
@@ -19,6 +19,8 @@ public static class MistakeContractEndpoints
     private static readonly IReadOnlyDictionary<string, (byte[] Document, string Successor)> HistoricalDocuments =
         new Dictionary<string, (byte[], string)>
         {
+            ["emenda-extraction-v27"] = (ReadDocument("emenda-extraction-v27"), ExtractionVersion),
+            ["mistake-http-v15"] = (ReadDocument("mistake-http-v15"), Version),
             ["mistake-http-v1"] = (ReadDocument("mistake-http-v1"), Version),
             ["mistake-http-v2"] = (ReadDocument("mistake-http-v2"), Version),
             ["mistake-http-v3"] = (ReadDocument("mistake-http-v3"), Version),

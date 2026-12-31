@@ -46,11 +46,11 @@ public sealed class UnifiedMistakeContentHttpTests
         using var photo = RasterFixture.Create(1000, 500);
         var original = photo.ToByteArray(MagickFormat.Png);
         var path = await oss.UploadAsync(original, "page.png", "image/png", OssBucket.Mistakes, "legacy");
-        var id = Add(db, "image-links", (int)ReviewStatus.Confirmed, path,
+        var id = Add(db, "image-links", false, path,
             item => item.SourceRegions.Add(new() { SourceImagePath = path }));
         await db.SaveChangesAsync();
 
-        using var page = await GetAsync(client, $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page=1&size=10");
+        using var page = await GetAsync(client, $"/api/mistakes?studentId={Student}&subject=0&grade=0&page=1&size=10");
         using var byUpload = await GetAsync(client, "/api/mistakes/by-upload/image-links");
         using var detail = await GetAsync(client, $"/api/mistakes/{id}");
         foreach (var (item, size, width) in new[]
@@ -103,16 +103,16 @@ public sealed class UnifiedMistakeContentHttpTests
                 Id = job, Caller = "caller:" + StandaloneWebApplicationFactory.CallerName, StudentId = Student, SourceKey = "worksheet",
                 PayloadHash = "hash", Version = 2, Status = "Succeeded", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
             });
-            pending = Add(db, $"extract:{job:N}", (int)ReviewStatus.PendingReview, crop, i =>
+            pending = Add(db, $"extract:{job:N}", false, crop, i =>
             {
                 i.QuestionId = Guid.NewGuid().ToString();
                 MistakeSource.SetAnalysis(i, JsonSerializer.Serialize(new { statement = "2+2=?", studentAnswer = "5", referenceAnswer = "4",
                     explanation = "Add the units", evidence = "Wrote 5", sourceVersion = 2 }));
             });
-            rejected = Add(db, $"extract:{job:N}", (int)ReviewStatus.Rejected, crop, i =>
+            rejected = Add(db, $"extract:{job:N}", true, crop, i =>
                 MistakeSource.SetAnalysis(i, JsonSerializer.Serialize(new { statement = "hidden", studentAnswer = "hidden", referenceAnswer = "hidden",
                     explanation = "hidden", evidence = "hidden", sourceVersion = 2 })));
-            legacy = Add(db, "legacy-upload", (int)ReviewStatus.Confirmed, "mistakes/2026/06/08/upload_0.jpg",
+            legacy = Add(db, "legacy-upload", false, "mistakes/2026/06/08/upload_0.jpg",
                 i => i.SourceRegions[0].BoundingBox = new() { X1 = 1, Y1 = 2, X2 = 30, Y2 = 40 });
             await db.SaveChangesAsync();
         }
@@ -131,14 +131,8 @@ public sealed class UnifiedMistakeContentHttpTests
             Assert.Equal(JsonValueKind.Null, image.GetProperty("box").ValueKind);
         }
 
-        // A rejected extraction mistake does not expose its text (as since v6); its images stay listed.
-        using (var item = await GetAsync(client, $"/api/mistakes/{rejected}"))
-        {
-            var content = item.RootElement.GetProperty("content");
-            foreach (var name in new[] { "statement", "studentAnswer", "referenceAnswer", "explanation", "evidence" })
-                Assert.Equal(JsonValueKind.Null, content.GetProperty(name).ValueKind);
-            Assert.Single(content.GetProperty("images").EnumerateArray());
-        }
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/mistakes/{rejected}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/mistakes/{rejected}/images/0")).StatusCode);
 
         using (var item = await GetAsync(client, $"/api/mistakes/{legacy}"))
         {
@@ -155,18 +149,19 @@ public sealed class UnifiedMistakeContentHttpTests
         }
 
         // Lists carry the same shape.
-        using var page = await GetAsync(client, $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page=1&size=10");
+        using var page = await GetAsync(client, $"/api/mistakes?studentId={Student}&subject=0&grade=0&page=1&size=10");
         var kinds = page.RootElement.GetProperty("items").EnumerateArray()
             .ToDictionary(i => Guid.Parse(i.GetProperty("id").GetString()!), i => i.GetProperty("sourceKind").GetString());
         Assert.Equal("extraction", kinds[pending]);
         Assert.Equal("legacy", kinds[legacy]);
+        Assert.False(kinds.ContainsKey(rejected));
     }
 
-    private static Guid Add(MistakeDbContext db, string source, int status, string path, Action<MistakeItemEntity> configure)
+    private static Guid Add(MistakeDbContext db, string source, bool withdrawn, string path, Action<MistakeItemEntity> configure)
     {
         var item = new MistakeItemEntity
         {
-            Id = Guid.NewGuid(), StudentId = Student, Subject = 2, Grade = 4, SourceUploadId = source, ReviewStatus = status,
+            Id = Guid.NewGuid(), StudentId = Student, Subject = 2, Grade = 4, SourceUploadId = source, WithdrawnAt = withdrawn ? DateTimeOffset.UtcNow : null,
             SourceRegions = [new() { SourceImagePath = path }], CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
         };
         configure(item);

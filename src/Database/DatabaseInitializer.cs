@@ -76,6 +76,7 @@ public static partial class DatabaseInitializer
         ReviewSignals.MigrationId,
         MaterialOnlySignals.MigrationId,
         MaterialOrigins.MigrationId,
+        DirectMistakes.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -499,6 +500,12 @@ public static partial class DatabaseInitializer
         if (version >= 52) expectedColumns.UnionWith(ReviewQueueSchema.Columns);
         if (version >= 55) expectedColumns.UnionWith([
             "mistake_item|material_kind|text|Y", "mistake_item|material_id|uuid|Y", "mistake_item|material_question_id|uuid|Y"]);
+        if (version >= 56)
+        {
+            expectedColumns.ExceptWith(["mistake_item|review_status|integer|N",
+                "mistake_item|reviewer_id|character varying(36)|Y", "mistake_item|reviewed_at|timestamp with time zone|Y"]);
+            expectedColumns.Add("mistake_item|withdrawn_at|timestamp with time zone|Y");
+        }
         if (version >= 51) expectedColumns.UnionWith(MaterialAnnotations.Columns);
         if (version >= 48) expectedColumns.UnionWith(ExamOperations.Columns);
         if (version >= 46) expectedColumns.UnionWith(ExamPublications.Columns);
@@ -633,6 +640,12 @@ public static partial class DatabaseInitializer
             "exam_export_expiry_idx|exam_export|expires_at|N"]);
         if (version >= 50) expectedIndexes.UnionWith(PaperRecordRevisions.Indexes);
         if (version >= 52) expectedIndexes.UnionWith(ReviewQueueSchema.Indexes);
+        if (version >= 56)
+        {
+            expectedIndexes.Remove("IX_mistake_item_review_status|mistake_item|review_status|N");
+            expectedIndexes.Remove("IX_mistake_item_student_id_subject_grade_review_status|mistake_item|student_id,subject,grade,review_status|N");
+            expectedIndexes.Add("IX_mistake_item_student_id_subject_grade|mistake_item|student_id,subject,grade|N");
+        }
         if (version >= 55) expectedIndexes.Add("mistake_material_idx|mistake_item|student_id,material_kind,material_id,material_question_id,source_caller|U");
         if (version >= 51) expectedIndexes.UnionWith(MaterialAnnotations.Indexes);
         if (version >= 48) expectedIndexes.UnionWith([

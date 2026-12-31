@@ -290,7 +290,7 @@ public sealed class BackupRestorePostgresTests
             """);
         var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(source);
         Assert.Equal(49, upgrade.FromVersion);
-        Assert.Equal(55, upgrade.ToVersion);
+        Assert.Equal(56, upgrade.ToVersion);
 
         var first = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 0);
         var correction = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 1);
@@ -329,7 +329,7 @@ public sealed class BackupRestorePostgresTests
             """));
         await using var restored = drill.Context(target);
         var verified = await DatabaseInitializer.UpgradeToTargetAsync(restored);
-        Assert.Equal(55, verified.ToVersion);
+        Assert.Equal(56, verified.ToVersion);
         Assert.False(verified.Upgraded);
     }
 
@@ -341,9 +341,13 @@ public sealed class BackupRestorePostgresTests
         // Since v26 no trigger fills the unified source columns; a raw writer on such a schema states them.
         var unified = await drill.ScalarAsync(drill.Source,
             "SELECT count(*) FROM information_schema.columns WHERE table_name='mistake_item' AND column_name='source_kind'") != "0";
+        var hasApproval = await drill.ScalarAsync(drill.Source,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name='mistake_item' AND column_name='review_status'") != "0";
+        var approvalColumn = hasApproval ? ",review_status" : "";
+        var approvalValue = hasApproval ? ",1" : "";
         var unifiedColumns = unified ? ",source_kind,content" : "";
         var unifiedValues = unified ? ",'legacy','{\"version\":1,\"images\":[]}'::jsonb" : "";
-        await drill.ExecuteAsync(drill.Source, $"INSERT INTO mistake_item (id,student_id,subject,grade,source_upload_id,source_regions,review_status,{cause},created_at{unifiedColumns}) VALUES ('{item}','student-A',1,7,'Upload/大小写','[{{\"path\":\"Pictures/中文/A.JPG\"}}]'::jsonb,1,'合成原因',now(){unifiedValues})");
+        await drill.ExecuteAsync(drill.Source, $"INSERT INTO mistake_item (id,student_id,subject,grade,source_upload_id,source_regions{approvalColumn},{cause},created_at{unifiedColumns}) VALUES ('{item}','student-A',1,7,'Upload/大小写','[{{\"path\":\"Pictures/中文/A.JPG\"}}]'::jsonb{approvalValue},'合成原因',now(){unifiedValues})");
         if (targetVersion)
             await drill.ExecuteAsync(drill.Source, $"INSERT INTO process_log (id,mistake_item_id,student_id,action,created_at) VALUES ('{log}','{item}','student-A',1,now())");
         else

@@ -45,7 +45,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         // removes conversation mistakes.
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(23, upgraded.FromVersion);
-        Assert.Equal(55, upgraded.ToVersion);
+        Assert.Equal(56, upgraded.ToVersion);
         Assert.Equal(updatedAt, await UpdatedAtAsync(db, conversation.Id));
 
         using (var row = await ReadAsync(db, extraction.Id))
@@ -199,7 +199,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
 
     private static MistakeItemEntity Item(string source, params string[] paths) => new()
     {
-        Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source, ReviewStatus = 2,
+        Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source,
         SourceRegions = paths.Select(p => new SourceRegionEntry { SourceImagePath = p }).ToList(),
         CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
     };
@@ -217,7 +217,6 @@ public sealed class UnifiedMistakeSchemaPostgresTests
                        {"sourcePosition":3,"assetId":"{{asset}}","path":"{{crop}}","box":[10,20,300,400]}]}
             """;
         var item = Item("", original, crop);
-        item.ReviewStatus = 1;
         return (item, source);
     }
 

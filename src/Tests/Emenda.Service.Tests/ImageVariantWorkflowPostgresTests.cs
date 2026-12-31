@@ -129,10 +129,11 @@ public sealed class ImageVariantWorkflowPostgresTests
         await Backlog(db).RunOnceAsync(64, default);
         var mistake = job.Questions.Single(q => q.HasImage());
         var crop = mistake.Picture().Path;
-        if (confirmed)
+        if (!confirmed)
         {
             await using var context = db.CreateContext();
-            (await context.MistakeItems.SingleAsync()).ReviewStatus = (int)ReviewStatus.Confirmed;
+            (await context.MistakeItems.SingleAsync()).WithdrawnAt = DateTimeOffset.UtcNow;
+
             await context.SaveChangesAsync();
         }
         await ImageVariantSchema.EnqueueAsync(db.CreateContext(), [job.Sources[0].Path]);

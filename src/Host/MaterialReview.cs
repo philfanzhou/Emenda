@@ -79,8 +79,7 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
         var exam = q.Kind == "exam";
         var mistake = q.Kind == "mistake";
         var mistakes = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == student &&
-            (m.ReviewStatus == (int)ReviewStatus.Confirmed || work && m.ReviewStatus == 1 ||
-             (op == "status" || op == "resolve") && m.ReviewStatus == 3) && subjectIds.Contains(m.Subject));
+            (m.WithdrawnAt == null || op == "status" || op == "resolve") && subjectIds.Contains(m.Subject));
         var sheets = exam ? db.Database.SqlQuery<Sheet>($"""
             SELECT id AS "Id", subject AS "Subject", coalesce(title,'Exam') AS "Title", pages AS "Pages",
                 exam_date::timestamp AT TIME ZONE 'Asia/Shanghai' AS "Submitted", score_token AS "Score"
@@ -183,7 +182,6 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
                 ReviewQueueStore.Suggestion(target.Category!) || target.Category is "crop" or "wrongCrop")
                 throw new WorkConflict("Wrong feedback scope.");
         }
-        if (item?.ReviewStatus == 1) return Results.Conflict();
         foreach (var change in changes)
         {
             var pos = change.Position;

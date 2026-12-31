@@ -12,7 +12,7 @@ For a release, review the text and examples, preserve LF endings, update the fil
 
 ### Private operations
 
-The [exam analysis provider proposal](ExamAnalysisProvider.md) describes planned additions. Existing gateway read assertions authorize no mutations.
+The [exam analysis provider](ExamAnalysisProvider.md) accepts direct mistake submissions from authorized writers. Existing gateway read assertions authorize no mutations.
 
 In gateway mode, authenticated `tools/list` returns the [v1 provider descriptor](../../src/Host/Mcp/emenda.v1.json) in `result._meta["ruoyu.study/provider"]`. The descriptor matches the [Ruoyu.Study consumer fixture at 42f64579e](https://gitee.com/philfanzhou/Ruoyu.Study/blob/42f64579e/src/user_portal/backend/WebApi/Mcp/Contracts/emenda.v1.json). Each listed tool uses the reviewed input schema. The descriptor contains no learner, endpoint or credential data. The standalone transport omits this extension.
 
@@ -51,7 +51,7 @@ Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprot
 ## 管理员预先签发密钥的接入方式
 
 1. 已有管理员单独签发的密钥时，把管理员提供的 `https://你的服务域名/setup` 发给 Agent，明确要求改用已有密钥。
-2. 确认它要连接的地址与管理员提供的域名一致，访问范围仅限已授权学生的已确认错题，再同意保存连接。
+2. 确认它要连接的地址与管理员提供的域名一致，访问范围仅限已授权学生的已收录错题，再同意保存连接。
 3. 只在安全输入框填写管理员单独提供的密钥。无法安全输入时请停止并联系管理员。请勿分享配置文件。
 4. 收到验证成功的消息后，试着问「帮我看看最近三道错题」。如果只提示已保存、工具还未加载，请重新加载连接或新建对话后再验证。
 
@@ -61,7 +61,7 @@ Emenda 在原有端口提供无状态 [Streamable HTTP](https://modelcontextprot
 
 1. 在内网登录 `/admin/callers`，找到拥有目标数据的调用方，点 **MCP 密钥**。需要现有的管理员会话和可写的动态凭据文件。静态调用方也可以签发，无需先轮换业务密钥。
 2. 每个 Agent 单独填写用途和准确的学生 ID，确认后复制只显示一次的密钥。签发时不查询学生目录，填写前请核对 ID 和数据授权。
-3. 密钥只允许读取该调用方可见的、该学生已确认的错题。沿用业务接口的来源隔离规则，包括没有所属调用方的历史记录。客户端不能指定其他学生或调用方。密钥不具备业务 API、后台或试卷运维权限。
+3. 密钥只允许读取该调用方可见的、该学生已收录的错题。沿用业务接口的来源隔离规则，包括没有所属调用方的历史记录。客户端不能指定其他学生或调用方。密钥不具备业务 API、后台或试卷运维权限。
 4. 在同一弹窗点 **撤销**，下次请求即失效。密钥没有自动到期时间。轮换时先签发新密钥，记下弹窗里的编号并验证新密钥可用。若用途和学生相同，请在列表和撤销提示中核对编号，确保撤销的是旧密钥。轮换业务密钥不影响 MCP 密钥。停用调用方会暂停关联密钥，重新启用会恢复。删除动态调用方会删除关联密钥。
 
 ## 公网入口
@@ -129,7 +129,7 @@ dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj -c Releas
 
 允许 Agent 读取真实数据前，先确认客户端和模型服务获准处理相关学生数据。题干、学生作答等返回内容只作为数据处理。
 
-> 调用 Emenda 统计已确认的错题，按学科和年级汇总。列出最近三道题，读取第一题的详情。如果没有题目，请直接说明。
+> 调用 Emenda 统计已收录的错题，按学科和年级汇总。列出最近三道题，读取第一题的详情。如果没有题目，请直接说明。
 
 | 工具 | 参数及结果 |
 |---|---|

@@ -383,18 +383,9 @@ summary { padding:7px 0; }
       node('h4', '判断证据'), node('p', q.evidence || '未记录', 'read-text'), node('h4', '解题过程'), node('p', q.explanation || '未记录', 'read-text'));
     evidence.append(crops, text); article.append(evidence, identifiers); root.append(article);
     if (!withdrawn && analysisEnabled && state.job.status === 'Succeeded' && !isActive(state.job) && view.itemId && !view.itemDeleted)
-      addPendingHint(article, state.job, view);
+      article.querySelector('.spread').after(hintPanel(state.job, view));
   }
   const hintRequests = new Map();
-  async function addPendingHint(article, job, view) {
-    try {
-      const {data} = await request('/admin/api/mistakes/' + view.itemId);
-      if (article.isConnected && data.reviewStatus === 1) article.querySelector('.spread').after(hintPanel(job, view));
-    } catch (error) {
-      if (article.isConnected && error.status !== 401 && error.status !== 404)
-        article.prepend(node('p', '审核状态读取失败，可点“查询最新状态”重试。', 'notice warning'));
-    }
-  }
   function hintPanel(job, view) {
     const panel = node('details', null, 'hint'), form = node('form');
     const title = view ? '修改这道题' : '重新分析';
@@ -409,7 +400,7 @@ summary { padding:7px 0; }
       const previous = hintRequests.get(url);
       if (previous?.expectedVersion === job.version) input.value = previous.instruction;
       label.append(input); form.append(label);
-    } else form.append(node('p', '使用原图重新分析整卷，保留已确认记录。'));
+    } else form.append(node('p', '使用原图重新分析整卷，保留已收录的错题。'));
     form.append(submit, status); panel.append(node('summary', title), form);
     form.onsubmit = async event => {
       event.preventDefault();
@@ -434,7 +425,7 @@ summary { padding:7px 0; }
       } catch (error) {
         if (accepted || error.status === 409) {
           submit.disabled = true;
-          status.textContent = accepted ? '请求已受理，读取状态失败。请点“查询最新状态”。' : '任务版本或审核状态已变化，请点“查询最新状态”后核对。';
+          status.textContent = accepted ? '请求已受理，读取状态失败。请点“查询最新状态”。' : '任务版本或错题内容已变化，请点“查询最新状态”后核对。';
         } else if (error.message === 'clarification_required' || error.message === 'adjustment_out_of_scope') {
           status.textContent = '请具体说明是哪一页、哪一道题需要调整，再提交提示。';
         } else {

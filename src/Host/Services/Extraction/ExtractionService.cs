@@ -277,7 +277,7 @@ public sealed partial class ExtractionService(
             snapshotJson.TryGetValue(job.Id, out var json) ? json : throw new InvalidOperationException("Extraction snapshot is missing.")));
         var itemIds = rawSnapshots.Values.SelectMany(s => s.Questions).Where(q => q.ItemId.HasValue)
             .Select(q => q.ItemId!.Value).Distinct().ToArray();
-        var existingItems = itemIds.Length == 0 ? [] : (await db.MistakeItems.AsNoTracking()
+        var existingItems = itemIds.Length == 0 ? [] : (await db.ActiveMistakes.AsNoTracking()
             .Where(item => itemIds.Contains(item.Id)).Select(item => item.Id).ToListAsync(ct)).ToHashSet();
         var questionIds = rawSnapshots.Values.SelectMany(s => s.Questions).Select(q => q.Question.Id).Distinct().ToArray();
         var pendingSupplements = questionIds.Length == 0 ? [] : await db.ExtractionSupplements.AsNoTracking()
@@ -340,10 +340,11 @@ public sealed partial class ExtractionService(
     }
 
     private static async Task<ExtractionSnapshot> WithDeletionStateAsync(MistakeDbContext db, ExtractionSnapshot snapshot, CancellationToken ct,
-        bool includeSupplements = false)
+        bool includeSupplements = false, bool includeWithdrawn = false)
     {
         var ids = snapshot.Questions.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
-        var existing = (await db.MistakeItems.AsNoTracking().Where(i => ids.Contains(i.Id)).Select(i => i.Id).ToListAsync(ct)).ToHashSet();
+        var items = includeWithdrawn ? db.MistakeItems : db.ActiveMistakes;
+        var existing = (await items.AsNoTracking().Where(i => ids.Contains(i.Id)).Select(i => i.Id).ToListAsync(ct)).ToHashSet();
         var questionIds = snapshot.Questions.Select(q => q.Question.Id).ToArray();
         var pending = includeSupplements ? await db.ExtractionSupplements.AsNoTracking()
             .Where(s => questionIds.Contains(s.QuestionId) && s.Status == "Requested").ToListAsync(ct) : [];
@@ -360,7 +361,7 @@ public sealed partial class ExtractionService(
         var selected = version ?? job.Version;
         var superseded = selected != job.Version;
         var snapshot = superseded ? new ExtractionSnapshot([])
-            : await CurrentSnapshotAsync(db, job, ct, includeSupplements: true);
+            : await CurrentSnapshotAsync(db, job, ct, includeSupplements: true, includeWithdrawn: false);
         var versions = await db.ExtractionRevisions.AsNoTracking().Where(r => r.JobId == job.Id).OrderByDescending(r => r.Version)
             .Select(r => new ExtractionVersionView(r.Version, r.RequestKey, r.Actor, r.Reason, r.Model, r.CreatedAt)).ToListAsync(ct);
         var activity = job.Version > 0 ? await LatestReanalysisStatusAsync(db, job.Id, ct) : default;

@@ -58,7 +58,7 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.Equal(result.ReanalysisStatus, (await intake.QueueReanalysisAsync(Caller, job.Id, request)).Status);
         Assert.Equal("Succeeded", result.Status);
         Assert.Equal(succeed ? job.Version + 1 : job.Version, result.Version);
-        Assert.Equal(succeed ? "Updated answer" : job.Questions[0].Question.StudentAnswer, result.Questions[0].Question.StudentAnswer);
+        Assert.Equal(job.Questions[0].Question.StudentAnswer, result.Questions[0].Question.StudentAnswer);
         Assert.Single(analyzer.Requests);
     }
 
@@ -86,7 +86,7 @@ public sealed class ExtractionReanalysisPostgresTests
             var current = (await service.ListAsync(Caller, job.StudentId)).Single();
             Assert.Equal(("question", "Running"), (current.ReanalysisScope, current.ReanalysisStatus));
             var denied = await Assert.ThrowsAsync<ExtractionException>(() => service.RemoveMistakeAsync(Caller, job.Id, sibling.Question.Id,
-                new(job.Version, sibling.ItemId!.Value, (int)ReviewStatus.PendingReview)));
+                new(job.Version, sibling.ItemId!.Value)));
             Assert.Equal("processing_in_progress", denied.Code);
             Assert.Equal("Running", (await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id, request)).Status);
         }
@@ -134,7 +134,7 @@ public sealed class ExtractionReanalysisPostgresTests
         await Confirm(db, confirmed.ItemId!.Value);
         var removed = job.Questions[2];
         await service.RemoveMistakeAsync(Caller, job.Id, removed.Question.Id,
-            new(job.Version, removed.ItemId!.Value, (int)ReviewStatus.PendingReview));
+            new(job.Version, removed.ItemId!.Value));
         var before = await service.GetAsync(Caller, job.Id);
         analyzer.Revise = originals => [originals[0] with { Statement = "New transcription" }, originals[2]];
         var request = new ExtractionReanalysisRequest(Guid.NewGuid(), before.Version, hint, Math);
@@ -146,15 +146,15 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.Equal(hint.Trim(), sent.Revision.Instruction);
         Assert.Equal(job.Sources.Select(s => s.Id), sent.Images.Select(i => i.SourceId));
         var read = await service.GetAsync(Caller, job.Id);
-        Assert.Equal(2, read.Questions.Count);
+        Assert.Equal(3, read.Questions.Count);
         Assert.Equal(JsonSerializer.Serialize(confirmed), JsonSerializer.Serialize(read.Questions[0]));
-        Assert.Equal("Question 13", read.Questions[1].Question.Statement);
-        Assert.NotNull(read.Questions[1].ItemId);
-        Assert.NotEqual(removed.ItemId, read.Questions[1].ItemId);
+        Assert.Equal("Question 13", read.Questions[2].Question.Statement);
+        Assert.NotNull(read.Questions[2].ItemId);
+        Assert.NotEqual(removed.ItemId, read.Questions[2].ItemId);
         Assert.Empty(read.DismissedQuestions);
         await using var data = db.CreateContext();
         var item = await data.MistakeItems.SingleAsync(i => i.Id == confirmed.ItemId);
-        Assert.Equal(((int)ReviewStatus.Confirmed, "teacher cause"), (item.ReviewStatus, item.RootCause));
+        Assert.Equal("teacher cause", item.RootCause);
         Assert.Equal(receipt, await service.ReanalyzeAsync(Caller, job.Id, request));
         Assert.Single(analyzer.Requests);
     }
@@ -203,7 +203,7 @@ public sealed class ExtractionReanalysisPostgresTests
     }
 
     [Fact]
-    public async Task OmittedConfirmedAndUnauthorizedQuestionsSurviveWhilePendingOnesRetire()
+    public async Task OmittedCollectedAndUnauthorizedQuestionsSurvive()
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer();
@@ -214,13 +214,12 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.Equal(job.Version, (await service.GetAsync(Caller, job.Id)).Version);
         await service.ReanalyzeAsync(Caller, job.Id, new(Guid.NewGuid(), job.Version, "", Math));
         var read = await service.GetAsync(Caller, job.Id);
-        Assert.Equal(job.Questions[0].Question.Id, Assert.Single(read.Questions).Question.Id);
+        Assert.Equal(new[] { job.Questions[0].ItemId, job.Questions[2].ItemId }, read.Questions.Select(q => q.ItemId));
         await using var data = db.CreateContext();
-        Assert.Equal((int)ReviewStatus.Rejected, (await data.MistakeItems.SingleAsync(i => i.Id == job.Questions[2].ItemId)).ReviewStatus);
+        Assert.Null((await data.MistakeItems.SingleAsync(i => i.Id == job.Questions[2].ItemId)).WithdrawnAt);
     }
 
     [Theory]
-    [InlineData("confirmed", "review_conflict")]
     [InlineData("removed", "version_conflict")]
     public async Task ConfirmationOrRemovalWhileTheModelRuns_RejectsWithoutWriting(string change, string code)
     {
@@ -232,7 +231,7 @@ public sealed class ExtractionReanalysisPostgresTests
         analyzer.Revise = context => [context[0] with { Regions = [context[0].Regions[0] with { Y1 = .45 }] }];
         analyzer.BeforeRevision = change == "confirmed" ? () => Confirm(db, target.ItemId!.Value)
             : () => service.RemoveMistakeAsync(Caller, job.Id, job.Questions[2].Question.Id,
-                new(job.Version, job.Questions[2].ItemId!.Value, (int)ReviewStatus.PendingReview));
+                new(job.Version, job.Questions[2].ItemId!.Value));
 
         var key = Guid.NewGuid();
         var error = await Assert.ThrowsAsync<ExtractionException>(() =>
@@ -245,7 +244,6 @@ public sealed class ExtractionReanalysisPostgresTests
             "crops stored for the rejected publication are reclaimed at once");
         var item = await context.MistakeItems.SingleAsync(i => i.Id == target.ItemId);
         Assert.Equal([target.Picture().Path], item.SourceRegions.Select(r => r.SourceImagePath));
-        if (change == "confirmed") Assert.Equal((int)ReviewStatus.Confirmed, item.ReviewStatus);
     }
 
     [Fact]
@@ -262,7 +260,7 @@ public sealed class ExtractionReanalysisPostgresTests
 
         Assert.Equal(job.Version + 1, receipt.Version);
         await using var context = db.CreateContext();
-        Assert.Equal(1, await context.MistakeItems.CountAsync(i => i.ReviewStatus == (int)ReviewStatus.PendingReview));
+        Assert.Equal(1, await context.MistakeItems.CountAsync(i => i.WithdrawnAt == null));
     }
 
     [Fact]
@@ -341,7 +339,7 @@ public sealed class ExtractionReanalysisPostgresTests
         Assert.False(await db.Files.ObjectExistsAsync(first.Path));
         if (singleQuestion || conflict) Assert.Equal(target.ItemId, result.Questions[0].ItemId);
         else Assert.NotNull(result.Questions[0].ItemId);
-        Assert.Equal(conflict ? target.Question.Explanation : "Rechecked upright page", result.Questions[0].Question.Explanation);
+        Assert.Equal(conflict || !singleQuestion ? target.Question.Explanation : "Rechecked upright page", result.Questions[0].Question.Explanation);
         if (conflict)
         {
             Assert.Empty(analyzer.Requests);
@@ -362,8 +360,6 @@ public sealed class ExtractionReanalysisPostgresTests
     {
         await using var context = db.CreateContext();
         var item = await context.MistakeItems.SingleAsync(i => i.Id == itemId);
-        item.ReviewStatus = (int)ReviewStatus.Confirmed;
-        item.ReviewerId = "teacher";
         item.RootCause = "teacher cause";
         await context.SaveChangesAsync();
     }

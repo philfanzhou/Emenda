@@ -10,6 +10,48 @@ namespace Emenda.Service.Tests;
 public sealed class ExtractionCorrectionsSchemaPostgresTests
 {
     [Fact]
+    public async Task DirectAdmissionPreservesIdentityAndOnlyPublishesEligibleMistakes()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync(initialize: false);
+        await using var db = database.CreateContext();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261231020000_MaterialOrigins");
+        var job = Guid.NewGuid();
+        await ExtractionJobFixture.InsertJobAsync(db, job, "caller:test");
+        var questions = new List<object>();
+        var active = new HashSet<Guid>();
+        foreach (var (status, outcome, includedByRequest, visible) in new[]
+        {
+            (0, "incorrect", false, false), (1, "incorrect", false, true),
+            (1, "unknown", false, false), (1, "correct", true, true),
+            (2, "unknown", false, true), (3, "incorrect", false, false)
+        })
+        {
+            var itemId = Guid.NewGuid();
+            var id = Guid.NewGuid();
+            if (visible) active.Add(itemId);
+            questions.Add(new { itemId, question = new { id, outcome, includedByRequest } });
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,
+                    created_at,source_kind,content,source_detail)
+                VALUES({itemId},'s',2,4,{$"extract:{job:N}"},'[]',{status},now(),'extraction',jsonb_build_object(),
+                    jsonb_build_object('jobId',{job},'questionId',{id}))
+                """);
+            db.ExtractionQuestions.Add(new() { Id = id, JobId = job, ItemId = itemId, Active = true });
+        }
+        await ExtractionJobFixture.InsertRevisionAsync(db, new() { JobId = job, Version = 1,
+            RequestKey = Guid.NewGuid(), PayloadHash = "receipt", SnapshotJson = JsonSerializer.Serialize(new { questions }),
+            Actor = "teacher", Reason = "analysis", Model = "model", CreatedAt = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+        await migrator.MigrateAsync();
+        Assert.True(active.SetEquals(await db.ActiveMistakes.Select(i => i.Id).ToListAsync()));
+        Assert.Equal(questions.Count, await db.MistakeItems.CountAsync());
+        await migrator.MigrateAsync("20261231020000_MaterialOrigins");
+        await migrator.MigrateAsync();
+        Assert.True(active.SetEquals(await db.ActiveMistakes.Select(i => i.Id).ToListAsync()));
+    }
+
+    [Fact]
     public async Task UpgradeRetiresGeometryButPreservesOriginalsReceiptsAndItems()
     {
         await using var database = await PostgresTestDatabase.CreateAsync(initialize: false);
@@ -45,7 +87,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
         await db.SaveChangesAsync();
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(19, upgraded.FromVersion);
-        Assert.Equal(55, upgraded.ToVersion);
+        Assert.Equal(56, upgraded.ToVersion);
         db.ChangeTracker.Clear();
         Assert.Equal(source, JsonSerializer.Deserialize<List<ExtractionSource>>((await db.ExtractionJobs.SingleAsync()).SourcesJson, json)!.Single());
         Assert.Null((await db.ExtractionJobs.SingleAsync()).CandidateJson);
@@ -55,7 +97,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
         Assert.Single(current.Questions[0].Images);
         Assert.Empty(current.Questions[1].Images);
         Assert.DoesNotContain(oldCrop.Path, (await db.ProcessLogs.SingleAsync()).Details!);
-        Assert.Equal(2, (await db.MistakeItems.SingleAsync()).ReviewStatus);
+        Assert.Null((await db.MistakeItems.SingleAsync()).WithdrawnAt);
         using var analysis = JsonDocument.Parse(MistakeSource.Analysis((await db.MistakeItems.SingleAsync()))!);
         Assert.Equal(2, analysis.RootElement.GetProperty("sourceVersion").GetInt32());
         Assert.Equal("Visible 3 differs from 2", analysis.RootElement.GetProperty("evidence").GetString());
@@ -118,7 +160,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(21, upgraded.FromVersion);
-        Assert.Equal(55, upgraded.ToVersion);
+        Assert.Equal(56, upgraded.ToVersion);
         var items = await db.MistakeItems.AsNoTracking().ToDictionaryAsync(item => item.Id);
         var recovered = items[recoverable.Id];
         Assert.Equal(jobSource, recovered.SourceUploadId);
@@ -128,7 +170,7 @@ public sealed class ExtractionCorrectionsSchemaPostgresTests
         Assert.Equal("existing-catalog-id", items[inactive.Id].QuestionId);
         Assert.Equal(inactive.QuestionId, JsonSerializer.Deserialize<JsonElement>(items[inactive.Id].SourceDetail!).GetProperty("questionId").GetGuid());
         Assert.Equal("Kept reviewer note", recovered.RootCause);
-        Assert.Equal(2, recovered.ReviewStatus);
+        Assert.Null(recovered.WithdrawnAt);
         // v26 kept the analysis exactly; it now lives in content and source_detail.
         Assert.True(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(newer), JsonSerializer.Deserialize<JsonElement>(MistakeSource.Analysis(recovered)!)));
         Assert.All(new[] { orphan.Id, incomplete.Id, inactive.Id }, id => Assert.Null(MistakeSource.Analysis(items[id])));

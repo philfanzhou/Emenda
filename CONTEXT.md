@@ -16,7 +16,7 @@ Mistake Item 所依据的来源引用（自动提取为 `extract:{jobId}`）。
 _Avoid_: Upload Record Ownership、Document File
 
 **Review**:
-对 Mistake Item 内容和有效性作出的确认或退回决定。
+An independent audit of a collected mistake. The marking API admits eligible mistakes immediately. Source correction can withdraw a mistake while retaining its identity.
 _Avoid_: Homework Review、Storage Resolution
 
 **Root Cause**:
@@ -24,13 +24,13 @@ _Avoid_: Homework Review、Storage Resolution
 _Avoid_: Error Type、Process Log
 
 **Extraction Job**:
-调用方提交的一组有序原图经 StructaDoc 版面分析与 AI Tutor 判错后的持久任务。调用方可选择手动开始：原图保存后任务处于 AwaitingStart，调用方明确开始前不进入识别队列。确认或撤回后若已无待审核题，任务归档，学生端隐藏，后台保留任务与现有原图。每道错题只保存一张题图：按区域阅读顺序从原图裁出并拼接，区域只作为来源几何保留，不再逐区域存图。错题按条目读取题图；每次撤回都会为管理端保留当时的题目、题图和操作记录。只有当前 incorrect 且未删除的题目生成正式题图及待审核 Mistake Item。修订发布后旧版本只保留操作回执，不保留旧框和旧题图快照；失败的物理回收由持久任务继续处理。
+A durable analysis of ordered originals. Manual start is optional. Incorrect answers and explicit collection requests produce one picture and an active item. Uncertain answers remain in the analysis. Corrections preserve identity and withdrawal evidence. See [direct admission](docs/database/DirectMistakes.md).
 
 **Extraction Proposal**:
-基于当前版本、原图和人工说明生成的待采纳建议。可以继续说明、微调或丢弃；生成建议不生成正式题图、不创建错题、不改变审核。明确采纳且版本校验通过后才发布正式结果。
+基于当前版本、原图和人工说明生成的待采纳建议。可以继续说明、微调或丢弃；生成建议不生成正式题图、不创建错题。明确采纳且版本校验通过后才发布正式结果。
 
 **Extraction Supplement**:
-绑定原 Extraction Job、原题和原 Mistake Item 的补图请求及接收回执。使用 PendingReview 和可读说明表示待补资料；接受补图不新增错题，也不自动确认审核。
+A request for additional evidence bound to the existing job, question and item. Accepting a supplement preserves the item identity.
 
 **Worksheet Archive**
 

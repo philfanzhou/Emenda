@@ -436,10 +436,9 @@ def run(args):
         require(count_items(fixture) == before + 2, "Concurrent identical requests created duplicates")
         passed("six_concurrent_identical_requests", callers=6, uniqueItems=2)
         item = first["items"][0]
-        reviewed = envelope(api(fixture, "/api/mistakes/" + item["id"] + "/review", "POST",
-                               {"reviewStatus": 2, "reviewerId": "verification-reviewer", "rootCause": "验收确认", "grade": 7, "subject": 2}))
-        require(reviewed.get("success") is True, "Review inner success must be true")
-        passed("review_existing_http_contract")
+        stored = envelope(api(fixture, "/api/mistakes/" + item["id"]))
+        require(stored["id"] == item["id"] and "reviewStatus" not in stored, "Expected direct admission")
+        passed("direct_admission")
         before = count_items(fixture)
         owned(fixture, fixture["containers"]["host"])
         docker(fixture, "restart", fixture["containers"]["host"])

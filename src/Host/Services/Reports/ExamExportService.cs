@@ -80,7 +80,7 @@ internal sealed partial class ExamExportService(MistakeDbContext db, ExamPublica
                 var source = await sources.ReadAsync(scope, false, ct);
                 if (await PublishedAsync(access, ct) != null || !CanCompile(source))
                     throw new ExtractionException("compilation_unavailable", 409);
-                var body = "# 已有资料汇编\n\n本次未包含" + string.Join("、", Omissions) + "。仅列出已记录的成绩和已确认的错题。\n\n::mistake-list";
+                var body = "# 已有资料汇编\n\n本次未包含" + string.Join("、", Omissions) + "。仅列出已记录的成绩和已收录的错题。\n\n::mistake-list";
                 return new("已有资料汇编  /  非完整报告", source, source.Resolve(body, scope));
             default: throw new ExtractionException("export_mode_denied", 403);
         }

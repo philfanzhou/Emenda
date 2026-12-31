@@ -76,7 +76,7 @@ public sealed class CallerScopeFilterPostgresTests
 
     private static MistakeItemEntity Item(string source, string? caller = null) => new()
     {
-        Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source, ReviewStatus = 2,
+        Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source,
         SourceRegions = [], SourceCaller = caller, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
     };
 }

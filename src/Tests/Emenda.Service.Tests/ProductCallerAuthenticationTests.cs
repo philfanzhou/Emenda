@@ -26,7 +26,7 @@ public sealed class ProductCallerAuthenticationTests
 {
     private const string CallerName = "standalone-tests";
     private const string CallerKey = "standalone-test-api-key-0123456789";
-    private const string ListPath = "/api/mistakes?page=1&size=10&subject=0&grade=0&reviewStatus=0";
+    private const string ListPath = "/api/mistakes?page=1&size=10&subject=0&grade=0";
 
     [Fact]
     public async Task StandaloneMode_RejectsAnonymousBusinessRequestAsync()

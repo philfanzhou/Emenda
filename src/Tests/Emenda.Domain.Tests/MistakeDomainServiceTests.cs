@@ -26,55 +26,12 @@ public class MistakeDomainServiceTests
     }
 
     [Fact]
-    public async Task ReviewMistakeItemAsync_WhenPending_ShouldConfirm()
-    {
-        var itemId = Guid.NewGuid();
-        var item = new MistakeItemModel
-        {
-            Id = itemId,
-            ReviewStatus = (int)ReviewStatus.PendingReview
-        };
-
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
-
-        var result = await _service.ReviewMistakeItemAsync(
-            itemId, (int)ReviewStatus.Confirmed, "teacher-1", "looks good");
-
-        result.Should().NotBeNull();
-        item.ReviewStatus.Should().Be((int)ReviewStatus.Confirmed);
-        item.ReviewerId.Should().Be("teacher-1");
-        item.RootCause.Should().Be("looks good");
-        item.ReviewedAt.Should().NotBeNull();
-        _mockUow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task ReviewMistakeItemAsync_WhenAlreadyReviewed_ShouldThrow()
-    {
-        var itemId = Guid.NewGuid();
-        var item = new MistakeItemModel
-        {
-            Id = itemId,
-            ReviewStatus = (int)ReviewStatus.Confirmed
-        };
-
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
-
-        var act = () => _service.ReviewMistakeItemAsync(
-            itemId, (int)ReviewStatus.Rejected, "teacher-1", null);
-
-        await act.Should().ThrowAsync<MistakeValidationException>()
-            .WithMessage("*只能审核待审核状态*");
-    }
-
-    [Fact]
     public async Task DeleteMistakeItemAsync_WhenConfirmed_ShouldDelete()
     {
         var itemId = Guid.NewGuid();
         var item = new MistakeItemModel
         {
             Id = itemId,
-            ReviewStatus = (int)ReviewStatus.Confirmed
         };
 
         _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
@@ -87,54 +44,6 @@ public class MistakeDomainServiceTests
         _mockItemRepo.Verify(x => x.DeleteAsync(itemId, It.IsAny<CancellationToken>()), Times.Once);
         _mockUow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
-
-    [Fact]
-    public async Task DeleteMistakeItemAsync_WhenPendingReview_ShouldDelete()
-    {
-        var itemId = Guid.NewGuid();
-        var item = new MistakeItemModel
-        {
-            Id = itemId,
-            ReviewStatus = (int)ReviewStatus.PendingReview
-        };
-
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
-        _mockItemRepo.Setup(x => x.DeleteAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-
-        var result = await _service.DeleteMistakeItemAsync(itemId);
-
-        result.Should().BeTrue();
-        _mockLogRepo.Verify(x => x.RemoveByMistakeItemIdAsync(itemId), Times.Once);
-        _mockItemRepo.Verify(x => x.DeleteAsync(itemId, It.IsAny<CancellationToken>()), Times.Once);
-        _mockUow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-
-
-
-    [Fact]
-    public async Task ReviewMistakeItemAsync_WhenPending_ShouldReject()
-    {
-        var itemId = Guid.NewGuid();
-        var item = new MistakeItemModel
-        {
-            Id = itemId,
-            ReviewStatus = (int)ReviewStatus.PendingReview
-        };
-
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
-
-        var result = await _service.ReviewMistakeItemAsync(
-            itemId, (int)ReviewStatus.Rejected, "teacher-1", "需要重新上传");
-
-        result.Should().NotBeNull();
-        item.ReviewStatus.Should().Be((int)ReviewStatus.Rejected);
-        item.RootCause.Should().Be("需要重新上传");
-        _mockUow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-
-
 
     // === SubmitMistakeUpload 补充测试 ===
 
@@ -207,23 +116,23 @@ public class MistakeDomainServiceTests
     {
         var items = new List<MistakeItemModel>();
         var totalCount = 0;
-        _mockItemRepo.Setup(x => x.GetListAsync("", 0, 0, 0, 1, 10))
+        _mockItemRepo.Setup(x => x.GetListAsync("", 0, 0, 1, 10))
             .ReturnsAsync((items, totalCount));
 
-        await _service.GetMistakeItemListAsync("", 0, 0, 0, -1, -1);
+        await _service.GetMistakeItemListAsync("", 0, 0, -1, -1);
 
-        _mockItemRepo.Verify(x => x.GetListAsync("", 0, 0, 0, 1, 10), Times.Once);
+        _mockItemRepo.Verify(x => x.GetListAsync("", 0, 0, 1, 10), Times.Once);
     }
 
     [Fact]
     public async Task GetMistakeItemListAsync_ShouldClampSizeTo100()
     {
-        _mockItemRepo.Setup(x => x.GetListAsync("", 0, 0, 0, 1, 100))
+        _mockItemRepo.Setup(x => x.GetListAsync("", 0, 0, 1, 100))
             .ReturnsAsync((new List<MistakeItemModel>(), 0));
 
-        await _service.GetMistakeItemListAsync("", 0, 0, 0, 1, 200);
+        await _service.GetMistakeItemListAsync("", 0, 0, 1, 200);
 
-        _mockItemRepo.Verify(x => x.GetListAsync("", 0, 0, 0, 1, 100), Times.Once);
+        _mockItemRepo.Verify(x => x.GetListAsync("", 0, 0, 1, 100), Times.Once);
     }
 
     // === DeleteMistakeItem 补充测试 ===
@@ -239,53 +148,6 @@ public class MistakeDomainServiceTests
         result.Should().BeFalse();
     }
 
-    // === ReviewMistakeItem 补充测试 ===
-
-    [Fact]
-    public async Task ReviewMistakeItemAsync_WhenInvalidStatus_ShouldThrow()
-    {
-        var itemId = Guid.NewGuid();
-        var item = new MistakeItemModel { Id = itemId, ReviewStatus = (int)ReviewStatus.PendingReview };
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
-
-        var act = () => _service.ReviewMistakeItemAsync(
-            itemId, (int)ReviewStatus.PendingReview, "teacher-1", null);
-
-        await act.Should().ThrowAsync<MistakeValidationException>()
-            .WithMessage("*审核结果只能是确认或退回*");
-    }
-
-    [Fact]
-    public async Task ReviewMistakeItemAsync_WhenNotFound_ShouldReturnNull()
-    {
-        var itemId = Guid.NewGuid();
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync((MistakeItemModel?)null);
-
-        var result = await _service.ReviewMistakeItemAsync(
-            itemId, (int)ReviewStatus.Confirmed, "teacher-1", null);
-
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task ReviewMistakeItemAsync_ShouldUpdateGradeAndSubjectWhenProvided()
-    {
-        var itemId = Guid.NewGuid();
-        var item = new MistakeItemModel { Id = itemId, ReviewStatus = (int)ReviewStatus.PendingReview, Grade = 3, Subject = 1 };
-        _mockItemRepo.Setup(x => x.GetByIdAsync(itemId, It.IsAny<CancellationToken>())).ReturnsAsync(item);
-
-        var result = await _service.ReviewMistakeItemAsync(
-            itemId, (int)ReviewStatus.Confirmed, "teacher-1", null, grade: 6, subject: 5);
-
-        result!.Grade.Should().Be(6);
-        result.Subject.Should().Be(5);
-    }
-
-    // === AddMistakeItem 补充测试 ===
-
-
-
-    // === UpdateMistakeItemPartial 补充测试 ===
 
     [Fact]
     public async Task UpdateMistakeItemPartialAsync_WhenItemNotFound_ShouldReturnNull()

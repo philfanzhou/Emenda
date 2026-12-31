@@ -41,11 +41,11 @@ public sealed partial class ExamCandidatesPostgresTests
         var stale = (await f.InvokeAsync("submit_exam_mistakes", input with { ExpectedVersion = 1 })).Body;
         Assert.Equal("version_conflict", stale.GetProperty("errorCode").GetString());
         var receipt = await f.Data("submit_exam_mistakes", input, request);
-        Assert.Equal(1, receipt.GetProperty("pending").GetInt32());
+        Assert.Equal(1, receipt.GetProperty("collected").GetInt32());
         Assert.True(JsonElement.DeepEquals(receipt, await f.Data("submit_exam_mistakes", input, request)));
         var job = await db.ExtractionJobs.SingleAsync();
         var item = await db.MistakeItems.AsNoTracking().SingleAsync();
-        Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
+        Assert.Null(item.WithdrawnAt);
         Assert.Equal(f.Call.Exam, item.SourceExamId);
         Assert.Single(item.SourceRegions);
         var view = Assert.Single((await service.GetAsync(access, job.Id)).Questions);
@@ -64,11 +64,6 @@ public sealed partial class ExamCandidatesPostgresTests
             Assert.Equal("image/jpeg", variant.ContentType);
             Assert.NotEmpty(variant.Bytes);
         }
-        Assert.Empty((await f.Data("list_exam_mistakes", new { })).GetProperty("items").EnumerateArray());
-        var reviewer = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
-        var review = await service.ReviewAsync(access, job.Id, q.QuestionId, new(1, item.Id,
-            (int)ReviewStatus.Confirmed, access.Actor, null), access.Actor, db, reviewer, CancellationToken.None);
-        Assert.True(review.JobArchived);
         var results = await f.Data("list_exam_mistakes", new { });
         var confirmed = Assert.Single(results.GetProperty("items").EnumerateArray());
         Assert.Equal(item.Id, confirmed.GetProperty("itemId").GetGuid());

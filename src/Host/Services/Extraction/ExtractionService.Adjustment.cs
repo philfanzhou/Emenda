@@ -48,7 +48,7 @@ public sealed partial class ExtractionService
             }
             snapshot = await RequireRevisionReadyAsync(db, id, job, request.RequestKey,
                 request.ExpectedVersion, executing, ct);
-            await RequirePendingAsync(db, job, snapshot, questionId, request.ItemId, ct);
+            await RequireActiveItemAsync(db, job, snapshot, questionId, request.ItemId, ct);
         }
         // The model runs without the job lock; publication rechecks version and the live item.
         var target = snapshot.Questions.Single(q => q.Question.Id == questionId);
@@ -61,7 +61,7 @@ public sealed partial class ExtractionService
         try
         {
             result = await ReviseCoreAsync(access, id, new(request.RequestKey, request.ExpectedVersion, instruction, [adjusted], hash, analyzed.Model),
-                questionId, ct, pending: [(questionId, request.ItemId)], executing: executing);
+                questionId, ct, targets: [(questionId, request.ItemId)], executing: executing);
         }
         catch (ExtractionException)
         {
@@ -91,20 +91,20 @@ public sealed partial class ExtractionService
         new(job.Id, job.StudentId, job.Version, job.Questions.SingleOrDefault(q => q.Question.Id == questionId))
         { Superseded = job.Superseded };
 
-    /// <summary>The target must still be the same incorrect question bound to the same pending item.</summary>
-    private static async Task RequirePendingAsync(MistakeDbContext db, ExtractionJobEntity job, ExtractionSnapshot snapshot,
+    /// <summary>The target must still be the same incorrect question bound to the same active item.</summary>
+    private static async Task RequireActiveItemAsync(MistakeDbContext db, ExtractionJobEntity job, ExtractionSnapshot snapshot,
         Guid questionId, Guid itemId, CancellationToken ct)
     {
         var target = snapshot.Questions.SingleOrDefault(q => q.Question.Id == questionId)
             ?? throw new ExtractionException("not_found", 404);
         if (target.ItemDeleted || target.ItemId != itemId) throw new ExtractionException("item_binding_conflict", 409);
-        if (!Rules.Collected(target.Question)) throw new ExtractionException("review_conflict", 409);
+        if (!Rules.Collected(target.Question)) throw new ExtractionException("item_binding_conflict", 409);
         var item = (await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item WHERE id = {itemId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).SingleOrDefault();
         if (item is null || item.StudentId != job.StudentId || item.SourceUploadId != $"extract:{job.Id:N}"
             || item.Subject != target.Question.Subject
             || !await db.ExtractionQuestions.AnyAsync(q => q.JobId == job.Id && q.Id == questionId && q.ItemId == itemId && q.Active, ct))
             throw new ExtractionException("item_binding_conflict", 409);
-        if (item.ReviewStatus != (int)ReviewStatus.PendingReview) throw new ExtractionException("review_conflict", 409);
+        if (item.WithdrawnAt != null) throw new ExtractionException("item_binding_conflict", 409);
     }
 }

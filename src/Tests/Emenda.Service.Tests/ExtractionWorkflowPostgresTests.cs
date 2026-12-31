@@ -38,7 +38,7 @@ public sealed class ExtractionWorkflowPostgresTests
     }
 
     [Fact]
-    public async Task MultiImageQuestionAndSingleImageQuestions_MistakesAndUnknownJudgmentsAreMaterialized()
+    public async Task MultiImageQuestionAndSingleImageQuestions_OnlyDefiniteMistakesAreMaterialized()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer(request => new("test-model", [
@@ -58,10 +58,9 @@ public sealed class ExtractionWorkflowPostgresTests
         result.Questions[0].Question.Regions.Select(r => r.SourceId).Should().Equal(result.Sources.Select(s => s.Id));
         var picture = result.Questions[0].Picture();
         (picture.Width, picture.Height).Should().Be((40, 56));
-        // A correct question gets nothing; an unknown one is an ordinary pending mistake with its picture.
-        result.Questions.Select(q => q.ItemId.HasValue).Should().Equal(true, false, true);
+        result.Questions.Select(q => q.ItemId.HasValue).Should().Equal(true, false, false);
         result.Questions[1].HasImage().Should().BeFalse();
-        var unknownPicture = result.Questions[2].Picture();
+        result.Questions[2].HasImage().Should().BeFalse();
         var original = await service.ReadSourceAsync(Caller, result.Id, result.Sources[0].Id);
         original.Bytes.Should().Equal(upload.Images[0].Content);
         var crop = await service.ReadCropAsync(Caller, result.Id, result.Questions[0].Question.Id, 1, 0);
@@ -70,13 +69,9 @@ public sealed class ExtractionWorkflowPostgresTests
         decoded.Height.Should().Be(56);
         Payload.HashBytes(crop.Bytes).Should().Be(picture.Sha256);
         await using var db = database.CreateContext();
-        (await db.MistakeItems.CountAsync()).Should().Be(2);
+        (await db.MistakeItems.CountAsync()).Should().Be(1);
         var item = await db.MistakeItems.SingleAsync(i => i.Id == result.Questions[0].ItemId!.Value);
-        item.ReviewStatus.Should().Be(1);
-        var unknown = await db.MistakeItems.SingleAsync(i => i.Id == result.Questions[2].ItemId!.Value);
-        unknown.ReviewStatus.Should().Be(1);
-        unknown.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(unknownPicture.Path);
-        MistakeSource.Analysis(unknown).Should().Contain("\"studentAnswer\":null");
+        item.WithdrawnAt.Should().BeNull();
         item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(picture.Path);
         item.RootCause.Should().BeNull("a comparison explanation is not a proven root cause");
         await Assert.ThrowsAsync<ExtractionException>(() => service.GetAsync(new("other", "other"), result.Id));
@@ -105,9 +100,9 @@ public sealed class ExtractionWorkflowPostgresTests
         (await service.GetVersionAsync(Caller, job.Id, 1)).Questions.Select(q => q.Question.Statement).Should().Equal(statements);
         result.Questions[19].Question.Regions.Select(r => r.SourceId).Should().Equal(result.Sources.Select(s => s.Id));
         result.Questions[32].Question.Outcome.Should().Be("unknown");
-        result.Questions.Where(q => q.ItemId.HasValue).Select(q => q.Question.Statement).Should().Equal("Question 20", "Question 33", "Question 40");
+        result.Questions.Where(q => q.ItemId.HasValue).Select(q => q.Question.Statement).Should().Equal("Question 20", "Question 40");
         await using var db = database.CreateContext();
-        (await db.MistakeItems.Select(i => i.ReviewStatus).ToListAsync()).Should().Equal(1, 1, 1);
+        (await db.ActiveMistakes.CountAsync()).Should().Be(2);
     }
 
     [Fact]
@@ -122,8 +117,6 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus = 2;
-            item.ReviewerId = "teacher";
             await db.SaveChangesAsync();
         }
         var missed = Question("incorrect", [new(job.Sources[0].Id, .5, 0, 1, 1)]) with
@@ -143,8 +136,8 @@ public sealed class ExtractionWorkflowPostgresTests
         await using var check = database.CreateContext();
         var items = await check.MistakeItems.ToDictionaryAsync(i => i.Id);
         items.Should().HaveCount(2);
-        items[existing].ReviewStatus.Should().Be(2);
-        items[added.ItemId!.Value].ReviewStatus.Should().Be(1);
+        items[existing].WithdrawnAt.Should().BeNull();
+        items[added.ItemId!.Value].WithdrawnAt.Should().BeNull();
     }
 
     [Fact]
@@ -197,7 +190,7 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus = 2; item.RootCause = "teacher cause"; item.ReviewerId = "teacher";
+            item.RootCause = "teacher cause";
             await db.SaveChangesAsync();
         }
         var oldBytes = (await service.ReadCropAsync(Admin, job.Id, q.Question.Id, 1, 0)).Bytes;
@@ -213,7 +206,7 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus.Should().Be(1);
+            item.WithdrawnAt.Should().BeNull();
             item.RootCause.Should().BeNull();
             (await db.ProcessLogs.AnyAsync(l => l.Details!.Contains("teacher cause"))).Should().BeTrue();
         }
@@ -403,7 +396,7 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus = 2; item.RootCause = "confirmed cause"; item.ReviewerId = "teacher";
+            item.RootCause = "confirmed cause";
             await db.SaveChangesAsync();
         }
         var unchanged = new StoredCandidate<List<ExtractionQuestionDraft>>(Guid.NewGuid(), 1, "Confirm existing content",
@@ -415,7 +408,7 @@ public sealed class ExtractionWorkflowPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus.Should().Be(2, "the question content is unchanged");
+            item.WithdrawnAt.Should().BeNull();
             item.RootCause.Should().Be("confirmed cause");
         }
         var reordered = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Reverse reading order",
@@ -436,7 +429,7 @@ public sealed class ExtractionWorkflowPostgresTests
         {
             var item = await db.MistakeItems.SingleAsync();
             item.SourceRegions.Select(r => r.SourceImagePath).Should().Equal(reordered.Questions.Single().Picture().Path);
-            item.ReviewStatus.Should().Be(1, "changing content order requires review again");
+            item.WithdrawnAt.Should().BeNull();
         }
     }
 
@@ -519,15 +512,14 @@ public sealed class ExtractionWorkflowPostgresTests
         var job = await service.GetAsync(Caller, queued.Id);
         job.Status.Should().Be("Succeeded", job.ErrorCode);
         job.Questions.Should().HaveCount(2);
-        job.Questions.Should().OnlyContain(q => q.ItemId != null && q.Images.Count == 0 && q.PrimaryImage != null);
+        job.Questions.Should().OnlyContain(q => q.ItemId == null && q.PrimaryImage == null);
         var target = job.Questions[0].Question;
         var joined = target with { Statement = "Complete cross-page question",
             Regions = job.Questions.SelectMany(q => q.Question.Regions).ToList() };
         var merged = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 1, "Confirmed continuation", [joined]));
         merged.Questions.Single().Question.Id.Should().Be(target.Id);
         merged.Questions.Single().Question.Regions.Select(i => i.SourceId).Should().Equal(job.Sources.Select(s => s.Id));
-        merged.Questions.Single().Picture().Height.Should().Be(20 + 16 + 20,
-            "an unknown cross-page question is a mistake whose one picture holds every part in reading order");
+        merged.Questions.Single().HasImage().Should().BeFalse();
         merged.Questions.Single().ItemId.Should().Be(job.Questions[0].ItemId);
         var splitId = Guid.NewGuid();
         var split = await database.AdoptWorksheetAsync(service, Admin, job.Id, new(Guid.NewGuid(), 2, "Separate unrelated second page",

@@ -46,16 +46,10 @@ internal static class ReportChecks
         foreach (var duplicate in source.Originals.GroupBy(p => p.Id).Where(g => g.Count() > 1))
             issues.Add(new("duplicate_original", "error", new("pages", Page: duplicate.Last().Position),
                 "Resolve the repeated page reference and recheck the order."));
-        foreach (var id in source.PendingItems)
-            issues.Add(new("pending_decision", "warning", new("review", Page: source.ReviewPages.GetValueOrDefault(id),
-                ItemId: id), "Inspect this item with review authority."));
-        foreach (var id in source.AmbiguousItems)
-            issues.Add(new("ambiguous_answer", "warning", new("review", Page: source.ReviewPages.GetValueOrDefault(id), ItemId: id),
-                "Check the final answer against the original or request a clearer picture."));
-        if (source.Pending > source.PendingItems.Length && source.AmbiguousItems.Length == 0)
+        if (source.Pending > 0)
             issues.Add(new("ambiguous_answer", "warning", new("review"), "Resolve the recorded uncertain judgments."));
         if (source.Pending != 0 || source.ReviewedCount == null && source.Corrections.Length == 0)
-            issues.Add(new("report_review_incomplete", "warning", new("review"), "Keep the draft private until review is complete."));
+            issues.Add(new("report_review_incomplete", "warning", new("review"), "Complete the analysis and resolve uncertain answers before publishing."));
         return new(!issues.Any(i => i.Severity == "error" || i.Code == "report_review_incomplete"), issues.ToArray());
     }
 
@@ -84,7 +78,7 @@ internal static class ReportChecks
             if (!m.Success || !Guid.TryParseExact(m.Groups["item"].Value, "D", out var item))
                 throw new ReportDocument.Invalid("invalid_recovery", line, column);
             ReportDocument.Invalid Error(string code) => new(code, line, column, itemId: item);
-            if (!evidence.Items.Any(i => i.Id == item && i.Confirmed && i.Owner == evidence.Owner))
+            if (!evidence.Items.Any(i => i.Id == item && i.Active && i.Owner == evidence.Owner))
                 throw Error("missing_confirmed_mistake");
             var part = m.Groups["part"].Value;
             var loss = decimal.Parse(m.Groups["loss"].Value, CultureInfo.InvariantCulture);

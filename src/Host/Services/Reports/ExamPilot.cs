@@ -31,7 +31,6 @@ internal static class ExamPilot
             "save_exam_report" or "update_exam_report" => Capability.Draft,
             "publish_exam_report" => Capability.Publish,
             "save_exam_record" => Capability.Records,
-            "review_exam_mistake" or "confirm_exam_mistakes" => Capability.Review,
             "export_exam_pdf" => Capability.Export,
             "save_exam_score" or "save_exam_annotations" or "submit_exam_mistakes" => Capability.Prepare,
             _ => (Capability?)null

@@ -147,7 +147,6 @@ public sealed class ExtractionLegacyCleanupPostgresTests
             foreach (var path in new[] { retainedCrop, unreferencedCrop })
                 await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO extraction_object(path,job_id,pending,legacy,attempts,next_attempt) VALUES ({path},{job.Id},false,false,0,clock_timestamp())");
             var item = await db.MistakeItems.SingleAsync(i => i.Id == itemId);
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
             Assert.Single(item.SourceRegions).SourceImagePath = retainedCrop;
             await db.SaveChangesAsync();
             // Reproduce historical references whose old snapshot/queue inventory was lost.
@@ -180,7 +179,6 @@ public sealed class ExtractionLegacyCleanupPostgresTests
             foreach (var path in new[] { retiredLegacy, unsupportedReference })
                 await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO extraction_object(path,job_id,pending,legacy,attempts,next_attempt) VALUES ({path},{job.Id},false,true,0,clock_timestamp())");
             var item = await db.MistakeItems.SingleAsync(i => i.Id == itemId);
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
             Assert.Single(item.SourceRegions).SourceImagePath = unsupportedReference;
             await db.SaveChangesAsync();
         }
@@ -336,8 +334,6 @@ public sealed class ExtractionLegacyCleanupPostgresTests
             var row = await db.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
             row.SourcesJson = Payload.Serialize(new[] { original with { PendingTurn = 270, OrientationChecked = false } });
             var item = await db.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
-            item.ReviewerId = "reviewer";
             await db.SaveChangesAsync();
         }
         database.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original.Path)).ReturnsAsync(false);
@@ -363,8 +359,7 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         Assert.Equal((oldCrop.Height, oldCrop.Width), (recrop.Width, recrop.Height));
         await using var check = database.CreateContext();
         var confirmed = await check.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
-        Assert.Equal((int)ReviewStatus.Confirmed, confirmed.ReviewStatus);
-        Assert.Equal("reviewer", confirmed.ReviewerId);
+        Assert.Null(confirmed.WithdrawnAt);
         Assert.Equal(recrop.Path, Assert.Single(confirmed.SourceRegions).SourceImagePath);
     }
 

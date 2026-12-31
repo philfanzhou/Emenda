@@ -42,11 +42,10 @@ internal static class Rules
     internal const double AdjustmentOverlapLimit = 0.2;
 
     /// <summary>
-    /// A question gets a mistake item and crops when it is incorrect, judged unknown (a person confirms it or removes it
-    /// with "不是错题") or the user asked to collect it.
+    /// Collect an incorrect answer or an explicit request. Leave uncertainty in the analysis.
     /// </summary>
     internal static bool Collected(ExtractionQuestionDraft question) =>
-        !question.Dismissed && (question.Outcome is "incorrect" or "unknown" || question.IncludedByRequest);
+        !question.Dismissed && (question.Outcome == "incorrect" || question.IncludedByRequest);
 
     /// <summary>
     /// Accepts a model adjustment only when it changes the selected question alone: same identity, subject,
@@ -77,9 +76,9 @@ internal static class Rules
         return adjusted;
     }
 
-    /// <summary>Only reviewed and out-of-scope records contribute content to a fresh result.</summary>
+    /// <summary>Only collected and out-of-scope records contribute content to a fresh result.</summary>
     internal static List<ExtractionQuestionDraft> Reanalysis(IReadOnlyList<ExtractionQuestionView> current,
-        IReadOnlySet<Guid> protectedIds, IReadOnlySet<Guid> confirmedItems, IReadOnlySet<int> allowedSubjects, List<ExtractionQuestionDraft>? proposed,
+        IReadOnlySet<Guid> protectedIds, IReadOnlySet<Guid> activeItems, IReadOnlySet<int> allowedSubjects, List<ExtractionQuestionDraft>? proposed,
         IReadOnlyCollection<ExtractionSource> sources, Func<int, Guid> newId)
     {
         if (proposed is null || proposed.Any(q => q is null || q.Id != Guid.Empty || q.Dismissed))
@@ -90,16 +89,20 @@ internal static class Rules
         catch (ExtractionException) { throw new ExtractionException("invalid_analysis_response", 502); }
 
         var retained = current.Where(v => protectedIds.Contains(v.Question.Id)).Select(v => v.Question).ToList();
-        var confirmed = current.Where(v => v.ItemId is { } item && confirmedItems.Contains(item)).Select(v => v.Question).ToList();
+        var collected = current.Where(v => v.ItemId is { } item && activeItems.Contains(item)).Select(v => v.Question).ToList();
         var result = new List<ExtractionQuestionDraft>();
         var used = new HashSet<Guid>();
         foreach (var q in fresh.Where(q => allowedSubjects.Contains(q.Subject)))
         {
-            // The model has no database IDs. Use the original page geometry to recognize a confirmed
-            // question even if its transcription changed. Ambiguous overlaps must not replace reviewed work.
-            var overlaps = confirmed.Where(old => old.Regions.Any(r =>
+            // The model has no database IDs. Use the original page geometry to recognize a collected
+            // question even if its transcription changed. Ambiguous overlaps must not replace collected work.
+            var overlaps = collected.Where(old => old.Regions.Any(r =>
                 CoveredArea(q.Regions, r) > AdjustmentOverlapLimit * Area(r)) ||
                 q.Regions.Any(r => CoveredArea(old.Regions, r) > AdjustmentOverlapLimit * Area(r))).ToList();
+            // Two subjects can share the same page. An exact same-subject binding takes
+            // precedence over a different subject's overlapping region.
+            var exact = overlaps.Where(old => old.Subject == q.Subject && old.Regions.SequenceEqual(q.Regions)).ToList();
+            if (exact.Count == 1 && overlaps.Count(old => old.Subject == q.Subject) == 1) overlaps = exact;
             if (overlaps.Count > 0)
             {
                 if (overlaps.Count == 1 && q.Regions.All(r => CoveredArea(overlaps[0].Regions, r) >= 0.5 * Area(r))

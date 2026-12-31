@@ -55,7 +55,7 @@ public sealed class RetiredConversationImageTests
             db.MistakeItems.Add(new MistakeItemEntity
             {
                 Id = id, StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = "legacy-upload",
-                ReviewStatus = (int)ReviewStatus.Confirmed, CreatedAt = DateTimeOffset.UtcNow,
+                CreatedAt = DateTimeOffset.UtcNow,
                 SourceRegions = [new() { SourceImagePath = "mistakes/conversation/other/student/c/evidence.jpg" }]
             });
             await db.SaveChangesAsync();

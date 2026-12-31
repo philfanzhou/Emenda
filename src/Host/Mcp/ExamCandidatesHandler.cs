@@ -28,19 +28,19 @@ internal sealed class ExamCandidatesHandler(MistakeDbContext db, ExtractionServi
             {
                 association = await ExamCandidateAssociation.ResolveAsync(db, call, request, ct);
                 if (association is null)
-                    return new { version = request.ExpectedVersion, submitted = 0, pending = 0,
+                    return new { version = request.ExpectedVersion, submitted = 0, collected = 0,
                         recordAssociation = new { state = "rejected", code = "record_reference_rejected" } };
             }
             var outcome = await extraction.SubmitExamCandidatesAsync(db, new(call.Caller, call.Actor.ToString()),
                 call.Student, call.Exam, call.Subject, call.Request, request, ct);
             if (association is null) return outcome;
             var state = await association.LinkAsync(db, call, outcome, ct);
-            return new { outcome.Version, outcome.Submitted, outcome.Pending,
+            return new { outcome.Version, outcome.Submitted, outcome.Collected,
                 recordAssociation = new { state } };
         }
         var cursor = payload.Read<Query>().Cursor;
         var query = db.LearningItems(call.Student).Where(m => m.StudentId == call.Student &&
-            m.Subject == call.Subject && m.SourceExamId == call.Exam && m.ReviewStatus == (int)ReviewStatus.Confirmed);
+            m.Subject == call.Subject && m.SourceExamId == call.Exam);
         if (cursor is Guid last)
         {
             if (!await query.AnyAsync(i => i.Id == last, ct)) throw new ExtractionException("invalid_cursor");

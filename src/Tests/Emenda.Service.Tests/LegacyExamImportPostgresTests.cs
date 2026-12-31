@@ -40,12 +40,10 @@ public sealed class LegacyExamImportPostgresTests
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE student_exam SET score=90,max_score=100 WHERE id={call.Exam};
             INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
-                review_status,created_at,source_kind,content)
-            VALUES({item},{call.Student},2,7,{call.Exam},'source','[]'::jsonb,1,now(),'legacy',
+                created_at,source_kind,content)
+            VALUES({item},{call.Student},2,7,{call.Exam},'source','[]'::jsonb,now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Q1','referenceAnswer','A'));
             """);
-        Assert.Contains("unresolved_review", (await imports.InventoryAsync(actor, default)).Findings);
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET review_status=2 WHERE id={item}");
         db.ProcessLogs.Add(new() { MistakeItemId = item, StudentId = call.Student, Action = 2 });
         await db.SaveChangesAsync();
         var original = await f.Data("get_exam", new { });

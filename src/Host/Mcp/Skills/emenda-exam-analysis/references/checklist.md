@@ -18,6 +18,6 @@
 
 - Compare recorded, provisional and maximum scores separately. Trace every proposed recovered point to a distinct recorded deduction.
 - Inspect red corrections at print size. Confirm marks, formulas and school comments remain readable.
-- Inspect the joined picture and final response for every selected pair. Check for duplicate whole questions and subparts. Keep uncertain judgments pending.
+- Inspect the joined picture and final response for every selected pair. Check for duplicate whole questions and subparts. Keep uncertain judgments out of the mistake book.
 - Check the reference solution independently. Give a concrete prevention habit, an achievable retry and a respectful explanation.
-- Read back any authorized record revision and compare missing ranges. Separately verify actual score and section values, marked pages, confirmed item count, remaining decisions, report revision, digest, draft visibility, page count and requested exports. Identify each failed or unverified step independently, even after a successful save.
+- Read back any authorized record revision and compare missing ranges. Separately verify actual score and section values, marked pages, collected item count, unresolved evidence, report revision, digest, draft visibility, page count and requested exports. Identify each failed or unverified step independently, even after a successful save.

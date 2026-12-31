@@ -37,6 +37,7 @@ COPY docs/Integration/mistake-http-v12.json docs/Integration/mistake-http-v12.js
 COPY docs/Integration/mistake-http-v13.json docs/Integration/mistake-http-v13.json
 COPY docs/Integration/mistake-http-v14.json docs/Integration/mistake-http-v14.json
 COPY docs/Integration/mistake-http-v15.json docs/Integration/mistake-http-v15.json
+COPY docs/Integration/mistake-http-v16.json docs/Integration/mistake-http-v16.json
 COPY docs/Integration/emenda-intake-v1.json docs/Integration/emenda-intake-v1.json
 COPY docs/Integration/emenda-extraction-v1.json docs/Integration/emenda-extraction-v1.json
 COPY docs/Integration/emenda-extraction-v2.json docs/Integration/emenda-extraction-v2.json
@@ -65,6 +66,7 @@ COPY docs/Integration/emenda-extraction-v24.json docs/Integration/emenda-extract
 COPY docs/Integration/emenda-extraction-v25.json docs/Integration/emenda-extraction-v25.json
 COPY docs/Integration/emenda-extraction-v26.json docs/Integration/emenda-extraction-v26.json
 COPY docs/Integration/emenda-extraction-v27.json docs/Integration/emenda-extraction-v27.json
+COPY docs/Integration/emenda-extraction-v28.json docs/Integration/emenda-extraction-v28.json
 COPY vendor/Emenda.Common vendor/Emenda.Common
 
 RUN dotnet publish "src/Host/Emenda.Host.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false --no-restore

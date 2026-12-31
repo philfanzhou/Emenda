@@ -174,7 +174,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Equal(target.ItemId, read.Questions[0].ItemId);
         Assert.Equal("Fulfilled", (await service.GetSupplementAsync(Caller, job.Id, target.Question.Id, note.Id)).Status);
         await using var check = db.CreateContext();
-        Assert.Equal(1, (await check.MistakeItems.SingleAsync()).ReviewStatus);
+        Assert.Null((await check.MistakeItems.SingleAsync()).WithdrawnAt);
         Assert.Equal(1, await check.MistakeItems.CountAsync());
         var foreign = await Assert.ThrowsAsync<ExtractionException>(() => service.GetSupplementAsync(new("foreign", "foreign"), job.Id, target.Question.Id, note.Id));
         Assert.Equal(404, foreign.Status);
@@ -223,7 +223,7 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Equal("Accepted", (await service.GetProposalAsync(Caller, job.Id, refinement.Id)).Status);
         await using var check = db.CreateContext();
         var item = await check.MistakeItems.SingleAsync();
-        Assert.Equal(1, item.ReviewStatus);
+        Assert.Null(item.WithdrawnAt);
         using var analysis = JsonDocument.Parse(MistakeSource.Analysis(item)!);
         Assert.Equal("Complete mistake statement", analysis.RootElement.GetProperty("statement").GetString());
         Assert.Equal(read.Version, analysis.RootElement.GetProperty("sourceVersion").GetInt32());
@@ -250,10 +250,10 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Equal(("correct", true), (collected.Question.Outcome, collected.Question.IncludedByRequest));
         Assert.NotNull(collected.ItemId);
         Assert.True(collected.HasImage());
-        // An unknown question is collected from the start; a request on it is dropped and its item is kept.
+        // An uncertain judgment remains in the analysis without entering the mistake book.
         var other = read.Questions.Single(q => q.Question.Id == unknown.Question.Id);
         Assert.Equal(("unknown", false), (other.Question.Outcome, other.Question.IncludedByRequest));
-        Assert.NotNull(unknown.ItemId);
+        Assert.Null(unknown.ItemId);
         Assert.Equal(unknown.ItemId, other.ItemId);
     }
 

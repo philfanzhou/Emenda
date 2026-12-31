@@ -54,7 +54,7 @@ internal static class RepracticeSources
               AND payload->>'category' IN ('misjudged','other','answer','wrongCrop','merged')
             """).ToArrayAsync(ct);
         var rows = db.LearningItems(input.StudentId).Where(m => !disputed.Contains(m.Id) && m.StudentId == input.StudentId &&
-            input.Subjects.Contains(m.Subject) && m.ReviewStatus == (int)ReviewStatus.Confirmed);
+            input.Subjects.Contains(m.Subject));
         if (input.ExamId is Guid exam) rows = rows.Where(m => m.SourceExamId == exam);
         if (input.After is Guid after) rows = rows.Where(m => m.Id.CompareTo(after) > 0);
         var history = input.QuestionIds != null;
@@ -65,7 +65,7 @@ internal static class RepracticeSources
         }
         return await rows.OrderBy(m => m.Id).Take(201)
             .Select(m => new Source(m.Id, m.StudentId, m.Subject, m.Grade, m.QuestionId,
-                m.ReviewedAt ?? m.CreatedAt, m.UpdatedAt ?? m.CreatedAt, history ? m.RootCause : null,
+                m.CreatedAt, m.UpdatedAt ?? m.CreatedAt, history ? m.RootCause : null,
                 m.SourceExamId, history ? null : Preview(m.Content)))
             .ToListAsync(ct);
     }

@@ -43,16 +43,14 @@ internal static class AdminMistakeEndpoints
         var current = page ?? 1;
         if (current is < 1 or > 100000 || studentId?.Length > 36)
             return Results.BadRequest(new { message = "学生 ID 或页码无效。" });
-        var query = db.MistakeItems.AsNoTracking();
+        var query = db.ActiveMistakes.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(studentId)) query = query.Where(i => i.StudentId == studentId);
         var rows = await query.OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id)
             .Skip((current - 1) * size).Take(size + 1)
-            .Select(i => new { i.Id, i.StudentId, i.Subject, i.ReviewStatus, i.CreatedAt, i.SourceKind, i.Content })
+            .Select(i => new { i.Id, i.StudentId, i.Subject, i.CreatedAt, i.SourceKind, i.Content })
             .ToListAsync(ct);
-        var items = rows.Take(size).Select(i => new { i.Id, i.StudentId, i.Subject, i.ReviewStatus, i.CreatedAt, i.SourceKind,
-            statement = i.SourceKind == MistakeSourceKinds.Extraction &&
-                i.ReviewStatus is not ((int)ReviewStatus.PendingReview or (int)ReviewStatus.Confirmed)
-                    ? null : Preview(i.Content) });
+        var items = rows.Take(size).Select(i => new { i.Id, i.StudentId, i.Subject, i.CreatedAt, i.SourceKind,
+            statement = Preview(i.Content) });
         return Results.Ok(new { success = true, data = new { items, nextPage = rows.Count > size && current < 100000 ? current + 1 : (int?)null } });
     }
 

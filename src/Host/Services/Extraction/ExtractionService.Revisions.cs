@@ -31,7 +31,7 @@ public sealed partial class ExtractionService
 
     private async Task<ExtractionJobView> ReviseCoreAsync(ExtractionAccess access, Guid id,
         AnalysisRevision request, Guid? questionId, CancellationToken ct, Guid? proposalId = null,
-        List<(Guid QuestionId, Guid ItemId)>? pending = null, Guid? executing = null, IReadOnlySet<Guid>? retainedQuestions = null)
+        List<(Guid QuestionId, Guid ItemId)>? targets = null, Guid? executing = null, IReadOnlySet<Guid>? retainedQuestions = null)
     {
         var hash = request.Hash;
         await using var jobLock = await SerializeJobAsync(id, ct);
@@ -94,9 +94,9 @@ public sealed partial class ExtractionService
         await RequireIdleAsync(publish, id, ct, executing);
         if (current.Version != request.ExpectedVersion || current.Status is not ("Succeeded" or "Failed"))
             throw new ExtractionException("version_conflict", 409);
-        // Confirmation does not advance the version; recheck the live item under the shared job lock.
-        foreach (var (target, item) in pending ?? [])
-            await RequirePendingAsync(publish, current, prior, target, item, ct);
+        // Recheck the live binding under the job lock after model inference.
+        foreach (var (target, item) in targets ?? [])
+            await RequireActiveItemAsync(publish, current, prior, target, item, ct);
         await PublishRevisionAsync(publish, current, snapshot, prior, request.RequestKey, hash,
             access.Actor, request.Reason, request.Model, ct, adjustedQuestionId: questionId, retainedQuestions: retainedQuestions);
         if (proposalId.HasValue)
@@ -164,11 +164,6 @@ public sealed partial class ExtractionService
                 continue;
             }
             var collected = Rules.Collected(proposed.Question);
-            // A question published unknown before unknown ones were collected has no picture yet, and its item, if any, was
-            // rejected only because of that judgment. The first revision that rebuilds the snapshot creates or reopens the
-            // item; one (such as a removal) that republishes the question as it is leaves it, since there is no picture.
-            var reopened = collected && proposed.HasImage()
-                && item is { ReviewStatus: (int)ReviewStatus.Rejected, ReviewedAt: null };
             if (collected && row.ItemId is null && proposed.HasImage())
             {
                 item = new() { Id = Guid.NewGuid(), StudentId = job.StudentId, Subject = proposed.Question.Subject,
@@ -178,7 +173,7 @@ public sealed partial class ExtractionService
                     SourceExamId = examId, Grade = proposed.Question.Grade ?? job.Grade ?? 0, SourceUploadId = $"extract:{job.Id:N}",
                     SourceDetail = Payload.Serialize(new { questionId = row.Id }),
                     SourceRegions = PublishedRegions(proposed),
-                    ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = now };
+                    CreatedAt = now };
                 MistakeSource.SetAnalysis(item, SerializeAnalysis(proposed.Question, job.Version + 1));
                 row.ItemId = item.Id;
                 db.MistakeItems.Add(item);
@@ -187,26 +182,22 @@ public sealed partial class ExtractionService
                     Details = Payload.Serialize(new { operation = "extraction_created", actor, reason, jobId = job.Id,
                         version = job.Version + 1, questionId = row.Id }) });
             }
-            else if (item is not null && (changed || reopened))
+            else if (item is not null && changed)
             {
-                if (item.ReviewStatus == (int)ReviewStatus.Confirmed && !collected)
-                    throw new ExtractionException("review_conflict", 409);
                 RetainBeforeCorrection(db, item, actor, reason, job.Version + 1, now);
                 item.Subject = proposed.Question.Subject;
                 item.Grade = proposed.Question.Grade ?? item.Grade;
                 item.SourceRegions = PublishedRegions(proposed);
-                item.ReviewStatus = collected ? (int)ReviewStatus.PendingReview : (int)ReviewStatus.Rejected;
+                item.WithdrawnAt = collected ? null : now;
                 MistakeSource.SetAnalysis(item, collected
                     ? SerializeAnalysis(proposed.Question, job.Version + 1) : null);
-                item.ReviewerId = null;
-                item.ReviewedAt = null;
-                // A single-question AI adjustment revises the analysis of the same pending mistake.
+                // A single-question AI adjustment revises the analysis of the same mistake.
                 if (row.Id != adjustedQuestionId) item.RootCause = null;
                 item.UpdatedAt = now;
             }
             else if (item is not null && proposed.PrimaryImage is { } picture && old?.PrimaryImage?.Path != picture.Path)
             {
-                // Unchanged content drawn again from changed originals: the item follows its picture, keeping its review.
+                // Unchanged content drawn again from changed originals: the item follows its picture.
                 item.SourceRegions = PublishedRegions(proposed);
                 item.UpdatedAt = now;
             }
@@ -218,14 +209,10 @@ public sealed partial class ExtractionService
             if (removed.ItemId is not { } id) continue;
             var item = items.GetValueOrDefault(id);
             if (item is null) continue;
-            if (item.ReviewStatus == (int)ReviewStatus.Confirmed)
-                throw new ExtractionException("review_conflict", 409);
             RetainBeforeCorrection(db, item, actor, reason, job.Version + 1, now);
             item.SourceRegions = [];
-            item.ReviewStatus = (int)ReviewStatus.Rejected;
+            item.WithdrawnAt = now;
             MistakeSource.SetAnalysis(item, null);
-            item.ReviewerId = null;
-            item.ReviewedAt = null;
             item.RootCause = null;
             item.UpdatedAt = now;
         }
@@ -264,6 +251,6 @@ public sealed partial class ExtractionService
             Id = Guid.NewGuid(), MistakeItemId = item.Id, StudentId = item.StudentId,
             Action = (int)ProcessAction.Analyzed, CreatedAt = now,
             Details = Payload.Serialize(new { operation = "extraction_corrected", actor, reason, version,
-                previous = new { item.Subject, item.ReviewStatus, item.ReviewerId, item.ReviewedAt, item.RootCause } })
+                previous = new { item.Subject, item.WithdrawnAt, item.RootCause } })
         });
 }

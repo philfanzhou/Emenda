@@ -50,7 +50,6 @@ public sealed class LegacyImageEvidencePostgresTests
         Assert.Equal((false, 2L, 0L), await Evidence(reader, a));
         await service.UpdateMistakeItemPartialAsync(second.Id, sourceRegions: [new() { SourceImagePath = a,
             BoundingBox = new() { X1 = 1, Y1 = 2, X2 = 30, Y2 = 40 } }]);
-        await service.ReviewMistakeItemAsync(second.Id, (int)ReviewStatus.Rejected, "test", null);
         Assert.Equal((false, 2L, 0L), await Evidence(reader, a));
         List<SourceRegionModel> replacement = [new() { SourceImagePath = b }, new() { SourceImagePath = c }];
         await using (var tx = await db.Database.BeginTransactionAsync())
@@ -113,7 +112,7 @@ public sealed class LegacyImageEvidencePostgresTests
 
     private static MistakeItemEntity Item(params string[] paths) => new()
     {
-        StudentId = "test", SourceUploadId = "legacy-test", Subject = 2, Grade = 4, ReviewStatus = (int)ReviewStatus.PendingReview,
+        StudentId = "test", SourceUploadId = "legacy-test", Subject = 2, Grade = 4,
         SourceRegions = paths.Select(path => new SourceRegionEntry { SourceImagePath = path }).ToList()
     };
 

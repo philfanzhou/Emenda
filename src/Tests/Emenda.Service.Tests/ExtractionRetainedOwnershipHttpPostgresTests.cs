@@ -40,10 +40,10 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         var detail = await DataAsync(await owner.GetAsync(route));
         Assert.Equal(Statement, detail.GetProperty("content").GetProperty("statement").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await foreign.GetAsync(route)).StatusCode);
-        var listPath = $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page=1&size=20";
+        var listPath = $"/api/mistakes?studentId={Student}&subject=0&grade=0&page=1&size=20";
         Assert.Single((await DataAsync(await owner.GetAsync(listPath))).GetProperty("items").EnumerateArray());
         var distantPage = await DataAsync(await owner.GetAsync(
-            $"/api/mistakes?studentId={Student}&subject=0&grade=0&reviewStatus=0&page={int.MaxValue}&size=20"));
+            $"/api/mistakes?studentId={Student}&subject=0&grade=0&page={int.MaxValue}&size=20"));
         Assert.Empty(distantPage.GetProperty("items").EnumerateArray());
         Assert.Equal(1, distantPage.GetProperty("pageMeta").GetProperty("totalCount").GetInt32());
         var foreignList = await DataAsync(await foreign.GetAsync(listPath));
@@ -172,7 +172,7 @@ public sealed class ExtractionRetainedOwnershipHttpPostgresTests
         var item = new MistakeItemEntity
         {
             StudentId = Student, Subject = 2, Grade = 3, SourceUploadId = $"extract:{jobId:N}",
-            SourceDetail = JsonSerializer.Serialize(new { questionId }), ReviewStatus = (int)ReviewStatus.Confirmed,
+            SourceDetail = JsonSerializer.Serialize(new { questionId }),
             SourceRegions = [new() { SourceImagePath = $"mistakes/extractions/{jobId:N}/versions/crop.png",
                 BoundingBox = new() { X1 = 0, Y1 = 0, X2 = 100, Y2 = 100 } }]
         };

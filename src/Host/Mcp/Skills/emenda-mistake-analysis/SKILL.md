@@ -11,7 +11,7 @@ Use the relevant subject example for [mathematics](references/mathematics.md), [
 
 When collection is requested, get the current analysisVersion and fingerprint. Use `emenda_submit_exam_mistakes` only if authorized. Supply expectedVersion (0 initially), fingerprint and questions. For each include questionId UUID, statement, studentAnswer, referenceAnswer, explanation, evidence, outcome and regions. Use incorrect, correct or unknown. Keep unreadable final answers null and unknown. Avoid duplicating a parent question and its subparts.
 
-Use the page UUID as sourceId for each region. Give upright normalized x0, y0, x1, y1 with positive width and height. In page order include the question number, conditions, diagrams, final response and any needed continuation. Avoid neighboring answers. Inspect the single joined picture under separate review authority. Submitting candidates leaves them pending. A preview or read-only request ends before submission.
+Use the page UUID as sourceId for each region. Give upright normalized x0, y0, x1, y1 with positive width and height. In page order include the question number, conditions, diagrams, final response and any needed continuation. Avoid neighboring answers. An incorrect outcome enters the mistake book immediately. Correct and unknown outcomes add no mistake. Check the collected count in the receipt. A preview or read-only request ends before submission.
 
 ## Optional evidence capture
 
@@ -25,4 +25,4 @@ Use `emenda_validate_exam_record` if permitted and `emenda_save_exam_record` for
 
 Use stable IDs from the provider. Omit roles to obtain focus, context or undetermined. A focus identifies evidence to inspect. It never establishes an error or its cause. If an override is essential include a short reason. Use an empty array for question only. Missing, illegible and unfinished work have distinct meanings. Preserve original marks independently. Do not infer mastery from credit. Legacy roles error, partial, context and pending are supported for older clients. Omit the reference for candidate-only or staged requests. Never copy private evidence into the candidate payload.
 
-Inspect recordAssociation.state separately from the candidate receipt. A link never confirms review. Read back partial and pending scopes when authorized. Preserve conflicting text, inspect repeated answers by region and refresh rejected references. Recover lost receipts before resuming. Reuse an existing candidate's exact question ID and regions. Never recreate pending, rejected, archived or removed items.
+Inspect recordAssociation.state separately from the candidate receipt. A link identifies the source evidence. Read back partial and pending scopes when authorized. Preserve conflicting text, inspect repeated answers by region and refresh rejected references. Recover lost receipts before resuming. Reuse an existing candidate's exact question ID and regions. Never recreate existing or withdrawn items.

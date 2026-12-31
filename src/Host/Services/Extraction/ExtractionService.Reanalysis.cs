@@ -8,7 +8,7 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    /// <summary>Analyze the original pages afresh, then reconcile the result with reviewed records.</summary>
+    /// <summary>Analyze the original pages afresh, then reconcile the result with collected records.</summary>
     public Task<ExtractionReanalysisView> ReanalyzeAsync(ExtractionAccess access, Guid id,
         ExtractionReanalysisRequest request, CancellationToken ct = default) =>
         ReanalyzeCoreAsync(access, id, request, null, ct);
@@ -23,7 +23,7 @@ public sealed partial class ExtractionService
             new(access, request.RequestKey, hash, executing), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
-        HashSet<Guid> confirmedItems, pendingItems;
+        HashSet<Guid> activeItems;
         await using (var jobLock = await SerializeJobAsync(id, ct))
         await using (var db = Open())
         {
@@ -32,31 +32,26 @@ public sealed partial class ExtractionService
             snapshot = await RequireRevisionReadyAsync(db, id, job, request.RequestKey,
                 request.ExpectedVersion, executing, ct);
             var itemIds = snapshot.Questions.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
-            var items = await db.MistakeItems.AsNoTracking().Where(i => itemIds.Contains(i.Id))
-                .Select(i => new { i.Id, i.ReviewStatus }).ToListAsync(ct);
-            pendingItems = items.Where(i => i.ReviewStatus == (int)ReviewStatus.PendingReview).Select(i => i.Id).ToHashSet();
-            confirmedItems = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).Select(i => i.Id).ToHashSet();
+            activeItems = await db.ActiveMistakes.AsNoTracking().Where(i => itemIds.Contains(i.Id))
+                .Select(i => i.Id).ToHashSetAsync(ct);
         }
-        // The model runs without the job lock; publication rechecks the version and every pending item it changes.
+        // The model runs without the job lock; publication rechecks the version before applying changes.
         var sources = Sources(job);
         var analyzed = await AnalyzeRevisionAsync(job, sources, [],
             instruction, "worksheet", [], ct, refreshLayout: true);
         var key = request.RequestKey;
         var allowedSubjects = request.AllowedSubjects.ToHashSet();
-        var protectedIds = snapshot.Questions.Where(q => q.ItemId is { } item && confirmedItems.Contains(item)
+        var protectedIds = snapshot.Questions.Where(q => q.ItemId is { } item && activeItems.Contains(item)
             || !allowedSubjects.Contains(q.Question.Subject)).Select(q => q.Question.Id).ToHashSet();
-        var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, confirmedItems, allowedSubjects,
+        var merged = Rules.Reanalysis(snapshot.Questions, protectedIds, activeItems, allowedSubjects,
             analyzed.Questions, sources, i => Payload.Identity($"reanalyze:{id:N}:{key:N}:{i}"));
         if (merged.Select(Payload.HashJson).SequenceEqual(snapshot.Questions.Select(q => Payload.HashJson(q.Question))))
             return await RecordUnchangedAsync(access, job, request, hash, executing, ct);
-        var changedItems = snapshot.Questions.Where(q => q.ItemId is { } item && pendingItems.Contains(item)
-                && !merged.Any(m => m.Id == q.Question.Id && Payload.HashJson(m) == Payload.HashJson(q.Question)))
-            .Select(q => (q.Question.Id, q.ItemId!.Value)).ToList();
         ExtractionJobView result;
         try
         {
             result = await ReviseCoreAsync(access, id, new(key, request.ExpectedVersion, instruction, merged, hash, analyzed.Model), null, ct,
-                pending: changedItems, executing: executing, retainedQuestions: protectedIds);
+                executing: executing, retainedQuestions: protectedIds);
         }
         catch (ExtractionException)
         {

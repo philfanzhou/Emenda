@@ -148,7 +148,7 @@ public sealed partial class ExtractionService
         if (job.Version == 0) return null;
         var active = job.Questions.Where(q => !q.ItemDeleted && Rules.Collected(q.Question)).ToList();
         return new(job.Questions.Count + job.DismissedQuestions.Count, active.Count(q => q.Question.Outcome == "incorrect"),
-            active.Count(q => q.Question.Outcome == "unknown"));
+            job.Questions.Count(q => !q.Question.Dismissed && q.Question.Outcome == "unknown"));
     }
 
     private static async Task PreserveExamResultAsync(MistakeDbContext db, Emenda.Database.Entities.ExtractionJobEntity job, CancellationToken ct)

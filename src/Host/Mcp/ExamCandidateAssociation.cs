@@ -66,19 +66,19 @@ internal sealed partial class ExamCandidateAssociation
         prop.GetString() is { Length: > 0 and <= 64 } id && char.IsAsciiLetterOrDigit(id[0]) &&
         id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ':' or '-') ? id : null;
 
-    private sealed record Target(Guid Id, int Status);
+    private sealed record Target(Guid Id);
 
     // The submitted question UUID is never a mistake item identity. Resolve the binding
     // through the current authorized job and verify the actual business item.
     private static Task<Target?> TargetAsync(MistakeDbContext db, ExamDelegation call, Guid questionId,
         CancellationToken ct) => db.Database.SqlQuery<Target>($"""
-            SELECT item.id AS "Id", item.review_status AS "Status"
+            SELECT item.id AS "Id"
             FROM student_exam exam
             JOIN extraction_question q ON q.job_id=exam.analysis_job AND q.active
             JOIN mistake_item item ON item.id=q.item_id AND item.student_id=exam.student_id
                 AND item.source_exam_id=exam.id AND item.subject=exam.subject
             WHERE exam.student_id={call.Student} AND exam.id={call.Exam} AND exam.subject={call.Subject}
-                AND q.id={questionId}
+                AND item.withdrawn_at IS NULL AND q.id={questionId}
             """).SingleOrDefaultAsync(ct);
 
     internal static ExamCandidateAssociation? Resolve(JsonObject document, string stableId, int revision,
@@ -150,22 +150,20 @@ internal sealed partial class ExamCandidateAssociation
     {
         if (result.QuestionId is not Guid question || !HasUniqueEvidence) return "pending";
         var item = await TargetAsync(db, call, question, ct);
-        if (item is null || item.Status is not ((int)ReviewStatus.PendingReview or (int)ReviewStatus.Confirmed))
+        if (item is null)
             return "pending";
         var target = item.Id.ToString("D");
         var changed = false;
-        if (item.Status == (int)ReviewStatus.Confirmed)
         {
             foreach (var transition in await ExamCandidateLifecycle.InspectAsync(db, call, body, ct))
             {
-                if (!transition.Confirmed || Str(transition.Fact["value"]?["targetId"]) != target ||
+                if (!transition.IsActive || Str(transition.Fact["value"]?["targetId"]) != target ||
                     !bindings.Any(b => b.Container == transition.Fact.Parent?.Parent)) continue;
                 ExamCandidateLifecycle.Correct(transition.Fact, transition);
                 changed = true;
             }
         }
-        var kind = item.Status == (int)ReviewStatus.Confirmed
-            ? ExamRecordExternalLinkKind.Mistake : ExamRecordExternalLinkKind.Candidate;
+        var kind = ExamRecordExternalLinkKind.Mistake;
         var activity = call.Exam.ToString("D");
         var version = result.Version.ToString(CultureInfo.InvariantCulture);
         var actor = ExamRecordActor.Service("exam-candidates");

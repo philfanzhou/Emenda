@@ -228,7 +228,7 @@ public sealed partial class ExtractionService
         {
             var known = await db.MistakeItems.Where(m => m.StudentId == student && m.SourceCaller == caller
                     && m.MaterialKind == scope.Kind && m.MaterialId == scope.Id && m.Grade > 0
-                    && (m.ReviewStatus == (int)ReviewStatus.Confirmed || m.Id == oldItemId))
+                    && (m.WithdrawnAt == null || m.Id == oldItemId))
                 .Select(m => m.Grade).Distinct().Take(2).ToArrayAsync(ct);
             if (known.Length == 1) grade = known[0];
         }
@@ -275,9 +275,8 @@ public sealed partial class ExtractionService
             item.MaterialQuestionId = question.Id;
             if (item.Grade == 0 && grade.HasValue) item.Grade = grade.Value;
             item.SourceExamId = scope.Kind == "exam" ? scope.Id : null;
-            item.ReviewStatus = (int)(eligible ? ReviewStatus.Confirmed : ReviewStatus.Rejected);
-            item.ReviewerId = actor;
-            item.ReviewedAt = item.UpdatedAt = await NowAsync(db, ct);
+            item.UpdatedAt = await NowAsync(db, ct);
+            item.WithdrawnAt = eligible ? null : item.UpdatedAt;
         }
         else
         {

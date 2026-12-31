@@ -8,7 +8,6 @@
   const auth = '/admin/auth/oidc';
   const locationQuery = new URLSearchParams(location.search);
   const statuses = { Staging:'校验中', AwaitingStart:'待开始分析', Queued:'排队中', Running:'识别中', Succeeded:'已完成', Archived:'已归档', Failed:'失败' };
-  const reviews = ['未标记','待审核','已确认','已退回'];
   let student = (locationQuery.get('studentId') || '').slice(0,36);
   let page = Math.max(1, Math.min(100000, Number.parseInt(locationQuery.get('page'),10) || 1));
   let listEpoch = 0, detailEpoch = 0, target = null, writing = false;
@@ -63,8 +62,8 @@
     return value ? new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value)) : '—';
   }
   function pill(record) {
-    const label = mistakes ? reviews[record.reviewStatus] : statuses[record.status];
-    const color = mistakes ? ['','Queued','Succeeded','Failed'][record.reviewStatus] : record.status;
+    const label = statuses[record.status];
+    const color = record.status;
     return el('span',label || '未知','pill ' + (color || ''));
   }
   function row(record) {
@@ -86,8 +85,8 @@
     const shortId = el('span',record.id.slice(0,8),'record-id');
     shortId.title = record.id; first.append(shortId);
     tr.insertCell().textContent = mistakes ? record.studentId : record.caller;
-    tr.insertCell().append(pill(record));
-    if (!mistakes) tr.insertCell().textContent = record.mistakeCount + ' / ' + record.confirmedCount;
+    if (!mistakes) tr.insertCell().append(pill(record));
+    if (!mistakes) tr.insertCell().textContent = record.mistakeCount;
     tr.insertCell().textContent = date(record.createdAt);
     const cell = tr.insertCell(); cell.className = 'actions';
     if (!mistakes) {
@@ -125,12 +124,11 @@
   }
   function renderDetail(item) {
     const root = $('detail-body'), meta = el('dl');
-    const fields = [['学生 ID',item.studentId],['错题 ID',item.id],['审核状态',reviews[item.reviewStatus]],
+    const fields = [['学生 ID',item.studentId],['错题 ID',item.id],
       ['来源',item.sourceKind === 'extraction' ? '试卷提取' : '历史导入'],['上传编号',item.sourceUploadId],
       ['学科代码',item.subject],['年级',item.grade],['入库时间',date(item.createdAt)]];
-    if (item.reviewerId) fields.push(['审核人',item.reviewerId],['审核时间',date(item.reviewedAt)]);
     for (const [key,value] of fields) meta.append(el('dt',key),el('dd',value || '—'));
-    root.replaceChildren(el('p', item.studentId + ' · ' + (reviews[item.reviewStatus] || '未知'), 'muted'));
+    root.replaceChildren(el('p', item.studentId, 'muted'));
     const content = item.content;
     for (const [label,text] of [['题干',content.statement],['学生作答',content.studentAnswer],
       ['参考答案',content.referenceAnswer],['解析',content.explanation],['判题依据',content.evidence],
@@ -166,12 +164,12 @@
     target = record;
     $('delete-title').textContent = mistakes ? '删除这道错题？' : '删除这个上传任务？';
     $('delete-target').textContent = '学生 ' + record.studentId + ' · ' + record.id;
-    $('delete-help').textContent = mistakes ? '错题及其处理日志会永久删除。' : '任务和未确认的关联错题将被删除。已确认的错题会保留，文件清理进度可在删除后查询。';
+    $('delete-help').textContent = mistakes ? '错题及其处理日志会永久删除。' : '任务和已撤回的错题将被删除。错题本中的记录会保留，文件清理进度可在删除后查询。';
     $('delete-error').hidden = true; $('confirm').showModal();
   }
   function receipt(data) {
     const status = {Completed:'文件清理完成',Pending:'正在清理文件',Failed:'文件清理待重试'};
-    notice('任务已删除，移除 ' + data.deletedMistakes + ' 道错题，保留 ' + data.retainedConfirmed + ' 道已确认错题。' + (status[data.status] || ''));
+    notice('任务已删除，移除 ' + data.deletedMistakes + ' 道错题，保留 ' + data.retainedConfirmed + ' 道错题。' + (status[data.status] || ''));
     if (data.status !== 'Completed') {
       const check = action('查询清理进度', async () => {
         check.disabled = true;

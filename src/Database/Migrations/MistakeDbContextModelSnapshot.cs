@@ -437,18 +437,9 @@ namespace Emenda.Database.Migrations
                         .HasColumnType("character varying(36)")
                         .HasColumnName("question_id");
 
-                    b.Property<int>("ReviewStatus")
-                        .HasColumnType("integer")
-                        .HasColumnName("review_status");
-
-                    b.Property<DateTimeOffset?>("ReviewedAt")
+                    b.Property<DateTimeOffset?>("WithdrawnAt")
                         .HasColumnType("timestamp with time zone")
-                        .HasColumnName("reviewed_at");
-
-                    b.Property<string>("ReviewerId")
-                        .HasMaxLength(36)
-                        .HasColumnType("character varying(36)")
-                        .HasColumnName("reviewer_id");
+                        .HasColumnName("withdrawn_at");
 
                     b.Property<string>("RootCause")
                         .HasColumnType("text")
@@ -503,8 +494,6 @@ namespace Emenda.Database.Migrations
 
                     b.HasIndex("CreatedAt");
 
-                    b.HasIndex("ReviewStatus");
-
                     b.HasIndex("SourceUploadId");
 
                     b.HasIndex("StudentId", "MaterialKind", "MaterialId", "MaterialQuestionId", "SourceCaller")
@@ -514,7 +503,7 @@ namespace Emenda.Database.Migrations
 
                     b.HasIndex("StudentId");
 
-                    b.HasIndex("StudentId", "Subject", "Grade", "ReviewStatus");
+                    b.HasIndex("StudentId", "Subject", "Grade");
 
                     b.ToTable("mistake_item");
                 });

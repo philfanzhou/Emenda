@@ -17,12 +17,6 @@ public class MistakeConflictException : Exception
 
 public class MistakeDomainService : IMistakeDomainService
 {
-    /// <summary>The highest grade a mistake may carry.</summary>
-    private const int MaxGrade = 12;
-
-    /// <summary>The highest subject a mistake may carry.</summary>
-    private const int MaxSubject = 9;
-
     /// <summary>The longest question-library identifier a mistake may link to.</summary>
     private const int MaxQuestionIdLength = 36;
 
@@ -54,56 +48,11 @@ public class MistakeDomainService : IMistakeDomainService
         _items.CountMaterialsAsync(studentId, kind, ids, ct);
 
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(
-        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null, string? materialKind = null, Guid? materialId = null)
+        string studentId, int subject, int grade, int page, int size, Guid? examId = null, string? materialKind = null, Guid? materialId = null)
     {
         (page, size) = MistakeListPaging.Normalize(page, size);
 
-        return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size, examId, materialKind, materialId);
-    }
-
-    public async Task<MistakeItemModel?> ReviewMistakeItemAsync(Guid id, int reviewStatus, string? reviewerId, string? rootCause, int? grade = null, int? subject = null)
-    {
-        var item = await _items.GetByIdAsync(id);
-        if (item == null) return null;
-
-        if (item.ReviewStatus != (int)ReviewStatus.PendingReview)
-        {
-            throw new MistakeValidationException("只能审核待审核状态的错题");
-        }
-
-        if (reviewStatus != (int)ReviewStatus.Confirmed && reviewStatus != (int)ReviewStatus.Rejected)
-        {
-            throw new MistakeValidationException("审核结果只能是确认或退回");
-        }
-
-        item.ReviewStatus = reviewStatus;
-        item.ReviewerId = reviewerId;
-        item.ReviewedAt = DateTimeOffset.UtcNow;
-        item.RootCause = rootCause;
-        item.UpdatedAt = DateTimeOffset.UtcNow;
-
-        if (grade.HasValue && grade.Value > 0 && grade.Value <= MaxGrade)
-        {
-            item.Grade = grade.Value;
-        }
-
-        if (subject.HasValue && subject.Value > 0 && subject.Value <= MaxSubject)
-        {
-            item.Subject = subject.Value;
-        }
-
-        await _items.UpdateAsync(item);
-
-        var confirmed = reviewStatus == (int)ReviewStatus.Confirmed;
-        var action = confirmed
-            ? ProcessAction.ReviewConfirmed
-            : ProcessAction.ReviewRejected;
-        var detail = confirmed ? "Mistake item confirmed" : "Mistake item rejected";
-
-        await AddLogAsync(item.Id, action, detail, item.StudentId);
-        await _unitOfWork.SaveChangesAsync();
-
-        return item;
+        return await _items.GetListAsync(studentId, subject, grade, page, size, examId, materialKind, materialId);
     }
 
     public async Task<bool> DeleteMistakeItemAsync(Guid id)
@@ -144,19 +93,5 @@ public class MistakeDomainService : IMistakeDomainService
         await _unitOfWork.SaveChangesAsync();
         // Re-read so the response carries the source shape the store derived from the saved regions.
         return await _items.GetByIdAsync(id) ?? item;
-    }
-
-    private async Task AddLogAsync(Guid mistakeItemId, ProcessAction action, string details, string? studentId)
-    {
-        var processLog = new ProcessLogModel
-        {
-            Id = Guid.NewGuid(),
-            MistakeItemId = mistakeItemId,
-            StudentId = studentId,
-            Action = (int)action,
-            Details = details,
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-        await _logs.AddAsync(processLog);
     }
 }

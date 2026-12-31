@@ -12,10 +12,8 @@ namespace Emenda.Service.Tests;
 
 public sealed partial class ExamCandidatesPostgresTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ScopedCandidateHasOneReviewAndOneReplayableLifecycle(bool confirm)
+    [Fact]
+    public async Task ScopedMistakeWithdrawalHasOneReplayableLifecycle()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var f = new ExamMcpFixture(database, configured: false);
@@ -88,19 +86,12 @@ public sealed partial class ExamCandidatesPostgresTests
             member.GetProperty("transcription").ValueEquals("unknown"));
         Assert.Equal(2, read.GetProperty("slice")[0].GetProperty("responsePositions").EnumerateArray()
             .Count(p => p.TryGetProperty("externalLinks", out _)));
-        Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
+        Assert.Null(item.WithdrawnAt);
 
         var access = new ExtractionAccess(f.Call.Caller, f.Call.Actor.ToString());
         var job = await db.ExtractionJobs.SingleAsync();
-        if (confirm)
-        {
-            var reviewer = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
-            await f.Service().ReviewAsync(access, job.Id, candidate.QuestionId,
-                new(1, item.Id, (int)ReviewStatus.Confirmed, access.Actor, null), access.Actor, db, reviewer, default);
-        }
-        else
             await f.Service().RemoveMistakeAsync(access, job.Id, candidate.QuestionId,
-                new(1, item.Id, (int)ReviewStatus.PendingReview));
+                new(1, item.Id));
         var drift = (await f.InvokeAsync("get_exam_record", new { view = "questions" })).Body;
         Assert.Equal(3, drift.GetProperty("linkDrift").GetArrayLength());
         Assert.Equal(2, (await store.ReadAsync(scope, null))!.Revision);
@@ -123,9 +114,9 @@ public sealed partial class ExamCandidatesPostgresTests
         Assert.Equal(3, links.Length);
         Assert.All(links, link =>
         {
-            Assert.Equal("candidate", link["supersedes"]!["previousValue"]!["kind"]!.ToString());
-            Assert.Equal(confirm ? "verified" : "superseded", link["status"]!.ToString());
-            Assert.Equal(confirm ? "mistake" : "candidate", link["value"]!["kind"]!.ToString());
+            Assert.Equal("mistake", link["supersedes"]!["previousValue"]!["kind"]!.ToString());
+            Assert.Equal("superseded", link["status"]!.ToString());
+            Assert.Equal("mistake", link["value"]!["kind"]!.ToString());
         });
         Assert.Equal(before.Body, (await store.ReadAsync(scope, 1))!.Body);
     }

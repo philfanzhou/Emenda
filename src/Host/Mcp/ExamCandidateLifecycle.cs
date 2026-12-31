@@ -8,11 +8,11 @@ using static Emenda.Host.Services.Records.ExamRecordJson;
 
 namespace Emenda.Host.Mcp;
 
-/// <summary>Review and withdrawal do not grant record writes. Compare links on authorized
+/// <summary>Admission and withdrawal do not grant record writes. Compare links on authorized
 /// reads and persist a service correction when a later capture matches the linked container.</summary>
 internal static class ExamCandidateLifecycle
 {
-    internal sealed record Transition(string Path, JsonObject Fact, string Position, bool Confirmed);
+    internal sealed record Transition(string Path, JsonObject Fact, string Position, bool IsActive);
 
     internal static async Task<List<Transition>> InspectAsync(MistakeDbContext db, ExamDelegation call,
         JsonNode document, CancellationToken ct)
@@ -23,20 +23,17 @@ internal static class ExamCandidateLifecycle
             Guid.TryParse(Str(f.Fact["value"]?["targetId"]), out _)).ToArray();
         if (links.Length == 0) return [];
         var ids = links.Select(l => Guid.Parse(Str(l.Fact["value"]?["targetId"])!)).Distinct().ToArray();
-        var statuses = await db.MistakeItems.AsNoTracking().Where(item => item.StudentId == call.Student &&
+        var active = await db.ActiveMistakes.AsNoTracking().Where(item => item.StudentId == call.Student &&
                 item.Subject == call.Subject && item.SourceExamId == call.Exam && ids.Contains(item.Id))
-            .ToDictionaryAsync(item => item.Id, item => item.ReviewStatus, ct);
+            .Select(item => item.Id).ToHashSetAsync(ct);
         var changes = new List<Transition>();
         foreach (var (path, fact) in links)
         {
             var id = Guid.Parse(Str(fact["value"]?["targetId"])!);
-            var status = statuses.GetValueOrDefault(id, -1);
-            var confirmed = status == (int)ReviewStatus.Confirmed;
-            var kind = Str(fact["value"]?["kind"]);
-            if (kind == "candidate" && status == (int)ReviewStatus.PendingReview || kind == "mistake" && confirmed)
-                continue;
+            var isActive = active.Contains(id);
+            if (Str(fact["value"]?["kind"]) == "mistake" && isActive) continue;
             if (Str(fact.Parent?.Parent?["stableId"]) is { } position)
-                changes.Add(new(path, fact, position, confirmed));
+                changes.Add(new(path, fact, position, isActive));
         }
         return changes;
     }
@@ -73,7 +70,7 @@ internal static class ExamCandidateLifecycle
     internal static void Correct(JsonObject target, Transition link)
     {
         target["origin"] = "correction";
-        target["status"] = link.Confirmed ? "verified" : "superseded";
+        target["status"] = link.IsActive ? "verified" : "superseded";
         target["recordedAt"] = DateTimeOffset.UtcNow.ToString("O");
         target["recordedBy"] = new JsonObject { ["role"] = "service", ["ref"] = "exam-candidates" };
         target["supersedes"] = new JsonObject
@@ -81,6 +78,6 @@ internal static class ExamCandidateLifecycle
             ["path"] = link.Path, ["previousValue"] = link.Fact["value"]!.DeepClone(),
             ["evidence"] = link.Fact["evidence"]!.DeepClone()
         };
-        if (link.Confirmed) target["value"]!["kind"] = "mistake";
+        if (link.IsActive) target["value"]!["kind"] = "mistake";
     }
 }

@@ -9,13 +9,12 @@ namespace Emenda.Host.Services.Extraction;
 public sealed partial class ExtractionService
 {
     /// <summary>
-    /// Withdraws a pending item and closes the upload when no active item still needs review.
+    /// Withdraws one item and closes the upload when no active item remains.
     /// </summary>
     public async Task<ExtractionMistakeRemovalView> RemoveMistakeAsync(ExtractionAccess access, Guid id, Guid questionId,
         ExtractionMistakeRemovalRequest request, CancellationToken ct = default)
     {
-        if (request is null || request.ExpectedVersion < 1 || request.ItemId == Guid.Empty || questionId == Guid.Empty
-            || request.ExpectedReviewStatus != (int)ReviewStatus.PendingReview)
+        if (request is null || request.ExpectedVersion < 1 || request.ItemId == Guid.Empty || questionId == Guid.Empty)
             throw new ExtractionException("invalid_request");
         // The caller sends no request key; the inspected state is the key, so a retry after a lost
         // response or an interrupted cleanup replays this removal instead of conflicting with it.
@@ -66,8 +65,7 @@ public sealed partial class ExtractionService
                     if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
                     if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
                     var snapshot = await CurrentSnapshotAsync(db, job, ct);
-                    // Locks the item row: a confirmation committed before this point is seen, a later one cannot confirm the withdrawn item.
-                    await RequirePendingAsync(db, job, snapshot, questionId, request.ItemId, ct);
+                    await RequireActiveItemAsync(db, job, snapshot, questionId, request.ItemId, ct);
                     var target = snapshot.Questions.Single(q => q.Question.Id == questionId);
                     var others = new ExtractionSnapshot(snapshot.Questions.Where(q => q.Question.Id != questionId).ToList());
                     var sources = await RemainingSourcesAsync(db, job, questionId, others, ct);
@@ -99,7 +97,7 @@ public sealed partial class ExtractionService
                     await db.ExtractionQuestions.Where(q => q.Id == questionId && q.JobId == id && q.ItemId == request.ItemId)
                         .ExecuteUpdateAsync(s => s.SetProperty(q => q.ItemId, (Guid?)null), ct);
                     await PublishRevisionAsync(db, job, remaining, snapshot, key, hash, access.Actor, "remove_mistake", "mistake_removal", ct, withdrawal: target);
-                    jobArchived = await ArchiveIfReviewedAsync(db, job, ct, key);
+                    jobArchived = await ArchiveIfEmptyAsync(db, job, ct, key);
                     version = job.Version;
                 }
             }

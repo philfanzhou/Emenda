@@ -11,7 +11,7 @@ internal sealed record ReportEvidence(
         decimal? B = null, decimal? MaxB = null);
     internal sealed record ScoreRow(string Label, decimal? Earned, decimal? Maximum);
     internal sealed record Page(Scope Owner, Guid Id, bool Available, bool MarksAvailable);
-    internal sealed record Item(Scope Owner, Guid Id, bool Confirmed, string Question, string? Answer,
+    internal sealed record Item(Scope Owner, Guid Id, bool Active, string Question, string? Answer,
         string? Explanation, Guid? Picture);
     internal sealed record Asset(Scope Owner, Guid Id, string Mime, int Width, int Height, bool Available);
 }

@@ -23,7 +23,6 @@ public sealed class McpPostgresTests
             db.MistakeItems.Add(new MistakeItemEntity
             {
                 StudentId = student, SourceUploadId = "legacy-fixture", Subject = 2, Grade = 5,
-                ReviewStatus = (int)ReviewStatus.Confirmed
             });
         await db.SaveChangesAsync();
         using var signer = RSA.Create(2048);
@@ -71,17 +70,16 @@ public sealed class McpPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         const string student = "synthetic-student";
         await using var db = database.CreateContext();
-        static MistakeItemEntity Item(string studentId, ReviewStatus status) => new()
+        static MistakeItemEntity Item(string studentId, bool withdrawn) => new()
         {
             StudentId = studentId, SourceUploadId = "legacy-fixture", Subject = 2, Grade = 5,
-            ReviewStatus = (int)status
+            WithdrawnAt = withdrawn ? DateTimeOffset.UtcNow : null
         };
-        var item = Item(student, ReviewStatus.Confirmed);
+        var item = Item(student, false);
         var excluded = new[]
         {
-            Item("another-student", ReviewStatus.Confirmed),
-            Item(student, ReviewStatus.PendingReview),
-            Item(student, ReviewStatus.Rejected)
+            Item("another-student", false),
+            Item(student, true)
         };
         db.MistakeItems.Add(item);
         db.MistakeItems.AddRange(excluded);

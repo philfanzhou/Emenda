@@ -23,7 +23,7 @@ public class RepracticeSourcePostgresTests
         db.MistakeItems.AddRange(Enumerable.Range(0,202).Select(i => new MistakeItemEntity
         {
             SourceUploadId = Guid.NewGuid().ToString(), StudentId = student, Subject = 2, Grade = 6,
-            SourceExamId = exam, ReviewStatus = 2, QuestionId = question, RootCause = "test"
+            SourceExamId = exam, QuestionId = question, RootCause = "test"
         }));
         await db.SaveChangesAsync();
         db.CallerScope = "school";
@@ -64,10 +64,10 @@ public class RepracticeSourceTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         var student = Guid.NewGuid().ToString();
         var q = Guid.NewGuid().ToString();
-        MistakeItemEntity Item() => new() { StudentId = student, Subject = 2, ReviewStatus = 2,
+        MistakeItemEntity Item() => new() { StudentId = student, Subject = 2,
             SourceCaller = "school", QuestionId = q, RootCause = "cause" };
         var foreign = Item(); foreign.StudentId = Guid.NewGuid().ToString();
-        var pending = Item(); pending.ReviewStatus = 1;
+        var pending = Item(); pending.WithdrawnAt = DateTimeOffset.UtcNow;
         var other = Item(); other.Subject = 1;
         var unlinked = Item(); unlinked.QuestionId = null;
         db.AddRange(Item(), Item(), foreign, pending, other, unlinked);

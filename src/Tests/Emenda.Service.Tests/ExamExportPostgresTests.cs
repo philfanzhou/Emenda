@@ -161,8 +161,8 @@ public sealed class ExamExportPostgresTests
         var item = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
-                review_status,created_at,source_kind,content)
-            VALUES({item},{f.Call.Student},2,7,{f.Call.Exam},'source','[]'::jsonb,2,now(),'legacy',
+                created_at,source_kind,content)
+            VALUES({item},{f.Call.Student},2,7,{f.Call.Exam},'source','[]'::jsonb,now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Q1','referenceAnswer','A'));
             UPDATE student_exam SET score=35,result_incorrect=1 WHERE id={f.Call.Exam}
             """);
@@ -172,7 +172,7 @@ public sealed class ExamExportPostgresTests
         Assert.True(await jobs.RunOneAsync(default));
         using var compiled = PdfDocument.Open(await jobs.DownloadAsync(owner, partial.JobId, null, default));
         Assert.Contains("已有资料汇编", compiled.GetPage(1).Text);
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET review_status=3 WHERE id={item}");
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET withdrawn_at=now() WHERE id={item}");
         await Assert.ThrowsAsync<ExtractionException>(() => jobs.DownloadAsync(owner, partial.JobId, null, default));
     }
 

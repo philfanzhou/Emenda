@@ -10,7 +10,7 @@ internal static class LearningMistakes
     // from automated consumers in the same SQL statement as the source read.
     internal static IQueryable<MistakeItemEntity> LearningItems(this MistakeDbContext db, string student)
     {
-        var items = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == student);
+        var items = db.ActiveMistakes.AsNoTracking().Where(m => m.StudentId == student);
         if (!db.Database.IsRelational()) return items;
         var blocked = db.Database.SqlQuery<Guid>($"""
             SELECT source_id AS "Value" FROM review_task

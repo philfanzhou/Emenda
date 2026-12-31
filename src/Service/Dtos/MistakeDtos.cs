@@ -2,7 +2,6 @@ using Emenda.Domain.Models;
 
 namespace Emenda.Service.Dtos;
 
-// ReviewStatus and ProcessAction are defined in Emenda.Domain.Models
 // (see Domain/Models/MistakeEnums.cs) and reused by DTOs here.
 
 // ===== Shared DTOs =====
@@ -43,9 +42,6 @@ public class MistakeItemDto
     public Guid? MaterialQuestionId { get; set; }
     public string SourceUploadId { get; set; } = string.Empty;
     public List<SourceRegionDto> SourceRegions { get; set; } = new();
-    public ReviewStatus ReviewStatus { get; set; }
-    public string ReviewerId { get; set; } = string.Empty;
-    public string ReviewedAt { get; set; } = string.Empty;
     public string RootCause { get; set; } = string.Empty;
     public string QuestionId { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
@@ -57,8 +53,7 @@ public class MistakeItemDto
 }
 
 /// <summary>
-/// The unified question content (content version 1). A text member is null when the source has no such text
-/// or when it is withheld: an extraction mistake shows its text only while pending review or confirmed.
+/// The unified question content (content version 1). A text member is null when the source has no such text.
 /// </summary>
 public sealed record MistakeContentDto(
     int Version,
@@ -97,17 +92,6 @@ public class MistakeItemPageResult
     public Guid? ExamId { get; set; }
     public List<MistakeItemDto> Items { get; set; } = new();
     public PageMetaDto PageMeta { get; set; } = new();
-}
-
-public class ReviewMistakeItemResponse
-{
-    public bool JobArchived { get; set; }
-    public bool JobDeleted { get; set; }
-    public bool Success { get; set; }
-    public string ErrorMessage { get; set; } = string.Empty;
-    public string SourceUploadId { get; set; } = string.Empty;
-    public string StudentId { get; set; } = string.Empty;
-    public List<string> RemovedImagePaths { get; set; } = new();
 }
 
 public class UpdateMistakeItemRequest

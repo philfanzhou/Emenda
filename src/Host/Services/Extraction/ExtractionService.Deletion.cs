@@ -44,14 +44,14 @@ public sealed partial class ExtractionService
     {
         var id = job.Id;
         var sourceId = $"extract:{id:N}";
-        // Review decisions and concurrent item writes must settle before choosing what stays.
+        // Withdrawals and concurrent item writes must settle before choosing what stays.
         var items = await db.MistakeItems.FromSqlInterpolated($"""
             SELECT m.* FROM public.mistake_item m JOIN public.extraction_question q ON q.item_id=m.id
             WHERE q.job_id={id} AND m.source_upload_id={sourceId} AND m.student_id={job.StudentId}
             ORDER BY m.id FOR UPDATE OF m
             """).ToListAsync(ct);
-        var retained = items.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).ToList();
-        var deleted = items.Where(i => i.ReviewStatus != (int)ReviewStatus.Confirmed).Select(i => i.Id).ToArray();
+        var retained = items.Where(i => i.WithdrawnAt == null).ToList();
+        var deleted = items.Where(i => i.WithdrawnAt != null).Select(i => i.Id).ToArray();
         var snapshot = await CurrentSnapshotAsync(db, job, ct);
         foreach (var item in retained.Where(i => MistakeSource.Analysis(i) is null))
         {

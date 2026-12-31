@@ -18,15 +18,14 @@ The names below are proposed local names. Final machine-readable contracts requi
 | Analysis context | `get_exam_analysis_context` | Exam ID. Return page inventory, current source fingerprint, applicable skill/guide versions, permitted actions, report revision, existing analysis state and outstanding checks. Hide fields outside the caller's grants. |
 | Score write | `save_exam_score` | Exam ID, score token and overall or A/B values. Return authoritative totals, provenance and new token. |
 | Annotation read and write | `preview_exam_annotations`, `save_exam_annotations` | Preview authorized saved marks or an editor's candidate on the original. Saving needs write permission, position, base edit token and complete validated document. Return new token. |
-| Candidate submission | `submit_exam_mistakes` | Bound analysis, expected version, source IDs, ordered normalized regions, question identity, evidence and content. Use the extraction lifecycle to create attributable pending items and retained pictures. Never insert storage paths from a caller. |
-| Scoped inspection | `list_exam_mistakes` | Exam ID and cursor. Return confirmed items by default. Pending records and candidate images require a separate review scope. Check source exam ID on all pages. |
-| Review | `review_exam_mistake`, `confirm_exam_mistakes` | Exact expected version and question/item pairs. Require explicit review authority. Reject stale pairs. Return per-item receipts and final status, including closure after the last decision. |
+| Candidate submission | `submit_exam_mistakes` | Bound analysis, expected version, source IDs, ordered normalized regions, question identity, evidence and content. Use the extraction lifecycle to create attributable active items and retained pictures. Never insert storage paths from a caller. |
+| Scoped inspection | `list_exam_mistakes` | Exam ID and cursor. Return active items. Check source exam ID on all pages. |
 | Report read | `get_exam_report` | Exam ID and optional revision. Return authorized Markdown, resolved resource references, provenance allowed for the audience and publication state. Draft access is separate. |
 | Draft write | `save_exam_report`, `update_exam_report` | Body or completed upload, expected base revision, format version and change reason. Return revision, digest and validation findings. |
 | Validate and publish | `validate_exam_analysis`, `publish_exam_report` | Validate the candidate and source fingerprint. Publication separately requires publish permission and the expected revision. Return the published revision or actionable conflicts. |
 | Export | `export_exam_pdf`, `get_exam_export`, `cancel_exam_export` | Complete report revision or explicitly selected compilation. Return a scoped operation ID, status, progress, expiry and an authorized artifact handle. The standard browser download stays independent. |
 
-An agent may submit and review only with both capabilities and the requested review scope. Check all candidate mappings and image readiness before a batch. Apply the established [version-bound decisions](../modules/AutomaticExtraction.md#pre-merge-isolation-and-version-bound-review) and return any completed subset. On interruption, re-read receipts before resuming. Do not silently recreate an archived task or repeat decisions after a concurrent change. A report write never authorizes a review.
+Authorize submission separately. Check mappings and image readiness, submit once and read the operation receipt after interruptions. Keep archived tasks closed.
 
 ### Transport and retries
 
@@ -45,11 +44,10 @@ Maintain the authoritative packages in Emenda. Publish a versioned manifest for 
 | `emenda-exam-grading` | Final answer versus rough work, official versus provisional scoring, partial credit, A/B totals and unresolved evidence |
 | `emenda-exam-annotation` | Red marks, normalized positions, page orientation, protected writing areas and visual review |
 | `emenda-mistake-analysis` | Student answer, first wrong step, reason, reference solution, prevention and an independent check |
-| `emenda-mistake-review` | Source alignment, joined crops, duplicates, ambiguity, version-bound confirmation and post-review checks |
 
 Load supporting guides on demand. Physics checks units, diagrams, circuit states and reverse substitution. Chemistry checks ionic state, charge and atom balance, table headings and denominators. Mathematics checks domain, cases and verification. English checks textual evidence, phrasing and revision alternatives. Keep estimation guidance and example layouts editable independently of the storage schema.
 
-The main skill guides the agent through context, paper inspection, grading, annotation, review, report preparation, validation, authorized publication and read-back. Record completed work and outstanding issues. Respect requested scope. A preview-only task stops before publication. If a capability is missing, report the omitted operation and preserve already authorized work. Cross-domain workflows belong to Ruoyu.Study.
+The main skill guides the agent through context, paper inspection, grading, annotation, mistake submission, report preparation, validation, authorized publication and read-back. Record completed work and outstanding issues. Respect requested scope. A preview-only task stops before publication. If a capability is missing, report the omitted operation and preserve already authorized work. Cross-domain workflows belong to Ruoyu.Study.
 
 ## Provider verification
 
@@ -70,7 +68,7 @@ Use `/api/exam-reports/{student:guid}/{exam:guid}/{subject:int}` and the suffix 
 | GET `/published?revision=N` | Both | Frozen learner content, profile, digest and publication metadata with a stale flag. Omit the revision for the current publication. |
 | GET `/history` | Both | Authorized retained revisions in descending order with publication time and freshness. |
 
-Handle 403 for denied access, 404 for a missing paper or revision, 409 for stale versions, removed evidence or pending review, 413 for oversize input, 422 for diagnostics with line and column and 503 for unavailable storage. A revision conflict supplies currentRevision. Preserve unsaved text and fetch a new preview before requesting a new publication. Treat an absent version header on a success as incompatible.
+Handle 403 for denied access, 404 for a missing paper or revision, 409 for stale versions, removed evidence or unresolved analysis, 413 for oversize input, 422 for diagnostics with line and column and 503 for unavailable storage. A revision conflict supplies currentRevision. Preserve unsaved text and fetch a new preview before requesting a new publication. Treat an absent version header on a success as incompatible.
 
 ## Private submission transport
 
@@ -97,13 +95,13 @@ The following payloads use the [private submission transport](#private-submissio
 
 Coordinates refer to the upright page with top-left origin. Normalize x by displayed width and y by displayed height. Normalize stroke width, check size and text size by displayed width. New marks default to #ff0000. Each needs id, batchId, type and width. Pen marks have at least two points, checks have x, y and size, and text has x, y, text and fontSize. Limit documents to 2,000 marks and 1,000,000 characters and each text to 200 characters. Previews render to a separate PNG. The server uses the existing image policy for decoding and SkiaSharp for the overlay. Linux hosts require fontconfig and Noto CJK as installed in the image. Inspect placement, clipping and legibility before publication.
 
-## Mistake submissions and confirmed reads
+## Mistake submissions and active reads
 
 Call `submit_exam_mistakes` using the [private submission transport](#private-submission-transport). Supply expectedVersion from the context analysisVersion (zero for a new paper), the current exam fingerprint, and questions in reading order. Use that same fingerprint as baseVersion when staging. A submission adds new question UUIDs to an idle version. Reload the inventory after each batch. An archived task cannot be reopened.
 
 Each question has questionId, statement, studentAnswer (the final answer on the paper), referenceAnswer, explanation, evidence, outcome, optional grade and regions. Use `incorrect`, `unknown` or `correct`. Include correct questions for coverage. Include the evidence and reasoning even for an uncertain judgment. Use explicit null for an unreadable studentAnswer with unknown outcome. Supply 1–200 questions per request. Each region uses a sourceId equal to an inventory page UUID, followed by x0, y0, x1 and y1 in the upright unit rectangle. Send at most 32 regions per question, in page order and then desired stacking order. The server resolves internal source IDs and all storage addresses.
 
-The compact result contains version, submitted and pending counts. Incorrect and uncertain judgments enter review with one verified picture and display variants. No pending item IDs or image bytes are returned on submission. Retry a busy analysis with the same request after checking the receipt. Reload the version after a conflict and inspect the original when a crop is too small to preserve detail.
+The receipt contains `version`, `submitted` and `collected`. Incorrect judgments enter the book immediately with a picture. Ambiguous judgments remain in the analysis. Retry a busy analysis with the same request after checking the receipt. Reload the version after a conflict.
 
 ### Optional record association
 
@@ -111,30 +109,21 @@ For a whole question or multiple positions use the [scoped record reference](../
 
 The same string payload accepts one optional top-level `"recordReference":{"stableId":"<position>","revision":1}` for **one direct candidate**. The outer descriptor and candidate-only result are unchanged. The gateway must check both `emenda_submit_exam_mistakes` and `emenda_save_exam_record` in the same current grant before signing the direct payload. Enable this feature only with that gateway. Emenda binds the signed operation, learner, subject and exam, applies both write fences and checks the current private revision under the exam lock. Neither write grants private read. Staged requests are still supported without references. A staged commit carrying a reference and a staged lookup of a compound receipt are denied.
 
-Use `emenda-mistake-analysis` 1.2.0 with the optional shared record guide. Capture only observed parts, preserving correct siblings and unknown areas. A whole-question outcome establishes no unobserved blank, attempt or coverage. Record capture can finish without any candidate. Submission never performs review or confirmation.
+Use `emenda-mistake-analysis` 1.4.0 with the optional shared record guide. Capture only observed parts, preserving correct siblings and unknown areas. A whole-question outcome establishes no unobserved blank, attempt or coverage. Record capture can finish without any candidate. Submission never performs review or confirmation.
 
-The additional `recordAssociation` contains only `state`, plus `code: "record_reference_rejected"` on rejection. A malformed, foreign, retired or stale target gets the same rejection and creates no candidate. A valid selection with conflicting readings, ambiguous support, missing evidence or unresolved alignment stays `pending` in the submission receipt without a link. Otherwise the service verifies the candidate against the current source, resolves the extraction question to a pending business item (`candidate`) or confirmed item (`mistake`) and appends one evidence-backed link in a new immutable revision, returning `linked`. The link targets the item UUID and records the observed extraction version. No answer, marking, catalog target or coverage is rewritten. Initial and subsequent delegated submissions and association retries require no AI Tutor configuration.
+The additional `recordAssociation` contains only `state`, plus `code: "record_reference_rejected"` on rejection. A malformed, foreign, retired or stale target gets the same rejection and creates no candidate. A valid selection with conflicting readings, ambiguous support, missing evidence or unresolved alignment stays `pending` in the submission receipt without a link. Otherwise the service verifies the candidate against the current source, resolves the extraction question to an active item (`mistake`) and appends one evidence-backed link in a new immutable revision, returning `linked`. The link targets the item UUID and records the observed extraction version. No answer, marking, catalog target or coverage is rewritten. Initial and subsequent delegated submissions and association retries require no AI Tutor configuration.
 
-The authorized `get_exam_record` questions view keeps the stored slice intact. An optional top-level `linkDrift` array marks historical associations whose target has changed state or disappeared, with entries such as `{"pointer":"/slice/0/responsePositions/0/externalLinks/0","state":"superseded"}`. Never present these as current associations. A later authorized capture matching that position records a service-authored correction with `supersedes` and the previous value. Confirmation changes the link kind to `mistake`. Rejection, withdrawal or disappearance retires the link with status `superseded`. A read or review by itself cannot change any private revision.
+The authorized `get_exam_record` questions view keeps the stored slice intact. An optional top-level `linkDrift` array marks historical associations whose target has changed state or disappeared, with entries such as `{"pointer":"/slice/0/responsePositions/0/externalLinks/0","state":"superseded"}`. Never present these as current associations. A later authorized capture matching that position records a service-authored correction with `supersedes` and the previous value. Withdrawal or disappearance retires the link with status `superseded`. A read or review by itself cannot change any private revision.
 
 | Situation | Action |
 | --- | --- |
-| Candidate already pending or confirmed in an open job | Refresh the fingerprint and both versions. Reuse the question UUID, exact regions, outcome and answer content. A validated link-only retry submits zero new questions. An existing equivalent link adds no revision. |
+| Mistake already collected in an open job | Refresh the fingerprint and both versions. Reuse the question UUID, exact regions, outcome and answer content. A validated link-only retry submits zero new questions. An existing equivalent link adds no revision. |
 | Lost reply or interrupted publication | Reissue the identical direct request with the original request ID. The operation receipt, candidate and new link commit together. If capture already succeeded, retry only submission. If legacy submission already succeeded, capture independently and retry only the association. |
-| Fresh ID from another agent | Check pending and reviewed questions under the same lock. A region set covered by near-identical regions on the same sources (intersection at least 80% of the larger rectangle for each pair) raises a duplicate conflict even after rewording. Geometry can block a duplicate and never grants a link. |
+| Fresh ID from another agent | Check collected questions under the same lock. A region set covered by near-identical regions on the same sources (intersection at least 80% of the larger rectangle for each pair) raises a duplicate conflict even after rewording. Geometry can block a duplicate and never grants a link. |
 | Rejected, withdrawn, deleted or archived | Retain historical evidence and the revision-pinned business identity. Do not restore the business item or treat the link as current approval. Retained withdrawal receipts also block reintroduction. An archived job cannot be reopened. |
 | Split, relinked, changed catalog or retired source | Never copy an old position link to split children or transfer it to a new business ID. Recheck current evidence and resolve the new target explicitly. A catalog change cannot change a recorded answer or review. Only independently authorized retained evidence survives removal. |
 
-Use `list_exam_mistakes` with `{}` and then `{"cursor":"<nextCursor>"}`. It returns up to 20 confirmed records scoped to the paper, including evidence and the final answer. It remains available after task archival. A cursor outside this set is invalid.
-
-## Scoped review and recovery
-
-Review has two independent gates. Ruoyu must sign the exact operation for the current teacher, learner and subject. Configure an array of approved private names at `Emenda:Mcp:Reviewers:<actor UUID>:<subject number>` for each reviewer. Default deny applies to unknown actors, missing subjects and unlisted operations, including receipt retries. An operator may allow picture inspection alone. A submission grant cannot review.
-
-1. Call `get_exam_review` with `{"page":1}` to see the version, pending count, archive status and up to 20 live questionId/itemId pairs with their statuses. Repeat with expectedVersion, questionId and itemId to inspect the pending composed picture, statement, final student answer, reference answer, explanation and evidence. Check source alignment and legibility. Carry forward the returned pictureSha256.
-2. Use `review_exam_mistake` for exactly one selection. Supply `{"scope":"selected","expectedVersion":1,"decisionType":"confirm","pairs":[{"questionId":"<uuid>","itemId":"<uuid>","pictureSha256":"<digest>"}]}`. To return an item choose reject and supply reason (1–500 characters). Ambiguous answers, unresolved supplements and incomplete evidence stay pending.
-3. For explicit batch approval use `confirm_exam_mistakes` with the same structure, confirm only, and up to 100 distinct pairs. All selected mappings and image bytes must pass preflight. A chunk commits up to limit eligible decisions (default 10, range 1–20) and its receipt atomically. The result lists per-pair outcomes, completed item IDs, remaining pending count and whether the task closed. The last decision preserves the paper, counts and confirmed items.
-4. After interruption replay the identical request or check its receipt. Re-read the current version and remaining pairs. Send only outstanding approvals in a new request, excluding completed and ambiguous items. If a version, mapping or digest differs, inspect the replacement before requesting a new decision. Never carry approval to an unseen replacement. A missing picture blocks the chunk. Restore verified evidence before retrying.
+Use `list_exam_mistakes` with `{}` and then `{"cursor":"<nextCursor>"}`. It returns up to 20 active records scoped to the paper, including evidence and the final answer. It remains available after task archival. A cursor outside this set is invalid.
 
 ## Report actions
 
@@ -159,12 +148,11 @@ The five existing exam packages and the optional private record guide target con
 
 | Package | Minimum visible gateway permissions | Manifest SHA-256 |
 | --- | --- | --- |
-| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) 1.1.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28` |
+| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) 1.2.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `a69b49fb72984f8b22220d698757abae54df9d42ebe7190f2ecc802a048e160b` |
 | [emenda-exam-grading](../../src/Host/Mcp/Skills/emenda-exam-grading/SKILL.md) | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
 | [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
-| [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `9b11f0a90ca2603f0ae8a37687b11fcdb7a7619cf7421ecff4357589686a1ba4` |
-| [emenda-mistake-review](../../src/Host/Mcp/Skills/emenda-mistake-review/SKILL.md) | `emenda_get_exam_review` | `d19d0c44e4bdc1410ae3231d37fa1ff7100d5aede1a18ff8a42463cc87850024` |
-| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `3a1e683d3480dc74f4d3d73f9bb440adf5b62e0c426f3ae5c48ff1a2ff34ee42` |
+| [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `2bf949a8bcc8648861e83dabbfed648791490d0a36a819931a077a2f83cdb761` |
+| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `d3e7e6ca10fba71fd23c4e5bc9697b7c17b5640b2fea9d0d2ce3f6396209ea3e` |
 
 The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package is omitted independently. The legacy analysis context reports the availability of its original set, without disclosing whether private guidance is present. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
 
@@ -233,7 +221,6 @@ Stage the extra restrictions **before** enabling callers. Supply `Emenda:ExamPil
 | --- | --- |
 | Prepare | Delegated score, annotation and candidate writes |
 | Draft | New report revisions from portal, delegated tools or approved import |
-| Review | Single and batch delegated review decisions |
 | Publish | Portal and delegated publication |
 | Export | New full export jobs, worker claims, progress, download and cancellation subject to the existing export settings |
 
@@ -268,4 +255,4 @@ Run the isolated PostgreSQL suites matching `ExamRecordCommitPostgresTests`, `Ex
 
 ## Evidence reconciliation
 
-The private record guide 1.2.0 and mistake guide 1.3.0 use [targeted corrections](../design/ExamRecords.md#evidence-corrections-and-review), [annotation score sources](../design/ScoreNormalization.md#evidence-controls-since-record-guide-120) and [focus suggestions](../design/CandidateRecordScopes.md#version-2-focus-suggestions). Previous pinned guides remain discoverable under their original grants. Callers must supply literal, bounded pricing evidence for new deterministic unit rules.
+The private record guide 1.2.0 and mistake guide 1.4.0 use [targeted corrections](../design/ExamRecords.md#evidence-corrections-and-review), [annotation score sources](../design/ScoreNormalization.md#evidence-controls-since-record-guide-120) and [focus suggestions](../design/CandidateRecordScopes.md#version-2-focus-suggestions). Previous pinned guides remain discoverable under their original grants. Callers must supply literal, bounded pricing evidence for new deterministic unit rules.

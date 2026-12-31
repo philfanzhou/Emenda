@@ -154,7 +154,7 @@ public sealed class PrivateCatalogTests : IDisposable
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
             .Where(path => records || !path.StartsWith(ExamTeaching.RecordGuide.Name + "/", StringComparison.Ordinal))
             .ToDictionary(path => path, path => File.ReadAllBytes(Path.Combine(root, path)));
-        Assert.Equal(records ? 26 : exams ? 21 : 3, local.Count);
+        Assert.Equal(records ? 24 : exams ? 19 : 3, local.Count);
         var expected = local.ToDictionary(item => $"skill://emenda/{item.Key}?sha256={ExamDelegation.Hash(item.Value)}",
             item => item.Value);
         if (exams)
@@ -269,7 +269,7 @@ public sealed class PrivateCatalogTests : IDisposable
         var item = new MistakeItemEntity
         {
             StudentId = "another-student", SourceCaller = StandaloneWebApplicationFactory.CallerName,
-            SourceUploadId = "test", Subject = 2, Grade = 5, ReviewStatus = (int)ReviewStatus.Confirmed,
+            SourceUploadId = "test", Subject = 2, Grade = 5,
             Content = """{"statement":"fixture-only"}"""
         };
         db.MistakeItems.Add(item);

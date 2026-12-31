@@ -145,7 +145,7 @@ public sealed class HealthProbePostgresTests
             // No caller key: health endpoints stay anonymous, the business API does not.
             (liveStatus, _) = await GetAsync(client, port, "/health/live", token);
             (readyStatus, readyBody) = await GetAsync(client, port, "/health/ready", token);
-            (apiStatus, _) = await GetAsync(client, port, "/api/mistakes?page=1&size=1&subject=0&grade=0&reviewStatus=0", token);
+            (apiStatus, _) = await GetAsync(client, port, "/api/mistakes?page=1&size=1&subject=0&grade=0", token);
         });
 
         Assert.Equal(HttpStatusCode.OK, liveStatus);

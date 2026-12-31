@@ -48,10 +48,9 @@ public sealed class ExtractionDeletionPostgresTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task DeletesJobAndUnconfirmedResultsButKeepsConfirmedAnalysisAndSharedReferences(bool allConfirmed, bool rejected)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeletesJobAndWithdrawalsButKeepsActiveAnalysisAndSharedReferences(bool allConfirmed)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var service = Service(database, new(2));
@@ -79,14 +78,11 @@ public sealed class ExtractionDeletionPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync(i => i.Id == firstId);
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
             item.QuestionId = "catalog-retained";
-            item.ReviewerId = "synthetic-reviewer";
             item.RootCause = "Retained explanation";
             MistakeSource.SetAnalysis(item, null); // simulate pre-backfill analysis still available in the current revision
-            if (allConfirmed || rejected)
-                (await db.MistakeItems.SingleAsync(i => i.Id == secondId)).ReviewStatus =
-                    (int)(allConfirmed ? ReviewStatus.Confirmed : ReviewStatus.Rejected);
+            if (!allConfirmed)
+                (await db.MistakeItems.SingleAsync(i => i.Id == secondId)).WithdrawnAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync();
         }
         var confirmedPath = first.Picture().Path;
@@ -116,7 +112,6 @@ public sealed class ExtractionDeletionPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync(i => i.Id == firstId);
-            Assert.Equal("synthetic-reviewer", item.ReviewerId);
             Assert.Equal("Retained explanation", item.RootCause);
             Assert.Equal("catalog-retained", item.QuestionId);
             Assert.Equal(confirmedPath, Assert.Single(item.SourceRegions).SourceImagePath);
@@ -173,7 +168,6 @@ public sealed class ExtractionDeletionPostgresTests
         await using (var db = database.CreateContext())
         {
             var item = await db.MistakeItems.SingleAsync();
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
             await db.SaveChangesAsync();
         }
 
@@ -240,7 +234,7 @@ public sealed class ExtractionDeletionPostgresTests
             """);
         var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(21, upgrade.FromVersion);
-        Assert.Equal(55, upgrade.ToVersion);
+        Assert.Equal(56, upgrade.ToVersion);
         Assert.False(db.Database.HasPendingModelChanges());
         var service = Service(database, new(0));
         Assert.Equal(id, (await service.SubmitAsync(Caller, new("student", 6, "legacy", [image, image]))).Id);
@@ -336,7 +330,6 @@ public sealed class ExtractionDeletionPostgresTests
                 (await db.ExtractionJobs.SingleAsync(j => j.Id == job.Id)).Version++;
                 item.SourceRegions.Single().SourceImagePath = path;
             }
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
             await db.SaveChangesAsync();
         }
         await service.DeleteAsync(Admin, job.Id);
@@ -419,8 +412,8 @@ public sealed class ExtractionDeletionPostgresTests
         Assert.Equal(2,added.Sources.Count); Assert.Equal(2,originals.Count);
         var crop = await service.ReadCropAsync(Caller,jobId,q.Question.Id,added.Version,0);
         await using (var db=database.CreateContext()) {
-            var row=await db.MistakeItems.SingleAsync(i => i.Id==item); row.ReviewStatus=(int)ReviewStatus.Confirmed;
-            row.ReviewerId="reviewer"; row.RootCause="confirmed"; await db.SaveChangesAsync();
+            var row=await db.MistakeItems.SingleAsync(i => i.Id==item);
+            row.RootCause="confirmed"; await db.SaveChangesAsync();
         }
         await service.DeleteAsync(Admin,jobId); await service.RunCleanupAsync();
         Assert.Equal("Failed", (await service.GetDeletionAsync(Admin,jobId)).Status);

@@ -16,7 +16,7 @@ public sealed class MistakeItemRepositoryTests
             Id = Guid.NewGuid(), StudentId = "student-a", Subject = 2, Grade = 4, SourceUploadId = upload,
             SourceRegions = [new() { SourceImagePath = path,
                 BoundingBox = box is { } b ? new() { X1 = b.X1, Y1 = b.Y1, X2 = b.X2, Y2 = b.Y2 } : null }],
-            ReviewStatus = 2, ReviewerId = "reviewer", ReviewedAt = created, RootCause = "cause",
+            RootCause = "cause",
             Content = "{\"version\":1,\"images\":[]}", SourceDetail = "{\"jobId\":\"synthetic\"}",
             QuestionId = "question-1", CreatedAt = created, UpdatedAt = created
         };
@@ -41,9 +41,8 @@ public sealed class MistakeItemRepositoryTests
         Assert.Equal([earlier.Id, later.Id], items.Select(item => item.Id));
         Assert.Empty(db.ChangeTracker.Entries());
         var first = items[0];
-        Assert.Equal(("student-a", 2, 4, "upload-1", 2, "reviewer", "cause", "question-1"),
-            (first.StudentId, first.Subject, first.Grade, first.SourceUploadId, first.ReviewStatus,
-                first.ReviewerId, first.RootCause, first.QuestionId));
+        Assert.Equal(("student-a", 2, 4, "upload-1", "cause", "question-1"),
+            (first.StudentId, first.Subject, first.Grade, first.SourceUploadId, first.RootCause, first.QuestionId));
         Assert.Equal(storedContent, first.Content);
         Assert.Equal(storedDetail, first.SourceDetail);
         var region = Assert.Single(first.SourceRegions);
@@ -68,8 +67,8 @@ public sealed class MistakeItemRepositoryTests
         db.ChangeTracker.Clear();
 
         var repository = new MistakeItemRepository(db);
-        var (page1, total1) = await repository.GetListAsync("student-a", 2, 4, 0, 1, 2);
-        var (page2, total2) = await repository.GetListAsync("student-a", 2, 4, 0, 2, 2);
+        var (page1, total1) = await repository.GetListAsync("student-a", 2, 4, 1, 2);
+        var (page2, total2) = await repository.GetListAsync("student-a", 2, 4, 2, 2);
 
         Assert.Equal(3, total1);
         Assert.Equal(3, total2);

@@ -32,15 +32,15 @@ public sealed class ImageVariantSchemaPostgresTests
         const string legacy = "mistakes/2025/06/14/def/image.jpg", conversation = "mistakes/conversation/abc/def/question.png";
         await PreUnifiedRows.InsertAsync(db,
             new(new() { Id = itemId, StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = $"extract:{jobId:N}", QuestionId = draft.Id.ToString(),
-                SourceRegions = [new() { SourceImagePath = crop.Path }], ReviewStatus = 2 }),
+                SourceRegions = [new() { SourceImagePath = crop.Path }], }),
             new(new() { Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = "legacy", QuestionId = "q",
-                SourceRegions = [new() { SourceImagePath = legacy }, new() { SourceImagePath = "mistakes/2025/06/14/def/image_small.jpg" }], ReviewStatus = 2 }),
+                SourceRegions = [new() { SourceImagePath = legacy }, new() { SourceImagePath = "mistakes/2025/06/14/def/image_small.jpg" }], }),
             new(new() { Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = "conversation", QuestionId = "c",
-                SourceRegions = [new() { SourceImagePath = conversation }], ReviewStatus = 1 }));
+                SourceRegions = [new() { SourceImagePath = conversation }], }));
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(22, upgraded.FromVersion);
-        Assert.Equal(55, upgraded.ToVersion);
+        Assert.Equal(56, upgraded.ToVersion);
         var queued = await db.Database.SqlQuery<string>($"SELECT path AS \"Value\" FROM image_variant_task ORDER BY path COLLATE \"C\"").ToListAsync();
         // v23 queued the conversation image too; v31 drops every task under the retired mistakes/conversation/ prefix.
         Assert.Equal(new[] { legacy, source.Path, crop.Path }.Order(StringComparer.Ordinal), queued);

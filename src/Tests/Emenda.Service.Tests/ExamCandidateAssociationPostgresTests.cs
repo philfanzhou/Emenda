@@ -66,7 +66,7 @@ public sealed partial class ExamCandidatesPostgresTests
         if (candidateFirst)
         {
             var legacy = await f.Data(Submit, new { expectedVersion = 0, fingerprint = await Fingerprint(f), questions });
-            Assert.Equal(1, legacy.GetProperty("pending").GetInt32());
+            Assert.Equal(1, legacy.GetProperty("collected").GetInt32());
             Assert.False(legacy.TryGetProperty("recordAssociation", out _));
         }
         var stableId = await Capture(database, f);
@@ -107,7 +107,7 @@ public sealed partial class ExamCandidatesPostgresTests
         await using var db = database.CreateContext();
         db.CallerScope = f.Call.Caller;
         var item = await db.MistakeItems.SingleAsync();
-        Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
+        Assert.Null(item.WithdrawnAt);
         Assert.Equal(1, await db.ExtractionRevisions.CountAsync());
         var records = new ExamRecordStore(db);
         var access = ExamRecordWire.Access(f.Call with { Operation = "get_exam_record" });
@@ -141,6 +141,8 @@ public sealed partial class ExamCandidatesPostgresTests
         await f.InvokeAsync(Submit, Input(new { stableId, revision = 1 }), denied: true);
         f.Config["Emenda:ExamPilot:Records"] = "true";
         var rejected = await f.Data(Submit, Input(new { stableId = "foreign", revision = 1 }));
+        Assert.False(rejected.TryGetProperty("pending", out _));
+        Assert.Equal(0, rejected.GetProperty("collected").GetInt32());
         Assert.Equal("record_reference_rejected", rejected.GetProperty("recordAssociation").GetProperty("code").GetString());
         foreach (var invalid in new object?[] { null, "wrong", new { stableId, revision = 2 },
             new { stableId, revision = 1, extra = true }, new { stableId, revision = "1" } })
@@ -211,7 +213,7 @@ public sealed partial class ExamCandidatesPostgresTests
             questions = new[] { q with { QuestionId = selected.Id } }, recordReference = new { stableId, revision = 1 } });
         Assert.Equal("linked", associated.GetProperty("recordAssociation").GetProperty("state").GetString());
         await f.Service().RemoveMistakeAsync(access, selected.JobId, selected.Id,
-            new(1, selected.ItemId!.Value, (int)ReviewStatus.PendingReview));
+            new(1, selected.ItemId!.Value));
         await Conflict(2);
         Assert.Single(await db.MistakeItems.ToListAsync());
         var record = (await f.InvokeAsync("get_exam_record", new { view = "questions" })).Body;
@@ -224,10 +226,8 @@ public sealed partial class ExamCandidatesPostgresTests
             .GetProperty("value").GetString());
     }
 
-    [Theory]
-    [InlineData(ReviewStatus.Confirmed)]
-    [InlineData(ReviewStatus.Rejected)]
-    public async Task ReviewedAndArchivedCandidateCannotBeRecreated(ReviewStatus status)
+    [Fact]
+    public async Task WithdrawnMistakeCannotBeRecreated()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var f = new ExamMcpFixture(database, configured: false);
@@ -240,16 +240,12 @@ public sealed partial class ExamCandidatesPostgresTests
         await using var db = database.CreateContext();
         db.CallerScope = f.Call.Caller;
         var item = await db.MistakeItems.SingleAsync();
-        var access = new ExtractionAccess(f.Call.Caller, f.Call.Actor.ToString());
-        var reviewer = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
-        var review = await f.Service().ReviewAsync(access, (await db.ExtractionJobs.SingleAsync()).Id, q.QuestionId,
-            new(1, item.Id, (int)status, access.Actor, status == ReviewStatus.Rejected ? "Not a mistake" : null),
-            access.Actor, db, reviewer, default);
-        Assert.Equal(status == ReviewStatus.Confirmed, review.JobArchived);
+        item.WithdrawnAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
         var resubmit = await f.InvokeAsync(Submit, new { expectedVersion = 1, fingerprint = await Fingerprint(f),
             questions = new[] { q with { QuestionId = Guid.NewGuid() } } });
         Assert.False(resubmit.Body.GetProperty("success").GetBoolean());
-        Assert.Equal((int)status, (await db.MistakeItems.AsNoTracking().SingleAsync()).ReviewStatus);
+        Assert.Empty(await db.ActiveMistakes.ToListAsync());
         var store = new ExamRecordStore(db);
         var accessScope = ExamRecordWire.Access(f.Call);
         var snapshot = await store.ReadAsync(accessScope, null);
@@ -276,10 +272,10 @@ public sealed partial class ExamCandidatesPostgresTests
         var latest = await store.ReadAsync(accessScope, null);
         Assert.Equal(3, latest!.Revision);
         var link = Selected(JsonNode.Parse(latest.Body)!)["externalLinks"]![0]!;
-        Assert.Equal("candidate", link["supersedes"]!["previousValue"]!["kind"]!.ToString());
+        Assert.Equal("mistake", link["supersedes"]!["previousValue"]!["kind"]!.ToString());
         Assert.Equal("correction", link["origin"]!.ToString());
-        Assert.Equal(status == ReviewStatus.Confirmed ? "verified" : "superseded", link["status"]!.ToString());
-        Assert.Equal(status == ReviewStatus.Confirmed ? "mistake" : "candidate", link["value"]!["kind"]!.ToString());
+        Assert.Equal("superseded", link["status"]!.ToString());
+        Assert.Equal("mistake", link["value"]!["kind"]!.ToString());
         Assert.Equal(snapshot.Body, (await store.ReadAsync(accessScope, 2))!.Body);
     }
 }

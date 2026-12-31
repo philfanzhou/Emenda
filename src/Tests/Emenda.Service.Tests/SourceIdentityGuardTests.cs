@@ -56,7 +56,7 @@ public sealed class SourceIdentityGuardTests
             Id = id, StudentId = "owner-student", Subject = 2, Grade = 7,
             SourceUploadId = $"extract:{jobId:N}",
             SourceRegions = [new SourceRegionEntry { SourceImagePath = "mistakes/extractions/original.png" }],
-            ReviewStatus = (int)ReviewStatus.PendingReview, CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow
         };
         db.MistakeItems.Add(item);
         db.ExtractionJobs.Add(new ExtractionJobEntity { Id = jobId, Caller = "caller:" + StandaloneWebApplicationFactory.CallerName,
