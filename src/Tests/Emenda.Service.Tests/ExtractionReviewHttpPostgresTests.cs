@@ -13,81 +13,6 @@ namespace Emenda.Service.Tests;
 public sealed class ExtractionReviewHttpPostgresTests
 {
     [Theory]
-    [InlineData(2)]
-    [InlineData(3)]
-    public async Task ReviewOfInspectedVersionCannotConfirmRevisedContentOrRepeatTerminalTransition(int reviewStatus)
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        using var factory = new ExtractionHostFixture(database.Connection);
-        using var caller = factory.CreateClient();
-        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
-        using var upload = Upload("versioned-review", [ExtractionTestImages.Png()]);
-        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
-        using (var scope = factory.Services.CreateScope())
-            await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
-        var initial = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
-        var question = initial.Questions.Single();
-        var request = new ExtractionReviewRequest(initial.Version, question.ItemId!.Value, reviewStatus, "teacher",
-            reviewStatus == 3 ? "Retained rejection reason" : null);
-        var route = $"/api/intake/extractions/{job.Id}/questions/{question.Question.Id}/review";
-        using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
-        var session = await factory.SeedSessionAsync(admin);
-        await factory.AddCsrfAsync(admin, session);
-        var current = await Data<ExtractionQuestionRevisionView>(await admin.PostAsJsonAsync(
-            $"/admin/api/extractions/{job.Id}/questions/{question.Question.Id}/adjust",
-            new ExtractionAdjustmentRequest(Guid.NewGuid(), initial.Version, question.ItemId.Value, ExtractionHostFixture.ControlledAnalysis.AdjustAnswer)));
-
-        using var stale = await caller.PostAsJsonAsync(route, request);
-        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-        using (var json = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()))
-            Assert.Equal("version_conflict", json.RootElement.GetProperty("errorCode").GetString());
-        // The unversioned per-item review route is retired (mistake-http-v12).
-        using var legacy = await caller.PostAsJsonAsync($"/api/mistakes/{question.ItemId}/review",
-            new { reviewStatus, reviewerId = "teacher", rootCause = "Unversioned decision", returnReason = request.ReturnReason });
-        Assert.Equal(HttpStatusCode.NotFound, legacy.StatusCode);
-        using var invalidReviewer = await caller.PostAsJsonAsync(route,
-            request with { ExpectedVersion = current.Version, ReviewerId = new string('r', 37) });
-        Assert.Equal(HttpStatusCode.BadRequest, invalidReviewer.StatusCode);
-        const string savedCause = "Missed the second condition";
-        await using (var db = database.CreateContext())
-        {
-            var stored = await db.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
-            stored.RootCause = savedCause;
-            await db.SaveChangesAsync();
-        }
-        var pending = await Data<JsonElement>(await caller.GetAsync($"/api/mistakes/{question.ItemId}"));
-        Assert.Equal(1, pending.GetProperty("reviewStatus").GetInt32());
-        // Older clients could send a stale cause. A review never takes ownership of it.
-        using var confirmed = reviewStatus == 2
-            ? await caller.PostAsJsonAsync(route, request with { ExpectedVersion = current.Version })
-            : await caller.PostAsJsonAsync(route, new { expectedVersion = current.Version, request.ItemId,
-                request.ReviewStatus, request.ReviewerId, rootCause = "Stale client value", request.ReturnReason });
-        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
-        var receipt = await Data<JsonElement>(confirmed);
-        Assert.False(receipt.GetProperty("jobDeleted").GetBoolean());
-        Assert.Equal(reviewStatus == 2, receipt.GetProperty("jobArchived").GetBoolean());
-        Assert.True(receipt.GetProperty("success").GetBoolean());
-        Assert.Equal("", receipt.GetProperty("errorMessage").GetString());
-        Assert.Empty(receipt.GetProperty("removedImagePaths").EnumerateArray());
-        var item = await Data<JsonElement>(await caller.GetAsync($"/api/mistakes/{question.ItemId}"));
-        Assert.Equal(reviewStatus, item.GetProperty("reviewStatus").GetInt32());
-        Assert.Equal("teacher", item.GetProperty("reviewerId").GetString());
-        Assert.Equal(savedCause, item.GetProperty("rootCause").GetString());
-        if (reviewStatus == 3)
-        {
-            var visible = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
-            Assert.Equal("Succeeded", visible.Status);
-            // The rejection reason is kept in the item's process log.
-            await using var logs = database.CreateContext();
-            Assert.Contains(await logs.ProcessLogs.IgnoreQueryFilters().Where(log => log.MistakeItemId == question.ItemId)
-                .Select(log => log.Details).ToListAsync(), details => details != null && details.Contains("Retained rejection reason"));
-        }
-        using var repeated = await caller.PostAsJsonAsync(route,
-            request with { ExpectedVersion = current.Version, ReviewStatus = 3, ReturnReason = "Cannot reject a completed review" });
-        Assert.Equal(reviewStatus == 2 ? HttpStatusCode.NotFound : HttpStatusCode.Conflict, repeated.StatusCode);
-    }
-
-    [Theory]
     [InlineData(30, HttpStatusCode.Accepted)]
     [InlineData(31, HttpStatusCode.BadRequest)]
     public async Task FullExamPreservesPageOrderThroughRecognitionReviewAndReplay(int count, HttpStatusCode expected)
@@ -116,13 +41,10 @@ public sealed class ExtractionReviewHttpPostgresTests
             Assert.Equal("Succeeded", result.Status);
             var question = Assert.Single(result.Questions);
             Assert.Equal(job.Sources.Select(s => s.Id), question.Question.Regions.Select(r => r.SourceId));
-            using var review = await caller.PostAsJsonAsync($"/api/intake/extractions/{job.Id}/questions/{question.Question.Id}/review",
-                new ExtractionReviewRequest(result.Version, question.ItemId!.Value, 2, "teacher", null));
-            Assert.Equal(HttpStatusCode.OK, review.StatusCode);
             using var retry = Upload("image-count", pages);
             using var replay = await caller.PostAsync("/api/intake/extractions", retry);
-            Assert.Equal(HttpStatusCode.Gone, replay.StatusCode);
-            Assert.Empty(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
+            replay.EnsureSuccessStatusCode();
+            Assert.Single(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
             using var cleanup = factory.Services.CreateScope();
             await cleanup.ServiceProvider.GetRequiredService<ExtractionService>().RunCleanupAsync();
             var files = cleanup.ServiceProvider.GetRequiredService<Emenda.Common.Oss.IOssService>();
@@ -188,9 +110,7 @@ public sealed class ExtractionReviewHttpPostgresTests
         var item = await Data<JsonElement>(await caller.GetAsync(itemPath));
         Assert.Single(item.GetProperty("content").GetProperty("images").EnumerateArray());
 
-        var review = await Data<JsonElement>(await caller.PostAsJsonAsync(
-            $"{taskPath}/questions/{question.Question.Id}/review", new ExtractionReviewRequest(ready.Version, itemId, 2, "teacher", null)));
-        Assert.True(review.GetProperty("jobArchived").GetBoolean());
+        Assert.False(item.TryGetProperty("reviewStatus", out _));
         await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunCleanupAsync();
         Assert.Equal(before, await caller.GetByteArrayAsync($"{itemPath}/images/0"));
         using var thumb = await caller.GetAsync($"{itemPath}/images/0?size=thumbnail");

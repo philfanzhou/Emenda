@@ -7,7 +7,7 @@
 Self-hosted, AI-driven mistake management service for learning platforms.
 
 Emenda owns the mistake lifecycle: intake, original questions and answers, AI-assisted error analysis,
-review and process history. It is extracted from the [Ruoyu.Study](https://gitee.com/philfanzhou/Ruoyu.Study)
+corrections and process history. It is extracted from the [Ruoyu.Study](https://gitee.com/philfanzhou/Ruoyu.Study)
 platform, where it ran as the Mistake service; the git history of that service is preserved
 in this repository.
 
@@ -19,7 +19,7 @@ per-caller credential.
 
 Mistakes enter through **automatic extraction** (`POST /api/intake/extractions`), backed by the
 paired AI Tutor service: StructaDoc layout plus AI Tutor multi-image recognition and judgement;
-only incorrect attempts become pending-review mistakes. Emenda does not pull data from other
+only incorrect attempts become active mistakes. Emenda does not pull data from other
 services; AI Tutor conversation collection was retired in schema v31.
 
 ## Configuration
@@ -48,19 +48,21 @@ Use `./start.sh --init-callers` only on a **new installation**. Upgrades import 
 Share the HTTPS `/setup` URL with a native agent. With portal pairing enabled, the user
 signs in on `/setup/authorize` and selects a student. The agent receives a short-lived
 read-only key. Each request rechecks portal access. Administrator-issued keys still work.
-Both methods limit access to one caller and one student's confirmed mistakes.
+Both methods limit access to one caller and one student's active mistakes.
 
 Business requests under `/api/*` must carry one `X-Api-Key` or the compatible `X-Emenda-Api-Key`. See the [scoped caller rollout](docs/development/AdminConsole.md#scoped-product-callers). Health (`/health/live`,
 `/health/ready`), the contract endpoint (`/contracts/*`) and the root endpoint stay
 anonymous. Callers own student authorization; API keys identify trusted backends, not
-isolated tenants. Review rejection changes local state and preserves images. See
+isolated tenants. Withdrawal preserves source identity. See
 [Deployment](docs/development/Deployment.md).
+
+See [direct admission and the schema 56 upgrade](docs/database/DirectMistakes.md) before switching callers.
 
 ### Automatic extraction
 
 The asynchronous intake at `POST /api/intake/extractions` preserves originals, uses
 StructaDoc layout plus a paired AI Tutor multi-image analysis API, and creates
-pending-review items only for source-backed incorrect attempts. It supports one image
+active items only for source-backed incorrect attempts. It supports one image
 with multiple questions and one question spanning multiple images. Correct and unknown
 results remain available without creating mistakes.
 
@@ -74,8 +76,8 @@ the [paired AI Tutor implementation](integrations/ai-tutor/README.md) and the
 
 ### HTTP contracts
 
-The lifecycle contract is [mistake-http-v15](docs/Integration/mistake-http-v15.json) and the
-extraction contract is [emenda-extraction-v27](docs/Integration/emenda-extraction-v27.json);
+The lifecycle contract is [mistake-http-v16](docs/Integration/mistake-http-v16.json) and the
+extraction contract is [emenda-extraction-v28](docs/Integration/emenda-extraction-v28.json);
 both are served anonymously under `GET /contracts/{version}.json`. Earlier published
 documents (`mistake-http-v1` through `v12`, `emenda-intake-v1`, and `emenda-extraction-v1` through `v22`) stay available as historical versions.
 

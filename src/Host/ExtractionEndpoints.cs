@@ -156,10 +156,6 @@ public static partial class ExtractionEndpoints
         group.MapGet("/{id:guid}/questions/{questionId:guid}/images/{version:int}/{index:int}",
             async (HttpContext http, Guid id, Guid questionId, int version, int index, string? size, ExtractionService service, CancellationToken ct) =>
                 await ImmutableImage(http, await service.PrepareCropAsync(Access(http, administrator), id, questionId, version, index, size, ct), ct));
-        group.MapPost("/{id:guid}/questions/{questionId:guid}/review",
-            async (HttpContext http, Guid id, Guid questionId, ExtractionService service,
-                Emenda.Database.MistakeDbContext db, Emenda.Domain.Services.IMistakeDomainService mistakes, CancellationToken ct) =>
-                await ReviewAsync(http, administrator, id, questionId, service, db, mistakes, ct));
         MapCorrectionRoutes(group, images, administrator);
     }
 

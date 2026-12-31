@@ -12,8 +12,6 @@ public sealed class ExamPilotTests
     [InlineData("Draft", "save_exam_report")]
     [InlineData("Draft", "update_exam_report")]
     [InlineData("Publish", "publish_exam_report")]
-    [InlineData("Review", "review_exam_mistake")]
-    [InlineData("Review", "confirm_exam_mistakes")]
     [InlineData("Export", "export_exam_pdf")]
     [InlineData("Prepare", "submit_exam_mistakes")]
     [InlineData("Prepare", "save_exam_score")]

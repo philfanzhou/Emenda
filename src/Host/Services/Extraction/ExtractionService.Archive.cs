@@ -9,14 +9,14 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    internal static async Task<bool> ArchiveIfReviewedAsync(MistakeDbContext db, ExtractionJobEntity job,
+    internal static async Task<bool> ArchiveIfEmptyAsync(MistakeDbContext db, ExtractionJobEntity job,
         CancellationToken ct, Guid? requestKey = null)
     {
-        var pending = from question in db.ExtractionQuestions
+        var remaining = from question in db.ExtractionQuestions
                       join item in db.MistakeItems on question.ItemId equals item.Id
-                      where question.JobId == job.Id && question.Active && item.ReviewStatus == (int)ReviewStatus.PendingReview
+                      where question.JobId == job.Id && question.Active && item.WithdrawnAt == null
                       select item.Id;
-        if (await pending.AnyAsync(ct)) return false;
+        if (await remaining.AnyAsync(ct)) return false;
         await PreserveExamResultAsync(db, job, ct);
         job.Status = "Archived";
         job.UpdatedAt = await NowAsync(db, ct);
@@ -27,7 +27,7 @@ public sealed partial class ExtractionService
     }
 
     /// <summary>
-    /// A retained confirmed crop at a display size. The crop stays referenced after its task is deleted,
+    /// A retained crop at a display size. The crop stays referenced after its task is deleted,
     /// so cleanup keeps it and its variants together; a missing variant is rendered from the verified file.
     /// </summary>
     public async Task<(byte[] Bytes, string ContentType)> ReadRetainedCropAsync(ExtractionAccess access, Guid itemId, int index,
@@ -55,7 +55,7 @@ public sealed partial class ExtractionService
         ExtractionAccess access, Guid itemId, CancellationToken ct)
     {
         var item = await db.MistakeItems.AsNoTracking().SingleOrDefaultAsync(i =>
-            i.Id == itemId && i.ReviewStatus == (int)ReviewStatus.Confirmed, ct);
+            i.Id == itemId && i.WithdrawnAt == null, ct);
         if (item is null || MistakeSource.ExtractionJobId(item) is not { } jobId)
             throw new ExtractionException("not_found", 404);
         var ownerHash = Payload.HashJson(Owner(access));

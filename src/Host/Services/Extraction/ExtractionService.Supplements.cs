@@ -15,29 +15,21 @@ public sealed partial class ExtractionService
             Payload.Read<List<ExtractionSource>>(row.SourcesJson));
 
     private static async Task<ExtractionSnapshot> CurrentSnapshotAsync(MistakeDbContext db, ExtractionJobEntity job,
-        CancellationToken ct, bool includeSupplements = false)
+        CancellationToken ct, bool includeSupplements = false, bool includeWithdrawn = true)
     {
         if (job.Version == 0) return new([]);
         var json = await db.ExtractionRevisions.AsNoTracking()
             .Where(r => r.JobId == job.Id && r.Version == job.Version)
             .Select(r => r.SnapshotJson).SingleAsync(ct);
-        return await WithDeletionStateAsync(db, Payload.Read<ExtractionSnapshot>(json), ct, includeSupplements);
+        return await WithDeletionStateAsync(db, Payload.Read<ExtractionSnapshot>(json), ct, includeSupplements, includeWithdrawn);
     }
 
     private static ExtractionQuestionView Target(ExtractionSnapshot snapshot, Guid questionId, Guid itemId)
     {
         var target = snapshot.Questions.SingleOrDefault(q => q.Question.Id == questionId);
         if (target is null || target.ItemDeleted || target.ItemId != itemId) throw new ExtractionException("not_found", 404);
-        if (!Rules.Collected(target.Question)) throw new ExtractionException("question_not_in_review", 409);
+        if (!Rules.Collected(target.Question)) throw new ExtractionException("item_binding_conflict", 409);
         return target;
-    }
-
-    private static void ResetReview(MistakeItemEntity item)
-    {
-        item.ReviewStatus = (int)ReviewStatus.PendingReview;
-        item.ReviewerId = null;
-        item.ReviewedAt = null;
-        item.RootCause = null;
     }
 
     private static async Task EnsureKeyAvailableAsync(MistakeDbContext db, Guid id, Guid key, CancellationToken ct)
@@ -76,7 +68,7 @@ public sealed partial class ExtractionService
             ItemId = request.ItemId, RequestKey = request.RequestKey, PayloadHash = hash, ExpectedVersion = job.Version,
             AcceptedVersion = job.Version + 1, Note = request.Note, CreatedAt = await NowAsync(db, ct) };
         db.ExtractionSupplements.Add(row);
-        ResetReview(await db.MistakeItems.SingleAsync(i => i.Id == request.ItemId, ct));
+        await RequireActiveItemAsync(db, job, snapshot, questionId, request.ItemId, ct);
         await PublishRevisionAsync(db, job, snapshot, snapshot, request.RequestKey, hash, access.Actor, request.Note, "supplement_request", ct);
         await tx.CommitAsync(ct);
         return SupplementView(row);
@@ -164,7 +156,7 @@ public sealed partial class ExtractionService
         pending.Status = "Fulfilled";
         current.SourcesJson = Payload.Serialize(Sources(current).Concat(added).DistinctBy(s => s.Id).ToList());
         await ImageVariantSchema.EnqueueAsync(publish, added.Select(s => s.Path), ct);
-        ResetReview(await publish.MistakeItems.SingleAsync(i => i.Id == request.ItemId, ct));
+        await RequireActiveItemAsync(publish, current, snapshotNow, questionId, request.ItemId, ct);
         await PublishRevisionAsync(publish, current, snapshotNow, snapshotNow, request.RequestKey, hash,
             access.Actor, "append_supplement", "supplement_upload", ct);
         await tx.CommitAsync(ct);

@@ -78,7 +78,7 @@ public sealed class MarkingAdmissionPostgresTests
         var item = writes[0].GetProperty("itemId").GetGuid();
         using var reader = app.CreateClient();
         reader.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
-        var filter = $"/api/mistakes?studentId={student}&grade=0&subject=0&reviewStatus=4&page=1&size=10";
+        var filter = $"/api/mistakes?studentId={student}&grade=0&subject=0&page=1&size=10";
         var sourceFilter = $"&materialKind=homework&materialId={source}";
         var countsUrl = $"/api/mistakes/material-counts?studentId={student}&materialKind=homework&ids={source}";
         async Task AssertCountAsync(int expected)
@@ -217,7 +217,7 @@ public sealed class MarkingAdmissionPostgresTests
         Assert.Equal(item, (await Success("sync", sync)).GetProperty("itemId").GetGuid());
         Assert.True((await Success("sync", sync)).GetProperty("replayed").GetBoolean());
         await using (var corrected = database.CreateContext())
-            Assert.Equal(3, (await corrected.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
+            Assert.NotNull((await corrected.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).WithdrawnAt);
         await AssertCountAsync(0);
         await Success("sync", sync with { revision = 3, requestId = Guid.NewGuid(), question = request.question });
         var otherSource = Guid.NewGuid();
@@ -229,7 +229,7 @@ public sealed class MarkingAdmissionPostgresTests
         Assert.Equal(2, await db.MistakeItems.IgnoreQueryFilters().CountAsync());
         Assert.All(await db.MistakeItems.IgnoreQueryFilters().ToListAsync(), row => Assert.Equal("http-tests", row.SourceCaller));
         Assert.Equal(2, await db.ExtractionQuestions.CountAsync());
-        Assert.Equal(2, (await db.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
+        Assert.Null((await db.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).WithdrawnAt);
         Assert.Equal(0, await db.ExtractionJobs.CountAsync(j => j.Status == "Queued"));
         foreach (var native in new[] { "worksheet", "exam" })
         {

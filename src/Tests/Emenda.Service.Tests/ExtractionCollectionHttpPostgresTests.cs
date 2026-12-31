@@ -15,12 +15,11 @@ namespace Emenda.Service.Tests;
 public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
 {
     [Fact]
-    public async Task SixQuestions_RemovalRestorationCollectionAndBothConfirmationRaces()
+    public async Task SixQuestions_RemovalRestorationCollectionAndReplay()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         using var host = new ExtractionHostFixture(database.Connection, analyzer: new SixQuestionAnalyzer());
         using var student = Caller(host);
-        using var teacher = Caller(host);
         using var scope = host.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
         var files = scope.ServiceProvider.GetRequiredService<IOssService>();
@@ -45,9 +44,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         static ExtractionQuestionView Q(ExtractionJobView j, string number) =>
             j.Questions.Single(q => q.Question.Statement == $"Question {number}");
         Task<HttpResponseMessage> Withdraw(ExtractionQuestionView q, int version) => student.PostAsJsonAsync(
-            $"{root}/questions/{q.Question.Id}/remove-mistake", new ExtractionMistakeRemovalRequest(version, q.ItemId!.Value, 1));
-        Task<HttpResponseMessage> Confirm(ExtractionQuestionView q, int version) => teacher.PostAsJsonAsync(
-            $"{root}/questions/{q.Question.Id}/review", new ExtractionReviewRequest(version, q.ItemId!.Value, 2, "teacher", null));
+            $"{root}/questions/{q.Question.Id}/remove-mistake", new ExtractionMistakeRemovalRequest(version, q.ItemId!.Value));
 
         var job = await Check(6, "2", "5");
         var q5 = Q(job, "5");
@@ -71,9 +68,7 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         await Hint(job.Version, collect);
         Assert.Equal(job.Version, (await Check(6, "2", "5", "6")).Version);
 
-        // Both requests inspect the same pending item. Queue them behind the real PostgreSQL review lock.
-        await RaceAsync(database.Connection, job.Id, () => Withdraw(q6, job.Version), () => Confirm(q6, job.Version),
-            "version_conflict");
+        (await Withdraw(q6, job.Version)).EnsureSuccessStatusCode();
         var cancelled = await Check(6, "2", "5");
         var correct = Q(cancelled, "6");
         Assert.Equal(q6.Question.Id, correct.Question.Id);
@@ -87,8 +82,6 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         var current = Q(recollected, "6");
         Assert.NotEqual(q6.ItemId, current.ItemId);
         (await Withdraw(q6, job.Version)).EnsureSuccessStatusCode(); // replay the lost cancellation receipt
-        await RaceAsync(database.Connection, job.Id, () => Confirm(current, recollected.Version),
-            () => Withdraw(current, recollected.Version), "review_conflict");
         job = await Check(6, "2", "5", "6");
         using var oldRoute = await student.PutAsJsonAsync($"{root}/questions/{current.Question.Id}",
             new { question = current.Question with { IncludedByRequest = false } });
@@ -98,42 +91,10 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
         Assert.Equal(neighbor.ItemId, Q(job, "2").ItemId);
         await using var db = database.CreateContext();
         var confirmed = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == current.ItemId);
-        Assert.Equal((2, "teacher"), (confirmed.ReviewStatus, confirmed.ReviewerId));
+        Assert.Null(confirmed.WithdrawnAt);
         Assert.False(await db.MistakeItems.AnyAsync(i => i.Id == q5.ItemId || i.Id == q6.ItemId));
         await Hint(job.Version, "还漏了第7题");
         await Check(7, "2", "5", "6", "7");
-    }
-
-    private static async Task RaceAsync(string connection, Guid job, Func<Task<HttpResponseMessage>> first,
-        Func<Task<HttpResponseMessage>> second, string expectedConflict)
-    {
-        await using var gate = new NpgsqlConnection(connection);
-        await gate.OpenAsync();
-        await using var tx = await gate.BeginTransactionAsync();
-        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", gate, tx);
-        command.Parameters.AddWithValue("key", BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(job.ToString())), 0));
-        await command.ExecuteNonQueryAsync();
-        async Task WaitForWaiters(int count)
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await using var query = new NpgsqlCommand("""
-                SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype='advisory'
-                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-                """, gate, tx);
-            while ((long)(await query.ExecuteScalarAsync(timeout.Token))! < count)
-                await Task.Delay(10, timeout.Token);
-        }
-        var winner = first();
-        await WaitForWaiters(1);
-        var loser = second();
-        await WaitForWaiters(2);
-        await tx.CommitAsync();
-        using var success = await winner;
-        success.EnsureSuccessStatusCode();
-        using var conflict = await loser;
-        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
-        var body = await conflict.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(expectedConflict, body.GetProperty("errorCode").GetString());
     }
 
     private sealed class SixQuestionAnalyzer : IQuestionAnalysisClient
@@ -143,8 +104,8 @@ public sealed partial class ExtractionQuestionRevisionHttpPostgresTests
             ExtractionQuestionDraft Question(int n) => new()
             {
                 Subject = 2, Grade = 4, Statement = $"Question {n}",
-                Outcome = n == 5 ? "unknown" : n is 2 or 7 ? "incorrect" : "correct",
-                StudentAnswer = n == 5 ? null : n is 2 or 7 ? "3" : "2", ReferenceAnswer = "2", Evidence = "Written on the page",
+                Outcome = n is 2 or 5 or 7 ? "incorrect" : "correct",
+                StudentAnswer = n is 2 or 5 or 7 ? "3" : "2", ReferenceAnswer = "2", Evidence = "Written on the page",
                 Regions = [new(request.Images[0].SourceId, 0, (n-1)/7d, 1, n/7d)]
             };
             var revision = request.Revision;

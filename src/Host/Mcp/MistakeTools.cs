@@ -27,11 +27,11 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
         var key = Key;
         db.CallerScope = key.Caller;
         return db.LearningItems(key.StudentId).Where(m =>
-            m.StudentId == key.StudentId && m.ReviewStatus == (int)ReviewStatus.Confirmed);
+            m.StudentId == key.StudentId);
     }
 
     [McpServerTool(Name = "mistake_summary", ReadOnly = true, Destructive = false, OpenWorld = false)]
-    [Description("统计当前授权学生已确认的错题，按学科编号和年级分组。")]
+    [Description("统计当前授权学生已收录的错题，按学科编号和年级分组。")]
     public async Task<object> Summary(CancellationToken ct)
     {
         var groups = await Confirmed().GroupBy(m => new { m.Subject, m.Grade })
@@ -43,7 +43,7 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     }
 
     [McpServerTool(Name = "list_mistakes", ReadOnly = true, Destructive = false, OpenWorld = false)]
-    [Description("按时间从新到旧列出当前授权学生的已确认错题。每页 10 条。可用统计结果中的学科编号、年级筛选。")]
+    [Description("按时间从新到旧列出当前授权学生的错题。每页 10 条。可用统计结果中的学科编号、年级筛选。")]
     public async Task<object> List(CancellationToken ct, int page = 1, int? subject = null, int? grade = null)
     {
         if (page is < 1 or > 10000) throw new McpException("页码应在 1 到 10000 之间。");
@@ -62,7 +62,7 @@ internal sealed class MistakeTools(MistakeDbContext db, IHttpContextAccessor acc
     }
 
     [McpServerTool(Name = "get_mistake", ReadOnly = true, Destructive = false, OpenWorld = false)]
-    [Description("按 list_mistakes 返回的 id 读取已确认错题的题干、作答、参考答案、解析和题图数量 imageCount。查看原图请调用 get_mistake_image。")]
+    [Description("按 list_mistakes 返回的 id 读取错题的题干、作答、参考答案、解析和题图数量 imageCount。查看原图请调用 get_mistake_image。")]
     public async Task<object> Get(Guid id, CancellationToken ct)
     {
         var row = await Confirmed().Where(m => m.Id == id)

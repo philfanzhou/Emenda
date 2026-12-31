@@ -24,9 +24,6 @@ public static partial class MistakeHttpEndpoints
             Subject = item.Subject,
             Grade = item.Grade,
             SourceUploadId = item.SourceUploadId ?? string.Empty,
-            ReviewStatus = (ReviewStatus)item.ReviewStatus,
-            ReviewerId = item.ReviewerId ?? string.Empty,
-            ReviewedAt = item.ReviewedAt?.UtcDateTime.ToString(TimestampFormat) ?? string.Empty,
             RootCause = item.RootCause ?? string.Empty,
             QuestionId = item.QuestionId ?? string.Empty,
             CreatedAt = FormatCreatedAt(item.CreatedAt),
@@ -55,14 +52,11 @@ public static partial class MistakeHttpEndpoints
         }
 
         dto.SourceKind = item.SourceKind;
-        dto.Content = MapContent(item, dto.ReviewStatus, displaySize, route);
+        dto.Content = MapContent(item, displaySize, route);
         return dto;
     }
 
-    // Text exposure (unchanged since mistake-http-v6): an extraction mistake's text is shown only while it is
-    // pending review or confirmed.
-    // Images are always listed; their paths are already public through sourceRegions.
-    private static MistakeContentDto MapContent(MistakeItemModel item, ReviewStatus status, string displaySize, string route)
+    private static MistakeContentDto MapContent(MistakeItemModel item, string displaySize, string route)
     {
         var images = (item.SourceRegions ?? []).Select((region, index) =>
         {
@@ -74,11 +68,9 @@ public static partial class MistakeHttpEndpoints
         using var document = JsonDocument.Parse(item.Content);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object) return MistakeContentDto.Empty with { Images = images };
-        var showText = item.SourceKind != MistakeSourceKinds.Extraction
-            || status is ReviewStatus.PendingReview or ReviewStatus.Confirmed;
-        string? Text(string name) => showText && root.TryGetProperty(name, out var value)
+        string? Text(string name) => root.TryGetProperty(name, out var value)
             && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-        var points = showText && root.TryGetProperty("knowledgePoints", out var list) && list.ValueKind == JsonValueKind.Array
+        var points = root.TryGetProperty("knowledgePoints", out var list) && list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.String).Select(p => p.GetString()!).ToArray()
             : [];
         return new MistakeContentDto(1, Text("statement"), Text("studentAnswer"), Text("referenceAnswer"),

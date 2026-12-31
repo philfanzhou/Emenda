@@ -29,8 +29,8 @@ internal static class RegistryPage
     {{(mistakes ? "" : "<div class=\"registry-head\"><h2>任务列表</h2></div>")}}
     {{ConsoleLayout.StudentPicker}}
     <div class="registry-scroll"><table><thead><tr>{{(mistakes
-        ? "<th>题目 / 编号</th><th>学生 ID</th><th>审核状态</th><th>入库时间</th>"
-        : "<th>学生 / 任务编号</th><th>调用方</th><th>处理状态</th><th>错题 / 已确认</th><th>上传时间</th>")}}<th>操作</th></tr></thead>
+        ? "<th>题目 / 编号</th><th>学生 ID</th><th>入库时间</th>"
+        : "<th>学生 / 任务编号</th><th>调用方</th><th>处理状态</th><th>错题数</th><th>上传时间</th>")}}<th>操作</th></tr></thead>
       <tbody id="rows"></tbody></table></div>
     <div id="state" class="registry-state" role="status">正在读取…</div>
     <footer class="registry-foot"><span id="count"></span><div class="row"><button id="prev" disabled>上一页</button><span id="page"></span><button id="next" disabled>下一页</button></div></footer>

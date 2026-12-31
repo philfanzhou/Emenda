@@ -245,7 +245,7 @@ internal sealed class ExamPdf : IDisposable
         Ensure(50);
         Rect(Margin, y, Right - Margin, 36, new(230, 244, 242));
         y += 8;
-        Paragraph($"成绩   {total}{split}       原卷  {s.Originals.Length} 页     已确认错题  {s.Corrections.Length} 道", 11, Teal, 9, 20);
+        Paragraph($"成绩   {total}{split}       原卷  {s.Originals.Length} 页     错题  {s.Corrections.Length} 道", 11, Teal, 9, 20);
         foreach (var block in edition.Document.Blocks) Block(block);
     }
 

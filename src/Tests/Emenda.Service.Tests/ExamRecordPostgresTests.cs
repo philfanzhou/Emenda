@@ -118,7 +118,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             SELECT score::int AS "Value" FROM student_exam WHERE id={emptyExam}
             """));
         var unchanged = await DatabaseInitializer.UpgradeToTargetAsync(db);
-        Assert.Equal(55, unchanged.ToVersion);
+        Assert.Equal(56, unchanged.ToVersion);
         Assert.False(unchanged.Upgraded);
 
         // The only row identity is the scope and revision columns.
@@ -235,8 +235,8 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             INSERT INTO student_exam(student_id,id,pages,subject,score,admission_hash)
             VALUES({Student},{exam},{pages},2,64,'synthetic');
             INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
-                review_status,question_id,created_at,source_kind,content)
-            VALUES({linked},{Student},2,7,{exam},'synthetic','[]'::jsonb,2,'catalog:example-question-01',now(),'legacy',
+                question_id,created_at,source_kind,content)
+            VALUES({linked},{Student},2,7,{exam},'synthetic','[]'::jsonb,'catalog:example-question-01',now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Synthetic','referenceAnswer','A'));
             INSERT INTO exam_operation(caller,request_id,student_id,exam_id,scope_hash,base_version,digest,length,expires_at,receipt)
             VALUES('portal',{operation},{Student},{exam},'scope',NULL,{new string('d', 64)},24,now()+interval '1 hour',NULL);
@@ -252,17 +252,17 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
         await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM mistake_item WHERE id={linked}");
         var catalogOnly = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,
+            INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,
                 question_id,created_at,source_kind,content)
-            VALUES({catalogOnly},{Student},2,7,'synthetic','[]'::jsonb,2,'catalog:example-question-02',now(),'legacy',
+            VALUES({catalogOnly},{Student},2,7,'synthetic','[]'::jsonb,'catalog:example-question-02',now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Synthetic','referenceAnswer','B'));
             """);
         await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM mistake_item WHERE id={catalogOnly}");
         var pendingCandidate = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,review_status,
+            INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,
                 created_at,source_kind,content)
-            VALUES({pendingCandidate},{Student},2,7,'synthetic','[]'::jsonb,1,now(),'legacy',
+            VALUES({pendingCandidate},{Student},2,7,'synthetic','[]'::jsonb,now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Synthetic','referenceAnswer','C'));
             """);
         await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM mistake_item WHERE id={pendingCandidate}");
@@ -298,8 +298,8 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
         var blocker = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
-                review_status,created_at,source_kind,content)
-            VALUES({blocker},{Student},2,7,{exam},'synthetic','[]'::jsonb,2,now(),'legacy',
+                created_at,source_kind,content)
+            VALUES({blocker},{Student},2,7,{exam},'synthetic','[]'::jsonb,now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Synthetic','referenceAnswer','D'));
             """);
         await RejectAsync(db, "23503", "mistake_item_source_exam_fk",
@@ -327,7 +327,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             var before = await PublishedAsync(db, seeded);
             var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(db);
             Assert.Equal(49, upgrade.FromVersion);
-            Assert.Equal(55, upgrade.ToVersion);
+            Assert.Equal(56, upgrade.ToVersion);
             Assert.True(upgrade.Upgraded);
             Assert.Equal(before, await PublishedAsync(db, seeded));
             Assert.Equal(0, await TotalRevisionCountAsync(db));
@@ -335,7 +335,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 SELECT COALESCE(to_regclass('public.paper_record_revision')::text,'') AS "Value"
                 """));
             var repeated = await DatabaseInitializer.UpgradeToTargetAsync(db);
-            Assert.Equal(55, repeated.ToVersion);
+            Assert.Equal(56, repeated.ToVersion);
             Assert.False(repeated.Upgraded);
 
             await WriteAsync(db, Student, seeded.Exam, Guid.NewGuid(),
@@ -360,7 +360,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             await db.GetService<IMigrator>().MigrateAsync(Schema49);
             var seeded = await SeedPublishedArchiveAsync(db);
             var before = await PublishedAsync(db, seeded);
-            Assert.Equal(55, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+            Assert.Equal(56, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
             Assert.Equal(0, await TotalRevisionCountAsync(db));
 
             // An empty table rolls back cleanly; scores, mistake references and published reports survive.
@@ -370,7 +370,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 """));
             Assert.Equal(before, await PublishedAsync(db, seeded));
             var reapplied = await DatabaseInitializer.UpgradeToTargetAsync(db);
-            Assert.Equal(55, reapplied.ToVersion);
+            Assert.Equal(56, reapplied.ToVersion);
             Assert.True(reapplied.Upgraded);
             Assert.Equal(0, await TotalRevisionCountAsync(db));
         }

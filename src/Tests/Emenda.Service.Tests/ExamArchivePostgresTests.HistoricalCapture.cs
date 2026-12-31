@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Emenda.Host.Mcp;
 using Emenda.Host.Services.Extraction;
 using Microsoft.EntityFrameworkCore;
-using static Emenda.Host.Mcp.ExamReviewHandler;
 
 namespace Emenda.Service.Tests;
 
@@ -32,23 +31,6 @@ public sealed partial class ExamArchivePostgresTests
             var fingerprint = (await f.Data("get_exam", new { })).GetProperty("fingerprint").GetString()!;
             await f.Data("submit_exam_mistakes", new ExtractionService.CandidateRequest(version, fingerprint, [candidate]));
         }
-        var permission = $"Emenda:Mcp:Reviewers:{f.Call.Actor:D}:2:";
-        f.Config[permission + "0"] = "get_exam_review";
-        f.Config[permission + "1"] = "review_exam_mistake";
-        var rows = (await f.Data("get_exam_review", new { })).GetProperty("items");
-        Assert.Equal(3, rows.GetArrayLength());
-        foreach (var row in rows.EnumerateArray())
-        {
-            var itemId = row.GetProperty("itemId").GetGuid();
-            var questionId = row.GetProperty("questionId").GetGuid();
-            var detail = (await f.InvokeAsync("get_exam_review", new { questionId, itemId, expectedVersion = 3 }))
-                .Body.GetProperty("data");
-            var pair = new Pair(questionId, itemId, detail.GetProperty("pictureSha256").GetString()!);
-            var reject = detail.GetProperty("statement").GetString()!.StartsWith("Q2.", StringComparison.Ordinal);
-            await f.Data("review_exam_mistake", new Decision(3, "selected", reject ? "reject" : "confirm", [pair],
-                reject ? "Unclear reading" : null));
-        }
-        f.Config[permission + "1"] = "disabled";
         f.Config["Emenda:Mcp:ExamRecords"] = "true";
         f.Config["Emenda:Mcp:ExamRecordWrites"] = "true";
     }
@@ -94,7 +76,7 @@ public sealed partial class ExamArchivePostgresTests
         foreach (var name in new[] { "emenda-exam-records", "emenda-exam-analysis", "emenda-mistake-analysis" })
         {
             var release = Assert.Single(ExamTeaching.Releases.Where(r => r.Name == name));
-            Assert.Equal(name == "emenda-mistake-analysis" ? "1.3.0" : name == "emenda-exam-records" ? "1.2.0" : "1.1.0", release.PackageVersion);
+            Assert.Equal(name == "emenda-mistake-analysis" ? "1.4.0" : "1.2.0", release.PackageVersion);
             Assert.True(TeachingBundle.LoadEmbedded(release).Available);
         }
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -123,29 +105,16 @@ public sealed partial class ExamArchivePostgresTests
         Assert.Equal(7, context.GetProperty("exam").GetProperty("score").GetProperty("earned").GetInt32());
         foreach (var page in context.GetProperty("exam").GetProperty("pages").EnumerateArray())
             Assert.Equal(0, page.GetProperty("markCount").GetInt32());
-        var choices = await f.Data("get_exam_review", new { });
-        Assert.True(choices.GetProperty("archived").GetBoolean());
-        Assert.Single(choices.GetProperty("items").EnumerateArray().Where(
-            i => i.GetProperty("status").GetString() == "Rejected"));
         var confirmed = await f.Data("list_exam_mistakes", new { });
-        Assert.Equal(2, confirmed.GetProperty("items").GetArrayLength());
+        Assert.Equal(3, confirmed.GetProperty("items").GetArrayLength());
         var none = await Summary(f.Call with { Exam = missing });
         Assert.Empty(none.GetProperty("evidenceBaseline").GetProperty("pages").EnumerateArray());
         var empty = await Summary(f.Call);
         Assert.Equal("empty", empty.GetProperty("recordState").GetString());
         Assert.Equal(ExamTeaching.RecordGuide.Digest,
             empty.GetProperty("versions").GetProperty("guidanceBundle").GetProperty("digest").GetString());
-        var retired = await f.InvokeAsync("get_exam_review", new { expectedVersion = 1 });
-        Assert.Equal("version_conflict", retired.Body.GetProperty("errorCode").GetString());
-
-        // Archived decisions have no pending-review crop. Match the current confirmed item to
-        // the revision 3 inventory, then check its page separately without inventing a crop ID.
         var actual = Assert.Single(confirmed.GetProperty("items").EnumerateArray()
             .Where(c => c.GetProperty("statement").GetString()!.StartsWith("Q1.", StringComparison.Ordinal)));
-        var candidate = Assert.Single(choices.GetProperty("items").EnumerateArray()
-            .Where(i => i.GetProperty("itemId").GetGuid() == actual.GetProperty("itemId").GetGuid()));
-        Assert.Equal("Confirmed", candidate.GetProperty("status").GetString());
-        Assert.Equal(3, choices.GetProperty("version").GetInt32());
         Assert.NotEmpty((await f.InvokeAsync("get_exam_page", new { pageId = f.Pages[1], position = 2 })).Image!);
         const string citation = "Original citation to extraction revision 1 (body unavailable). Current confirmed evidence at extraction revision 3.";
         var first = Range(empty, 1, actual.GetProperty("studentAnswer").GetString(), citation);
@@ -159,7 +128,6 @@ public sealed partial class ExamArchivePostgresTests
         var started = DateTimeOffset.UtcNow.AddSeconds(-1);
         _ = await f.InvokeAsync("save_exam_record", first);
         var fresh = f.Call with { Actor = Guid.NewGuid(), Grant = Guid.NewGuid() };
-        await f.InvokeAsync("get_exam_review", new { }, fresh, denied: true);
         var snapshot = await Summary(fresh);
         Assert.Equal(1, snapshot.GetProperty("revision").GetInt32());
         var original = (await f.InvokeAsync("get_exam_record", new { view = "questions", revision = 1 }, fresh)).Body;
@@ -201,10 +169,6 @@ public sealed partial class ExamArchivePostgresTests
         Assert.Contains(results.GetProperty("slice").EnumerateArray(), q =>
             q.GetProperty("responsePositions")[0].GetProperty("response").GetProperty("state").GetProperty("value").GetString() == "pending");
         Assert.True(JsonElement.DeepEquals(context, await f.Data("get_exam_analysis_context", new { })));
-        // A new review permission warrants rechecking the pending links only. Prior decisions stand.
-        f.Config[$"Emenda:Mcp:Reviewers:{fresh.Actor:D}:2:0"] = "get_exam_review";
-        var available = (await f.InvokeAsync("get_exam_review", new { }, fresh with { Grant = Guid.NewGuid() })).Body;
-        Assert.True(JsonElement.DeepEquals(choices, available.GetProperty("data")));
         Assert.True(JsonElement.DeepEquals(confirmed, await f.Data("list_exam_mistakes", new { })));
         Assert.Equal(after, await Operations());
         Assert.Equal(decisions, await db.ProcessLogs.CountAsync());

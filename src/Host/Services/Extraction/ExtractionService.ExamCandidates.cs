@@ -16,7 +16,7 @@ public sealed partial class ExtractionService
         string Explanation, string Evidence, string Outcome, List<ExtractionRegion> Regions, int? Grade = null);
     internal sealed record CandidateRequest(int ExpectedVersion, string Fingerprint, List<ExamCandidate> Questions,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement RecordReference = default);
-    internal sealed record CandidateResult(int Version, int Submitted, int Pending, [property: JsonIgnore] Guid? QuestionId);
+    internal sealed record CandidateResult(int Version, int Submitted, int Collected, [property: JsonIgnore] Guid? QuestionId);
     private sealed record Binding(Guid? Job, Guid[] Pages, int? Result);
 
     private static Guid StagingKey(Guid jobId) => Payload.Identity($"exam-candidates:{jobId:N}");
@@ -133,7 +133,7 @@ public sealed partial class ExtractionService
                 !prior.ItemDeleted && prior.ItemId is Guid itemId &&
                 await db.MistakeItems.AnyAsync(i => i.Id == itemId && i.StudentId == student &&
                     i.SourceExamId == exam && i.Subject == subject &&
-                    (i.ReviewStatus == (int)ReviewStatus.PendingReview || i.ReviewStatus == (int)ReviewStatus.Confirmed), ct))
+                    i.WithdrawnAt == null, ct))
                 return new(job.Version, 0, 0, draft.Id);
             if (previous.Questions.Any(q => additions.Any(d => CandidateOverlap(d, q.Question))))
                 throw new ExtractionException("duplicate_question", 409);

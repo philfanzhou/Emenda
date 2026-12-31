@@ -9,7 +9,7 @@ public sealed class ExamReviewReleaseTests
 {
     [Theory]
     [InlineData("1.0.0", "71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f", false)]
-    [InlineData("1.1.0", "19cc69ebeaea38324b8f451a00333485e14697ab2c667aa19a3d889037dd2f28", true)]
+    [InlineData("1.2.0", "a69b49fb72984f8b22220d698757abae54df9d42ebe7190f2ecc802a048e160b", true)]
     public void WorkflowPinsRemainUsableWithoutPrivateRecordAccess(string version, string digest, bool capture)
     {
         const string root = "skill://emenda/emenda-exam-analysis/";

@@ -89,7 +89,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     </form></dialog>
     <dialog id="mcpDialog" aria-labelledby="mcpTitle">
       <h2 id="mcpTitle">MCP 只读密钥</h2>
-      <p class="muted">每个密钥仅允许读取该调用方可见的一名学生的已确认错题。请为每个客户端单独签发。</p>
+      <p class="muted">每个密钥仅允许读取该调用方可见的一名学生的错题。请为每个客户端单独签发。</p>
       <div id="mcpKeys"></div>
       <form id="mcpForm">
         <label>用途<input id="mcpLabel" maxlength="80" placeholder="例如 WorkBuddy" required></label>
@@ -282,7 +282,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       event.preventDefault();
       if ($('issueMcp').disabled) return;
       const studentId = $('mcpStudent').value.trim(), label = $('mcpLabel').value.trim();
-      if (!studentId || !label || !confirm('允许 ' + label + ' 读取学生 ' + studentId + ' 的已确认错题？')) return;
+      if (!studentId || !label || !confirm('允许 ' + label + ' 读取学生 ' + studentId + ' 的错题？')) return;
       setPending(true);
       try {
         const result = await withCsrf('POST', '/admin/api/mcp-keys', {caller:c.name, studentId, label});

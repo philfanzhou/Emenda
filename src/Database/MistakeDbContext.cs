@@ -27,6 +27,7 @@ public class MistakeDbContext : DbContext
 
     private string? ExtractionCallerOwnerHash { get; set; }
 
+    public IQueryable<MistakeItemEntity> ActiveMistakes => MistakeItems.Where(item => item.WithdrawnAt == null);
     public DbSet<MistakeItemEntity> MistakeItems { get; set; } = null!;
     public DbSet<ProcessLogEntity> ProcessLogs { get; set; } = null!;
     public DbSet<ExtractionJobEntity> ExtractionJobs => Set<ExtractionJobEntity>();
@@ -83,12 +84,11 @@ public class MistakeDbContext : DbContext
             entity.Property(e => e.Id).ValueGeneratedNever();
 
             entity.HasIndex(e => e.StudentId);
-            entity.HasIndex(e => new { e.StudentId, e.Subject, e.Grade, e.ReviewStatus });
+            entity.HasIndex(e => new { e.StudentId, e.Subject, e.Grade });
             entity.HasIndex(e => new { e.StudentId, e.MaterialKind, e.MaterialId, e.MaterialQuestionId, e.SourceCaller })
                 .IsUnique().HasDatabaseName("mistake_material_idx");
             entity.HasIndex(e => e.SourceUploadId);
             entity.HasIndex(e => new { e.StudentId, e.SourceExamId }).HasDatabaseName("mistake_item_source_exam_idx");
-            entity.HasIndex(e => e.ReviewStatus);
             entity.HasIndex(e => e.CreatedAt);
 
             entity.Property(e => e.SourceRegions)

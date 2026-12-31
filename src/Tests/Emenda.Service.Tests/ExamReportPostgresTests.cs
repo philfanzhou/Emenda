@@ -122,8 +122,8 @@ public sealed class ExamReportPostgresTests
             INSERT INTO student_exam(student_id,id,pages,subject,admission_hash)
             VALUES('learner',{exam},ARRAY[{page}],2,'saved');
             INSERT INTO mistake_item(id,student_id,subject,grade,source_exam_id,source_upload_id,source_regions,
-                review_status,created_at,source_kind,content)
-            VALUES({item},'learner',2,7,{exam},'source','[]'::jsonb,1,now(),'legacy',
+                created_at,source_kind,content)
+            VALUES({item},'learner',2,7,{exam},'source','[]'::jsonb,now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb,'statement','Question','referenceAnswer','A'))
             """);
         var ct = CancellationToken.None;
@@ -131,11 +131,9 @@ public sealed class ExamReportPostgresTests
         var service = Service(db);
         await new ExamReportStore(db).SaveDraftAsync(teacher, new(0, Guid.NewGuid(), 1, "# Review", "Review"), ct);
         var first = await service.PreviewAsync(teacher, ct);
-        Assert.Empty(first.Sources.Corrections);
+        Assert.Single(first.Sources.Corrections);
         var input = new ExamPublicationService.Publish(1, null, first.Fingerprint, Guid.NewGuid());
-        Assert.Equal("report_review_incomplete", (await Assert.ThrowsAsync<ExtractionException>(() =>
-            service.PublishAsync(teacher, input, ct))).Code);
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET review_status=2 WHERE id={item}");
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET updated_at=now() WHERE id={item}");
         await Assert.ThrowsAsync<ExamReportStore.Conflict>(() => service.PublishAsync(teacher, input, ct));
         var second = await service.PreviewAsync(teacher, ct);
         await service.PublishAsync(teacher, input with { Fingerprint = second.Fingerprint }, ct);
@@ -162,7 +160,7 @@ public sealed class ExamReportPostgresTests
             INSERT INTO student_exam(student_id,id,pages,subject,score,score_token,admission_hash)
             VALUES('learner',{exam},ARRAY[{page}],2,58,{token},'saved')
             """);
-        Assert.Equal(55, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+        Assert.Equal(56, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
         Assert.True(await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM student_exam WHERE student_id='learner' AND id={exam}
                 AND pages[1]={page} AND score=58 AND score_token={token}) AS "Value"

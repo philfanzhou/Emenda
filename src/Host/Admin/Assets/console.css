@@ -143,7 +143,7 @@ button.destructive {background:#953c37;border-color:#953c37;color:white}
  body[data-registry="mistakes"] .registry td:nth-child(2)::before {content:"学生 · "}
  .registry td:nth-child(3){grid-area:1/2;justify-self:end}
  body[data-registry="jobs"] .registry td:nth-child(4){grid-area:2/2;font-size:12px;text-align:right;color:var(--muted)}
- body[data-registry="jobs"] .registry td:nth-child(4)::before{content:"错题 / 已确认　"}
+ body[data-registry="jobs"] .registry td:nth-child(4)::before{content:"错题数　"}
  .registry td:nth-last-child(2){grid-area:3/1;color:var(--muted);font-size:12px}
  .registry td.actions{grid-area:3/2;justify-self:end}.registry-foot{border-top:1px solid var(--line)}
  .student-picker .row {gap:6px}.student-picker input{flex:1;min-width:110px}

@@ -94,16 +94,16 @@ public sealed partial class AdminConsoleEndpointTests
         Assert.Equal(HttpStatusCode.Forbidden, (await agent.PostAsJsonAsync("/mcp", new { }, ct)).StatusCode);
         agent.DefaultRequestHeaders.Remove("Origin");
 
-        static MistakeItemEntity Item(string student, string caller, int status = 2) => new()
+        static MistakeItemEntity Item(string student, string caller, bool withdrawn = false) => new()
         {
-            StudentId = student, Subject = 2, Grade = 5, ReviewStatus = status, SourceCaller = caller,
+            StudentId = student, Subject = 2, Grade = 5, WithdrawnAt = withdrawn ? DateTimeOffset.UtcNow : null, SourceCaller = caller,
             SourceUploadId = $"extract:{Guid.NewGuid():N}",
             Content = """{"statement":"synthetic","referenceAnswer":"42","evidence":"private-evidence"}"""
         };
         var allowed = Item("student-a", CallerName);
         var pictures = new[] { ExtractionTestImages.Page(1).Content, ExtractionTestImages.Page(2).Content };
         var excluded = new[] { Item("student-b", CallerName), Item("student-a", "foreign"),
-            Item("student-a", CallerName, 1), Item("student-a", CallerName, 3) };
+            Item("student-a", CallerName, withdrawn: true) };
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<MistakeDbContext>();

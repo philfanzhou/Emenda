@@ -33,7 +33,7 @@ public sealed class RetiredSourceSchemaPostgresTests
         var result = await DatabaseInitializer.UpgradeToTargetAsync(db);
 
         Assert.Equal(18, result.FromVersion);
-        Assert.Equal(55, result.ToVersion);
+        Assert.Equal(56, result.ToVersion);
         Assert.Equal("retained cause", (await db.MistakeItems.AsNoTracking().SingleAsync()).RootCause);
         Assert.Equal(1, await Scalar<long>(database, "SELECT count(*) FROM process_log"));
         Assert.False(await Scalar<bool>(database, "SELECT to_regclass('public.mistake_analysis') IS NOT NULL"));
@@ -47,7 +47,7 @@ public sealed class RetiredSourceSchemaPostgresTests
             WHERE NOT t.tgisinternal AND c.relname IN ('mistake_item','mistake_practice','process_log','reanalyze_job')
             """));
         // Core tables stay writable once the managed-source guards are gone.
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET review_status=3, updated_at=now() WHERE id={itemId}");
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE mistake_item SET withdrawn_at=now(), updated_at=now() WHERE id={itemId}");
         Assert.False((await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded);
         Assert.False(db.Database.HasPendingModelChanges());
     }

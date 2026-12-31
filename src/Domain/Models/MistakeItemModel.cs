@@ -14,9 +14,6 @@ public class MistakeItemModel
     public Guid? MaterialQuestionId { get; set; }
     public string SourceUploadId { get; set; } = string.Empty;
     public List<SourceRegionModel> SourceRegions { get; set; } = new();
-    public int ReviewStatus { get; set; }
-    public string? ReviewerId { get; set; }
-    public DateTimeOffset? ReviewedAt { get; set; }
     public string? RootCause { get; set; }
     /// <summary>extraction or legacy; owned by the source pipelines, never written through the model.</summary>
     public string SourceKind { get; init; } = MistakeSourceKinds.Legacy;

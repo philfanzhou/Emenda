@@ -88,7 +88,6 @@ if (gatewayOnly)
     builder.Services.AddScoped<IExamHandler, ExamArchiveHandler>();
     builder.Services.AddScoped<IExamHandler, ExamRecordHandler>();
     builder.Services.AddScoped<IExamHandler, ExamCandidatesHandler>();
-    builder.Services.AddScoped<IExamHandler, ExamReviewHandler>();
     builder.Services.AddScoped<IExamHandler, ExamReportHandler>();
     builder.Services.AddScoped<IExamHandler, ExamExportHandler>();
     builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());

@@ -11,8 +11,6 @@ public sealed partial class ExtractionService
         EnsureValidPage(page, studentId);
         studentId = string.IsNullOrWhiteSpace(studentId) ? null : studentId;
         await using var db = Open();
-        // Publication clears reviewed_at when rejecting a non-incorrect projection.
-        // An actual reviewer rejection sets reviewed_at and still counts as a current mistake.
         var rows = await db.Database.SqlQuery<ExtractionJobSummary>($"""
             WITH jobs AS (
                 SELECT id, caller, student_id, created_at, status
@@ -23,14 +21,13 @@ public sealed partial class ExtractionService
             )
             SELECT j.id AS "Id", j.caller AS "Caller", j.student_id AS "StudentId",
                    j.created_at AS "CreatedAt", j.status AS "Status",
-                   counts.mistakes AS "MistakeCount", counts.confirmed AS "ConfirmedCount"
+                   counts.mistakes AS "MistakeCount"
             FROM jobs j
             CROSS JOIN LATERAL (
-                SELECT count(*)::int AS mistakes,
-                       (count(*) FILTER (WHERE m.review_status = {(int)ReviewStatus.Confirmed}))::int AS confirmed
+                SELECT count(*)::int AS mistakes
                 FROM mistake_item m
                 WHERE m.source_upload_id = 'extract:' || replace(j.id::text, '-', '')
-                  AND (m.review_status <> {(int)ReviewStatus.Rejected} OR m.reviewed_at IS NOT NULL)
+                  AND m.withdrawn_at IS NULL
                   AND EXISTS (
                       SELECT 1 FROM extraction_question q
                       WHERE q.job_id = j.id AND q.item_id = m.id AND q.active

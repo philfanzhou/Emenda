@@ -23,18 +23,15 @@ internal static class ExamCandidateLifecycle
             Guid.TryParse(Str(f.Fact["value"]?["targetId"]), out _)).ToArray();
         if (links.Length == 0) return [];
         var ids = links.Select(l => Guid.Parse(Str(l.Fact["value"]?["targetId"])!)).Distinct().ToArray();
-        var statuses = await db.MistakeItems.AsNoTracking().Where(item => item.StudentId == call.Student &&
+        var active = await db.ActiveMistakes.AsNoTracking().Where(item => item.StudentId == call.Student &&
                 item.Subject == call.Subject && item.SourceExamId == call.Exam && ids.Contains(item.Id))
-            .ToDictionaryAsync(item => item.Id, item => item.ReviewStatus, ct);
+            .Select(item => item.Id).ToHashSetAsync(ct);
         var changes = new List<Transition>();
         foreach (var (path, fact) in links)
         {
             var id = Guid.Parse(Str(fact["value"]?["targetId"])!);
-            var status = statuses.GetValueOrDefault(id, -1);
-            var confirmed = status == (int)ReviewStatus.Confirmed;
-            var kind = Str(fact["value"]?["kind"]);
-            if (kind == "candidate" && status == (int)ReviewStatus.PendingReview || kind == "mistake" && confirmed)
-                continue;
+            var confirmed = active.Contains(id);
+            if (Str(fact["value"]?["kind"]) == "mistake" && confirmed) continue;
             if (Str(fact.Parent?.Parent?["stableId"]) is { } position)
                 changes.Add(new(path, fact, position, confirmed));
         }

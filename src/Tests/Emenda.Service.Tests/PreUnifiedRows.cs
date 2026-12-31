@@ -26,7 +26,7 @@ internal static class PreUnifiedRows
                     reviewed_at, root_cause, analysis_snapshot, question_id, created_at, updated_at,
                     conversation_source, conversation_active, conversation_caller)
                 VALUES ({i.Id}, {i.StudentId}, {i.Subject}, {i.Grade}, {i.SourceUploadId}, {JsonSerializer.Serialize(i.SourceRegions, Json)}::jsonb,
-                    {i.ReviewStatus}, {i.ReviewerId}, {i.ReviewedAt}, {i.RootCause}, {analysis}::jsonb, {i.QuestionId},
+                    2, NULL, NULL, {i.RootCause}, {analysis}::jsonb, {i.QuestionId},
                     {i.CreatedAt}, {i.UpdatedAt}, {source}::jsonb, {active}, {caller})
                 """);
     }
@@ -40,7 +40,7 @@ internal static class PreUnifiedRows
                 reviewed_at, root_cause, analysis_snapshot, question_id, created_at, updated_at,
                 conversation_source, conversation_active, conversation_caller, source_caller)
             VALUES ({i.Id}, {i.StudentId}, {i.Subject}, {i.Grade}, {i.SourceUploadId}, {JsonSerializer.Serialize(i.SourceRegions, Json)}::jsonb,
-                {i.ReviewStatus}, {i.ReviewerId}, {i.ReviewedAt}, {i.RootCause}, {analysis}::jsonb, {i.QuestionId},
+                2, NULL, NULL, {i.RootCause}, {analysis}::jsonb, {i.QuestionId},
                 {i.CreatedAt}, {i.UpdatedAt}, {source}::jsonb, {active}, {caller}, {sourceCaller})
             """);
     }

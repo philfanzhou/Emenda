@@ -8,8 +8,6 @@ namespace Emenda.Database.Repositories;
 
 public class MistakeItemRepository : IMistakeItemRepository
 {
-    /// <summary>The learner view selects confirmed mistakes; it is never a stored review status.</summary>
-    private const int LearnerViewReviewStatus = 4;
 
     private readonly MistakeDbContext _dbContext;
 
@@ -20,7 +18,7 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     public async Task<MistakeItemModel?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == id, ct);
+        var entity = await _dbContext.ActiveMistakes.SingleOrDefaultAsync(item => item.Id == id, ct);
         if (entity == null) return null;
         var model = MapToModel(entity);
         if (entity.SourceExamId is Guid examId)
@@ -44,7 +42,7 @@ public class MistakeItemRepository : IMistakeItemRepository
                 || tracked.Entity.SourceCaller == _dbContext.CallerScope);
         var entity = reusable
             ? tracked!.Entity
-            : await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == model.Id, ct);
+            : await _dbContext.ActiveMistakes.SingleOrDefaultAsync(item => item.Id == model.Id, ct);
         if (entity == null) return false;
         await EnsureIdentityAsync(entity, model, ct);
 
@@ -53,9 +51,6 @@ public class MistakeItemRepository : IMistakeItemRepository
         entity.Grade = model.Grade;
         entity.SourceUploadId = model.SourceUploadId;
         entity.SourceRegions = MapSourceRegions(model.SourceRegions);
-        entity.ReviewStatus = model.ReviewStatus;
-        entity.ReviewerId = model.ReviewerId;
-        entity.ReviewedAt = model.ReviewedAt;
         entity.RootCause = model.RootCause;
         entity.QuestionId = model.QuestionId;
         entity.UpdatedAt = model.UpdatedAt;
@@ -92,7 +87,7 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await _dbContext.MistakeItems.SingleOrDefaultAsync(item => item.Id == id, ct);
+        var entity = await _dbContext.ActiveMistakes.SingleOrDefaultAsync(item => item.Id == id, ct);
         if (entity == null) return false;
 
         _dbContext.MistakeItems.Remove(entity);
@@ -102,7 +97,7 @@ public class MistakeItemRepository : IMistakeItemRepository
     public async Task<List<MistakeItemModel>> GetBySourceUploadIdAsync(string sourceUploadId)
     {
         // Order the rows in PostgreSQL instead of loading every full entity before sorting.
-        var rows = await ProjectRows(_dbContext.MistakeItems.AsNoTracking()
+        var rows = await ProjectRows(_dbContext.ActiveMistakes.AsNoTracking()
             .Where(m => m.SourceUploadId == sourceUploadId)
             .OrderBy(m => m.CreatedAt)).ToListAsync();
         return rows.Select(MapToModel).ToList();
@@ -110,9 +105,9 @@ public class MistakeItemRepository : IMistakeItemRepository
 
     public async Task<Dictionary<Guid, int>> CountMaterialsAsync(string studentId, string kind, Guid[] ids, CancellationToken ct)
     {
-        var counts = await _dbContext.MistakeItems.AsNoTracking()
+        var counts = await _dbContext.ActiveMistakes.AsNoTracking()
             .Where(m => m.StudentId == studentId && m.MaterialKind == kind && m.MaterialId.HasValue
-                && ids.Contains(m.MaterialId.Value) && m.ReviewStatus == (int)ReviewStatus.Confirmed)
+                && ids.Contains(m.MaterialId.Value))
             .GroupBy(m => m.MaterialId!.Value)
             .Select(group => new { Id = group.Key, Count = group.Count() })
             .ToDictionaryAsync(x => x.Id, x => x.Count, ct);
@@ -120,18 +115,15 @@ public class MistakeItemRepository : IMistakeItemRepository
     }
 
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
-        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null, string? materialKind = null, Guid? materialId = null)
+        string studentId, int subject, int grade, int page, int size, Guid? examId = null, string? materialKind = null, Guid? materialId = null)
     {
-        var query = _dbContext.MistakeItems.AsNoTracking().Where(m => m.StudentId == studentId);
+        var query = _dbContext.ActiveMistakes.AsNoTracking().Where(m => m.StudentId == studentId);
 
         if (examId.HasValue) query = query.Where(m => m.SourceExamId == examId);
         if (materialId.HasValue)
-            query = query.Where(m => m.MaterialKind == materialKind && m.MaterialId == materialId
-                && m.ReviewStatus == (int)ReviewStatus.Confirmed);
+            query = query.Where(m => m.MaterialKind == materialKind && m.MaterialId == materialId);
         if (subject > 0) query = query.Where(m => m.Subject == subject);
         if (grade > 0) query = query.Where(m => m.Grade == grade);
-        if (reviewStatus == LearnerViewReviewStatus) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed);
-        else if (reviewStatus > 0) query = query.Where(m => m.ReviewStatus == reviewStatus);
 
         var totalCount = await query.CountAsync();
         var offset = MistakeListPaging.Offset(page, size);
@@ -156,9 +148,6 @@ public class MistakeItemRepository : IMistakeItemRepository
         public Guid? MaterialQuestionId { get; set; }
         public string SourceUploadId { get; set; } = string.Empty;
         public List<SourceRegionEntry> SourceRegions { get; set; } = new();
-        public int ReviewStatus { get; set; }
-        public string? ReviewerId { get; set; }
-        public DateTimeOffset? ReviewedAt { get; set; }
         public string? RootCause { get; set; }
         public string SourceKind { get; set; } = MistakeSource.Legacy;
         public string? SourceCaller { get; init; }
@@ -181,9 +170,6 @@ public class MistakeItemRepository : IMistakeItemRepository
             MaterialQuestionId = entity.MaterialQuestionId,
             SourceUploadId = entity.SourceUploadId,
             SourceRegions = entity.SourceRegions,
-            ReviewStatus = entity.ReviewStatus,
-            ReviewerId = entity.ReviewerId,
-            ReviewedAt = entity.ReviewedAt,
             RootCause = entity.RootCause,
             SourceKind = entity.SourceKind,
             SourceCaller = entity.SourceCaller,
@@ -217,9 +203,6 @@ public class MistakeItemRepository : IMistakeItemRepository
                 }
                 : null
         }).ToList() ?? new(),
-        ReviewStatus = entity.ReviewStatus,
-        ReviewerId = entity.ReviewerId,
-        ReviewedAt = entity.ReviewedAt,
         RootCause = entity.RootCause,
         SourceKind = entity.SourceKind,
         SourceCaller = entity.SourceCaller,
@@ -255,9 +238,6 @@ public class MistakeItemRepository : IMistakeItemRepository
                     }
                     : null
             }).ToList() ?? new(),
-            ReviewStatus = entity.ReviewStatus,
-            ReviewerId = entity.ReviewerId,
-            ReviewedAt = entity.ReviewedAt,
             RootCause = entity.RootCause,
             SourceKind = entity.SourceKind,
             SourceCaller = entity.SourceCaller,

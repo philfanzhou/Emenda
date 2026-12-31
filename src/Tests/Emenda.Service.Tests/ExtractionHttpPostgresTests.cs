@@ -95,7 +95,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal("Rechecked answer", revised.Question.Question.Evidence);
         var reanalysis = await Data<ExtractionReanalysisView>(await admin.PostAsJsonAsync($"/admin/api/extractions/{job.Id}/reanalyze",
             new ExtractionReanalysisRequest(Guid.NewGuid(), revised.Version, "", [2])));
-        Assert.Equal(revised.Version + 1, reanalysis.Version);
+        Assert.Equal(revised.Version, reanalysis.Version);
         var history = await admin.GetAsync($"/admin/api/extractions/{job.Id}/versions/1");
         Assert.Equal(HttpStatusCode.Gone, history.StatusCode);
         Assert.Contains("version_retired", await history.Content.ReadAsStringAsync());
@@ -115,7 +115,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.DoesNotContain("uploadForm", html);
         Assert.DoesNotContain(ExtractionHostFixture.CallerKey, html);
         await using var db = database.CreateContext();
-        Assert.Equal((int)ReviewStatus.PendingReview, (await db.MistakeItems.SingleAsync()).ReviewStatus);
+        Assert.Null((await db.MistakeItems.SingleAsync()).WithdrawnAt);
     }
 
     [Fact]
@@ -362,16 +362,10 @@ public sealed class ExtractionHttpPostgresTests
         Assert.False(cancelled.GetProperty("reviewed").GetBoolean());
         Assert.Equal("Queued", cancelled.GetProperty("statusBeforeDeletion").GetString());
 
-        // Confirm one item and keep a second pending if the provider returned one.
-        var question = await db.ExtractionQuestions.SingleAsync(q => q.ItemId == item.Id);
-        var version = await db.ExtractionJobs.Where(j => j.Id == jobId).Select(j => j.Version).SingleAsync();
-        var review = await client.PostAsJsonAsync($"/api/intake/extractions/{jobId}/questions/{question.Id}/review",
-            new ExtractionReviewRequest(version, item.Id, 2, "reviewer", null));
-        review.EnsureSuccessStatusCode();
         var beforeDeletion = await db.ExtractionJobs.Where(j => j.Id == jobId).Select(j => j.Status).SingleAsync();
         await service.DeleteAsync(new("admin", "admin", true), jobId);
         async Task<JsonElement> List(Guid id) => await Data<JsonElement>(await client.GetAsync(
-            $"/api/mistakes?studentId={student}&subject=0&grade=0&reviewStatus=4&page=1&size=10&examId={id}"));
+            $"/api/mistakes?studentId={student}&subject=0&grade=0&page=1&size=10&examId={id}"));
         var filteredItems = await List(examId);
         Assert.Equal(1, filteredItems.GetProperty("pageMeta").GetProperty("totalCount").GetInt32());
         Assert.Equal(item.Id, Assert.Single(filteredItems.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
@@ -616,9 +610,6 @@ public sealed class ExtractionHttpPostgresTests
         var retained = mixed.Questions[0];
         using var owner = factory.CreateClient();
         owner.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
-        using var confirmed = await owner.PostAsJsonAsync($"/api/intake/extractions/{job.Id}/questions/{first.Id}/review",
-            new ExtractionReviewRequest(mixed.Version, retained.ItemId!.Value, (int)ReviewStatus.Confirmed, "test-teacher", null));
-        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         var imageBefore = await owner.GetByteArrayAsync($"/api/intake/extractions/{job.Id}/questions/{first.Id}/images/{mixed.Version}/0");
         Assert.Equal(HttpStatusCode.Unauthorized, (await agent.GetAsync(ops)).StatusCode);
         agent.DefaultRequestHeaders.Add("X-Emenda-Api-Key", key);
@@ -628,7 +619,6 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(new[] { other.Id, job.Id }, summaries.Items.Select(x => x.Id));
         Assert.Equal(1, summaries.Items[0].MistakeCount);
         Assert.Equal(2, summaries.Items[1].MistakeCount);
-        Assert.Equal(1, summaries.Items[1].ConfirmedCount);
         var session = await factory.SeedSessionAsync(admin);
         var route = $"/admin/api/extractions/{job.Id}";
         var adminItems = "/admin/api/mistakes";
@@ -640,15 +630,15 @@ public sealed class ExtractionHttpPostgresTests
         await factory.AddCsrfAsync(admin, session);
         var deletion = await Data<JsonElement>(await admin.DeleteAsync(route));
         Assert.Equal(job.Id, deletion.GetProperty("jobId").GetGuid());
-        Assert.Equal(1, deletion.GetProperty("deletedMistakes").GetInt32());
-        Assert.Equal(1, deletion.GetProperty("retainedConfirmed").GetInt32());
+        Assert.Equal(0, deletion.GetProperty("deletedMistakes").GetInt32());
+        Assert.Equal(2, deletion.GetProperty("retainedConfirmed").GetInt32());
         var retainedPath = $"/api/intake/extractions/retained/{retained.ItemId}/images/0";
         Assert.Equal(imageBefore, await owner.GetByteArrayAsync(retainedPath));
         Assert.Equal(HttpStatusCode.NotFound, (await agent.GetAsync(retainedPath)).StatusCode);
         var detail = await Data<JsonElement>(await owner.GetAsync($"/api/mistakes/{retained.ItemId}"));
         Assert.Equal(first.Statement, detail.GetProperty("content").GetProperty("statement").GetString());
         var filtered = await Data<JsonElement>(await admin.GetAsync(adminItems + "?studentId=student-a"));
-        Assert.Equal(retained.ItemId, Assert.Single(filtered.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Contains(filtered.GetProperty("items").EnumerateArray(), row => row.GetProperty("id").GetGuid() == retained.ItemId);
         Assert.Equal(imageBefore, await admin.GetByteArrayAsync(mistakeRoute + "/images/0"));
         Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync(mistakeRoute)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(mistakeRoute)).StatusCode);
@@ -705,7 +695,7 @@ public sealed class ExtractionHttpPostgresTests
         await using (var db = database.CreateContext())
         {
             db.MistakeItems.Add(new() { Id = legacyId, StudentId = "student-sizes", Subject = 2, Grade = 4, SourceUploadId = "legacy-upload",
-                QuestionId = "legacy", SourceRegions = [new() { SourceImagePath = legacyPath }], ReviewStatus = 2 });
+                QuestionId = "legacy", SourceRegions = [new() { SourceImagePath = legacyPath }], });
             await db.SaveChangesAsync();
         }
         using var legacy = await caller.GetAsync($"/api/mistakes/{legacyId}/images/0?size=medium");

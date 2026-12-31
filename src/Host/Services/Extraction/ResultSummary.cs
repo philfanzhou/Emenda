@@ -17,9 +17,9 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
             .OrderBy(g => g.Key.Subject).ThenBy(g => g.Key.Grade ?? int.MaxValue)
             .Select(group =>
             {
-                // Every collected question is one mistake to review: unknown ones and correct ones collected on request
-                // are listed, but only incorrect judgments are counted as incorrect.
-                var mistakes = group.Where(q => !q.ItemDeleted && Rules.Collected(q.Question)).Select(q =>
+                // Existing admissions include legacy items retained after an uncertain model judgment.
+                var active = group.Where(q => q.ItemId.HasValue && !q.ItemDeleted && !q.Question.Dismissed).ToArray();
+                var mistakes = active.Select(q =>
                     new ResultMistake(q.Question.Id, q.ItemId, q.ItemDeleted,
                         q.Question.Statement, q.Question.StudentAnswer, q.Question.ReferenceAnswer,
                         q.Question.Explanation, q.Question.Evidence,
@@ -31,7 +31,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
                     .ToArray();
                 return new ResultGroup(new ResultCounts(group.Key.Subject,
                     Subjects[group.Key.Subject - 1], group.Key.Grade, group.Count(),
-                    group.Count(q => !q.Question.Dismissed && !q.ItemDeleted && q.Question.Outcome == "incorrect"), mistakes.Length), mistakes);
+                    active.Count(q => q.Question.Outcome == "incorrect"), mistakes.Length), mistakes);
             }).ToArray();
         return new(job.Id, job.Status, job.Version, job.ErrorCode, groups);
     }

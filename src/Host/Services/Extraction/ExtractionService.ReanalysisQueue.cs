@@ -91,7 +91,7 @@ public sealed partial class ExtractionService
         if (work.Adjustment is { } target)
         {
             var snapshot = await CurrentSnapshotAsync(db, job, ct);
-            await RequirePendingAsync(db, job, snapshot, work.QuestionId!.Value, target.ItemId, ct);
+            await RequireActiveItemAsync(db, job, snapshot, work.QuestionId!.Value, target.ItemId, ct);
         }
         var now = await NowAsync(db, ct);
         // Give execution its own stable revision key. Recovery can replay a committed revision without running inference again.

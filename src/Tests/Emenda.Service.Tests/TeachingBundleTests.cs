@@ -23,7 +23,7 @@ public sealed class TeachingBundleTests
     {
         var catalog = new ExamTeaching();
         Assert.Equal(ExamTeaching.Version, catalog.InstalledVersion);
-        Assert.Equal(6, ExamTeaching.Releases.DistinctBy(p => p.Name).Count());
+        Assert.Equal(5, ExamTeaching.Releases.DistinctBy(p => p.Name).Count());
         foreach (var release in ExamTeaching.Releases)
         {
             var root = Path.Combine(AppContext.BaseDirectory, "Mcp", "Skills", release.Name);

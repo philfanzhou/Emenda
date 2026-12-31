@@ -35,12 +35,12 @@ internal sealed class ExamCandidatesHandler(MistakeDbContext db, ExtractionServi
                 call.Student, call.Exam, call.Subject, call.Request, request, ct);
             if (association is null) return outcome;
             var state = await association.LinkAsync(db, call, outcome, ct);
-            return new { outcome.Version, outcome.Submitted, outcome.Pending,
+            return new { outcome.Version, outcome.Submitted, outcome.Collected,
                 recordAssociation = new { state } };
         }
         var cursor = payload.Read<Query>().Cursor;
         var query = db.LearningItems(call.Student).Where(m => m.StudentId == call.Student &&
-            m.Subject == call.Subject && m.SourceExamId == call.Exam && m.ReviewStatus == (int)ReviewStatus.Confirmed);
+            m.Subject == call.Subject && m.SourceExamId == call.Exam);
         if (cursor is Guid last)
         {
             if (!await query.AnyAsync(i => i.Id == last, ct)) throw new ExtractionException("invalid_cursor");

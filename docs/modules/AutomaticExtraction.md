@@ -1,6 +1,6 @@
 # 自动提取与判错
 
-该能力对应需求确认稿 V2：独立上传一张或多张照片，经 StructaDoc 版面分析、AI Tutor 多图组题与判错后，只有具有学生实际作答及错误证据的题目创建待审核错题。结果为 `correct`、`incorrect` 或 `unknown`。模型答案是参考解答，不是已确认的错因；不自动填写 `RootCause`。
+Extraction classifies answers as `correct`, `incorrect` or `unknown`. It collects incorrect answers and explicit requests immediately. Model explanations do not set `RootCause`.
 
 ## 默认规则
 
@@ -9,11 +9,11 @@
 - 缺实际作答、读不清、材料不足或无法判断时，不自动创建错题。
 - 原图不修改；所有框使用 EXIF 转正后的显示帧 `[0,1]` 坐标。题图从原图裁出，不通过生成式模型重绘；超出 8192 像素/1600 万像素时整体等比缩小（见下文“One picture per question”）。
 - 撤回时保存该版本的识别结果、区域和题图（旧记录为有序裁图），管理端可在任务详情的“撤回记录”中查看。其余版本沿用现有回收规则；原图及接受的补图长期保留。保留删除墓碑，重放不得重新建题。
-- 纠偏修改当前内容版本；日志只留必要审核/错因元数据，不保存旧几何或图片地址。内容变化后的错误题重新待审核，学生撤回后，从学生端移除该错题。确认或撤回后若已无待审核题，上传任务转为 Archived；退回和分析完成均不触发归档。错题图片通过 `/api/mistakes/{id}/images/{index}` 读取。
+- Corrections publish a new version. Withdrawal hides the item. Active pictures remain accessible via `/api/mistakes/{id}/images/{index}`.
 
 ### 逐页上传
 
-门户可以先向 Studia 逐张保存照片，再向签名的 `POST /api/intake/extractions/images?start=manual` 提交 JSON 页序清单 `{"pages":["<imageId>"]}`。Emenda 使用自己的 Studia 服务凭据读取当前学生的页描述并建立任务持有关系。相同有序内容沿用既有任务；待分析、手动启动、核对和确认操作与原流程一致。门户先发布支持清单的 Studia 和 Emenda 服务，再切换客户端。
+门户可以先向 Studia 逐张保存照片，再向签名的 `POST /api/intake/extractions/images?start=manual` 提交 JSON 页序清单 `{"pages":["<imageId>"]}`。Emenda 使用自己的 Studia 服务凭据读取当前学生的页描述并建立任务持有关系。相同有序内容沿用既有任务；待分析和手动启动操作与原流程一致。门户先发布支持清单的 Studia 和 Emenda 服务，再切换客户端。
 
 考试档案最多 60 页，超过 30 页时识别服务分批处理。相邻批次共享边界页，按题目最早引用的页面归入一批。每次模型调用最多 30 页。
 
@@ -23,11 +23,11 @@
 
 - `question.id` 是提取任务中的稳定 UUID，`itemId` 关联生成的错题。
 - `question.regions` 数组是阅读顺序的唯一来源，支持先背面再正面，不被照片上传顺序覆盖。每道题只保存一张题图（`primaryImage`）：按此顺序从原图裁出各区域并自上而下拼接，不再为每个区域单独存图，新结果的 `images` 为 `[]`。页面显示“第 1、2 部分”，区域与图片 API 的 `index` 仍从 0 开始；原图、区域坐标和内容摘要均保留。
-- 待审核错题可用单题提示调整内容和裁图；漏题或跨页归属问题可对整次上传补充提示。版本历史记录操作者、时间和原因。
+- 已收录错题可用单题提示调整内容和裁图；漏题或跨页归属问题可对整次上传补充提示。版本历史记录操作者、时间和原因。
 
 提取结果逐题记录内容 `grade`（1–12）；缺失表示未知。错题记录使用题目年级，未知用 `0`，不会用上传时的学生年级代替。单题 AI 调整保留已有题目的年级。
 
-Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 English, 4 Physics, 5 Chemistry, 6 Biology, 7 History, 8 Geography, 9 Politics. Grouped responses pair those IDs with the corresponding Chinese names, including 历史/地理/政治 for 7/8/9. The AI provider must emit the same IDs; Emenda persists them without renumbering. A label or classifier correction does not automatically rewrite old task snapshots, confirmed mistakes or reviews. Historical classification corrections require inspecting their source content first.
+Subject IDs retain the Portal/Student taxonomy: 1 Chinese, 2 Mathematics, 3 English, 4 Physics, 5 Chemistry, 6 Biology, 7 History, 8 Geography, 9 Politics. Grouped responses pair those IDs with the corresponding Chinese names, including 历史/地理/政治 for 7/8/9. The AI provider must emit the same IDs; Emenda persists them without renumbering. A label or classifier correction does not automatically rewrite old task snapshots, collected mistakes. Historical classification corrections require inspecting their source content first.
 
 ## 启用
 
@@ -54,7 +54,7 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 - Admission validates and stores the uploaded bytes and returns a queued job. Before the first layout call, the worker checks the stored pages in EXIF display orientation with local Tesseract OSD. Uploads can finish while both orientation slots are occupied. A correction of 90°, 180° or 270° requires a confidence score of at least 8. Upright or uncertain pages keep their original bytes. A confident correction produces the full-resolution stored original and its display variants. Emenda preserves the color profile and prefers PNG. If PNG exceeds 15 MiB it tries JPEG at decreasing quality without resizing. Emenda verifies the corrected object, refreshes its display variants and switches the source under its stable ID. It retires the superseded Emenda-owned original and its variants, including their S3 versions, before sending pages to StructaDoc.
 - Emenda sends the canonical image to StructaDoc for layout and then sends the verified pages and regions to AI Tutor. Full-image links, thumbnails and question crops all use the same orientation. The background detector tolerates missing OSD, insufficient text and detector timeouts.
 - Supplement uploads return their normal acceptance receipt after storage. Their own durable background step checks new pages before further AI analysis. Queued jobs from earlier releases also use the pre-layout check. Completed jobs can be repaired individually with the [maintenance command](../development/Deployment.md#repair-a-stored-worksheet). The repair keeps question and item identities, decisions and reviews, transforms existing regions, and regenerates their retained crops.
-- A teacher's whole-upload reanalysis and pending-question adjustment recheck the current stored images selected for inference, including previously checked or corrected pages during automatic orientation. A correction publishes a geometry-only revision, preserving review decisions and transforming existing crops. The worker then obtains fresh StructaDoc regions for each inference page before calling AI Tutor. StructaDoc's `orientation` describes how EXIF maps stored pixels to display coordinates. It does not identify sideways or upside-down text.
+- A teacher's whole-upload reanalysis and single-question adjustment recheck the current stored images selected for inference, including previously checked or corrected pages during automatic orientation. A correction publishes a geometry-only revision, preserving review decisions and transforming existing crops. The worker then obtains fresh StructaDoc regions for each inference page before calling AI Tutor. StructaDoc's `orientation` describes how EXIF maps stored pixels to display coordinates. It does not identify sideways or upside-down text.
 - Emenda sends the verified page bytes in worksheet order for initial analysis, retry, adjustment and revision. AI Tutor prepares model images and keeps normalized regions aligned after orientation and resizing. The response limit is 2 MiB, with up to 32 regions per group. A partial model answer cannot publish a partial worksheet. See the [provider contract](../../integrations/ai-tutor/README.md).
 
 ## 接口
@@ -73,30 +73,30 @@ Emenda 已发布的 `v0.1.1-rc.5` 仍限 9 页。首个兼容版本应同时包�
 | GET | `/{id}/sources/{sourceId}` | 校验摘要后读取精确原图 |
 | GET | `/{id}/versions/{version}` | 只读历史快照 |
 | GET | `/{id}/questions/{questionId}/images/{version}/{index}` | 零基 index：先是旧记录的各区域裁图，`images.length` 处为题图（新结果即 0） |
-| GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的确认题 PNG；仍由业务后端核验学生权限 |
-| POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条待审核错题 |
-| POST | `/{id}/questions/{questionId}/adjustment-requests` | Queue an instruction for one pending question, keeping all questions in that upload locked for review and corrections until the worker finishes. |
+| GET | `/retained/{itemId}/images/{index}` | 删除任务后，由原调用方按错题 ID 与零基序号读取保留的收录题 PNG；仍由业务后端核验学生权限 |
+| POST | `/{id}/questions/{questionId}/adjust` | 提交提示，重新分析一条已收录错题 |
+| POST | `/{id}/questions/{questionId}/adjustment-requests` | Queue an instruction for one active question, keeping all questions in that upload locked for review and corrections until the worker finishes. |
 | POST | `/{id}/reanalysis-requests` | Queue a completed upload with a required instruction. HTTP 202 acknowledges durable admission. The same upload exposes the latest reanalysis status. |
 | POST | `/{id}/reanalyze` | 从原图重新分析整卷，可选填本次提示 |
 
 管理员在 `/admin` 管理所有试卷任务。摘要查询为 `GET /admin/api/extractions/summary?page=1`；删除为 `DELETE /admin/api/extractions/{id}`（会话和 CSRF），回执为 `GET /admin/api/extractions/{id}/deletion`。获授 `canOperateExtractions` 的机器调用方使用相同语义的 `/api/ops/extractions`：例如用 `X-Emenda-Api-Key` 请求 `GET /api/ops/extractions?page=1`，再对目标执行 `DELETE /api/ops/extractions/{id}`。撤销权限后旧密钥的后续请求返回 403。
 
-提取后台服务启动时直接处理队列中的任务。列表中仍保留的已完成审核或识别出零道错题的上传任务，由管理员在 `/admin` 查看并按需手动删除。
+提取后台服务启动时直接处理队列中的任务。列表中仍保留的识别出零道错题的上传任务，由管理员在 `/admin` 查看并按需手动删除。
 
-任务从列表消失代表数据库清理已提交，不代表文件都已清除。回执区分 `Pending`、`Failed` 与 `Completed`，并返回删除及保留错题数。请求中断后先查询 `GET .../{id}/deletion`；重复 DELETE 不会再次删除错题，可请求继续清理。保留的已确认错题继续按原 ID 读取分析和裁图。门户在任务删除后可按原顺序重新上传同一组图片，生成新的任务 ID 并重新分析。新任务存在时，重复提交返回该任务。显式传入 `sourceKey` 的调用方应换用新键重新建单，重放已删除任务的原键和原图返回 `410 job_deleted`，原键更换内容或年级返回 `409 source_conflict`。升级前仅存图片内容摘要的历史删除回执无法区分仅年级变化，仍返回 `410 job_deleted`。
+任务从列表消失代表数据库清理已提交，不代表文件都已清除。回执区分 `Pending`、`Failed` 与 `Completed`，并返回删除及保留错题数。请求中断后先查询 `GET .../{id}/deletion`；重复 DELETE 不会再次删除错题，可请求继续清理。保留的已收录错题继续按原 ID 读取分析和裁图。门户在任务删除后可按原顺序重新上传同一组图片，生成新的任务 ID 并重新分析。新任务存在时，重复提交返回该任务。显式传入 `sourceKey` 的调用方应换用新键重新建单，重放已删除任务的原键和原图返回 `410 job_deleted`，原键更换内容或年级返回 `409 source_conflict`。升级前仅存图片内容摘要的历史删除回执无法区分仅年级变化，仍返回 `410 job_deleted`。
 
 通用错题详情、列表及日志同样按原调用方隔离；归档后仍禁止通过通用更新修改学生、来源、提取题目绑定与裁图。删除事务在清除任务清单前，把保留文件的精确路径、媒体类型、长度和 SHA-256 写入错题分析 JSON 的内部 `retainedFiles` 成员，公开分析 DTO 不暴露该成员。旧版裁图路径继续按原完整摘要读取。已经由 rc.12 删除的任务没有这份文件清单：裁图按文件名中的完整或历史 16 位摘要校验，补图只能保证精确授权引用，无法补回已经丢失的原始摘要。
 
 
-删除及回执读取在任务存储锁内盘点该任务的精确对象键，补登升级前中断写入留下的裁图；仅校验通过的本任务路径进入既有回收队列，不执行前缀删除。盘点失败不会返回清理完成；引用复查仍保护确认题引用的图片。已有 rc.12 回执在读取或重复删除时补盘点，不对全部历史回执持续扫桶。
+删除及回执读取在任务存储锁内盘点该任务的精确对象键，补登升级前中断写入留下的裁图；仅校验通过的本任务路径进入既有回收队列，不执行前缀删除。盘点失败不会返回清理完成；引用复查仍保护收录题引用的图片。已有 rc.12 回执在读取或重复删除时补盘点，不对全部历史回执持续扫桶。
 
 历史对象盘点与清理使用 `AWSSDK.S3 4.0.102.1` 的版本分页接口，同时处理版本标记和删除标记；避免 MinIO 7.0.0 枚举器漏页。其余对象操作仍用原 MinIO 适配器。沿用现有 endpoint、密钥与 path-style 配置，并查询桶实际 region 后签名；不新增部署配置。枚举失败或分页不完整不返回成功，删除仍逐精确键、逐版本进行。
 
-业务后端按任务实际关联的 `studentId` 和目标题学科校验权限。单题提示请求包含 `requestKey`、`expectedVersion`、`itemId` 和 `instruction`。确认审核时使用返回的新版本。
+业务后端按任务实际关联的 `studentId` 和目标题学科校验权限。单题提示请求包含 `requestKey`、`expectedVersion`、`itemId` 和 `instruction`。
 
 schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回收任务，清除旧快照、日志几何与成功检查点，回收失败退避重试；S3 删除全部内容版本以释放图片字节。对象锁和数据库触发器保护共享练习/条目引用，已回收对象不能被重新引用。后台回收跳过标记为 `legacy=true` 的存量对象；数据库几何退役本身不可逆，部署前仍须针对盘点清单确认。见 [纠偏与补图契约](../Integration/extraction-corrections-v2.md) 和 [存量盘点](../operations/extraction-crop-inventory.md)。
 
-在「上传任务」按学生查询，打开任务详情后可对照原图、裁图和版本回执核对结果。任务完成后，在管理页直接点击「重新分析」会以空提示提交到 `POST /{id}/reanalysis-requests`。对于待审核错题，在「修改这道题」中输入说明并提交到 `POST /{id}/questions/{questionId}/adjustment-requests`。页面显示后台处理状态，完成后读取结果。
+在「上传任务」按学生查询，打开任务详情后可对照原图、裁图和版本回执核对结果。任务完成后，在管理页直接点击「重新分析」会以空提示提交到 `POST /{id}/reanalysis-requests`。对于已收录错题，在「修改这道题」中输入说明并提交到 `POST /{id}/questions/{questionId}/adjustment-requests`。页面显示后台处理状态，完成后读取结果。
 
 采纳建议时仅提交 `requestKey` 和 `expectedVersion`，服务端发布已存储的 AI 候选结果。
 
@@ -106,7 +106,7 @@ schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回�
 
 ## 缩略图
 
-列表和缩略图条用 `thumbnail`（200 px），详情和纠偏参照用 `small`（400 px）。点击放大时使用 `medium`（800 px），在全屏预览中选择“查看原图”时读取原图。原图、裁图和保留裁图的读取接口都接受 `size`。缩略图在写入原图、补图、裁图时登记到 `image_variant_task`，由后台补齐，缺失时读取兜底生成，并随父对象一起回收；删除任务时已确认错题的裁图连同缩略图保留。schema v23 升级会把现有任务和错题的图片全部登记，自动补齐历史数据。详见 [显示尺寸](../Integration/ImageVariants.md)。
+列表和缩略图条用 `thumbnail`（200 px），详情和纠偏参照用 `small`（400 px）。点击放大时使用 `medium`（800 px），在全屏预览中选择“查看原图”时读取原图。原图、裁图和保留裁图的读取接口都接受 `size`。缩略图在写入原图、补图、裁图时登记到 `image_variant_task`，由后台补齐，缺失时读取兜底生成，并随父对象一起回收；删除任务时已收录错题的裁图连同缩略图保留。schema v23 升级会把现有任务和错题的图片全部登记，自动补齐历史数据。详见 [显示尺寸](../Integration/ImageVariants.md)。
 
 ## 持久化与恢复
 
@@ -114,7 +114,7 @@ schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回�
 
 先持久绑定上传载荷，再写入并回读校验原图；存储失败可以用原 sourceKey 和原字节重新提交。后台以数据库时钟、租约、心跳、owner 和 fence 领取任务；进程中断后过期任务可重新领取，迟到 worker 不能发布。已接受布局与模型结果保存为检查点，裁剪或入库失败后重试不重新调用已经接受的模型。上游响应丢失仍可能重复推理，不承诺跨服务 exactly-once。
 
-最终错题、过程日志、题目映射、版本和任务状态在一个 PostgreSQL 事务提交。对象写入前持久登记；未发布对象由回收任务重试清理，正常重试可重建同一内容键。AI 调整和建议采纳使用 expectedVersion、requestKey 和短事务发布。共享区域按几何与内容摘要复用；补图与审核使用同一版本锁。
+最终错题、过程日志、题目映射、版本和任务状态在一个 PostgreSQL 事务提交。对象写入前持久登记；未发布对象由回收任务重试清理，正常重试可重建同一内容键。AI 调整和建议采纳使用 expectedVersion、requestKey 和短事务发布。共享区域按几何与内容摘要复用；补图与纠错使用同一版本锁。
 
 ## 验证边界
 
@@ -136,21 +136,19 @@ schema v20 实现 #21：仅当前错题产正式图，持久登记上传和回�
 - 浏览器使用真实 Kestrel、独占 PostgreSQL 和合成管理员会话：两张合成原图归属一个题目，完成题号去空白保存、正反面片段重排、拆分再合并、历史 v1 题号和两幅裁图读取。UUID 不变；合并/拆分判定重置为未知。HTML 形式题号按文字显示，清空题号显示未知；375px 布局 `scrollWidth=375`，截图已检查，未发现横向溢出。
 - 浏览器的模型、版面分析和文件存储使用现有受控测试适配器；未调用真实 AI Tutor / StructaDoc / S3，也未走真实 SignaCore 登录。本次未升级服务器上已部署的 `emenda-biztest`，未提交或推送代码。
 
-### Pre-merge isolation and version-bound review
+### Caller isolation and direct admission
 
 Extraction upload ownership uses disjoint persisted namespaces: administrator uploads and named service callers cannot collide, even when a configured caller is named `admin` or includes a namespace delimiter. Source-key replay is scoped to this typed owner. This is the initial, unreleased extraction representation; no ambiguous legacy-owner alias is accepted.
 
 Originals and retained crops are read only through the authenticated extraction byte endpoints. The legacy `/api/mistakes/presigned-url` endpoint refuses extraction paths and normalized aliases, including derived thumbnails, before requesting an OSS signature. Existing non-extraction image signing remains unchanged.
 
-`POST /api/intake/extractions/{id}/questions/{questionId}/review` accepts `expectedVersion`, `itemId`, `reviewStatus`, `reviewerId` and optional `returnReason`. Review preserves the stored root cause. A single-question adjustment updates the recognized content and preserves any separately recorded cause as well. Older callers may still send a cause, which the service ignores. The trusted BFF supplies the authenticated reviewer (maximum 36 characters, matching the existing schema) and inspected positive version; administrators use their session actor. A shared job advisory lock and the domain database transaction bind the version check, question/item membership and review mutation to one revision. Stale versions return `409 version_conflict`; only pending items may transition once to confirmed or rejected. Rejection reasons are retained in that transaction's review log. The route is also available under the existing admin session/CSRF boundary and returns the complete existing review response DTO. The legacy per-item lifecycle review route (`POST /api/mistakes/{id}/review`) was removed in mistake-http-v12, so this conditional route is the only review entry.
+[Direct admission](../database/DirectMistakes.md) makes eligible questions available on publication. Use version-bound adjustments for corrections. A withdrawn item remains bound to its source.
 
 Multipart parsing permits three required text fields plus 30 ordered image parts. A 31st image is rejected before a job is created.
 
-Pre-merge validation: all 60 focused extraction/client/HTTP tests passed against an owned disposable PostgreSQL 15 instance, with no skips or compiler warnings. Coverage includes arbitrary caller-name collisions, foreign/admin originals and crops, denied legacy signatures and aliases, valid eight/nine-image upload admission, rejected ten-image requests, stale-version review and legacy-route bypass refusal, terminal-state conflicts, reviewer schema limits, persisted rejection reasons and the complete response consumed by the Portal client. The instance was stopped and its data removed. No production database or service was changed.
-
 ## One picture per question
 
-Each new collected question stores exactly one PNG picture (`primaryImage`) and its normal display-size variants. Emenda cuts the ordered regions from the verified originals in memory and stacks them top to bottom on white, 16 px apart, which works across pages without a layout from AI Tutor; an optional `composition` (rows of zero-based region indices) can place regions side by side. A single region is stored as its crop. No object is written per region: `images` is `[]` for new results, and the source ids and normalized boxes stay in `question.regions` while the task exists, so the picture can be redrawn from the originals. The pending task, the pending mistake (`sourceRegions` holds the one picture) and the confirmed mistake show the same object; confirmation, archive and retained-item cleanup keep it, and a task deletion retains it for confirmed items.
+Each new collected question stores exactly one PNG picture (`primaryImage`) and its normal display-size variants. Emenda cuts the ordered regions from the verified originals in memory and stacks them top to bottom on white, 16 px apart, which works across pages without a layout from AI Tutor; an optional `composition` (rows of zero-based region indices) can place regions side by side. A single region is stored as its crop. No object is written per region: `images` is `[]` for new results, and the source ids and normalized boxes stay in `question.regions` while the task exists, so the picture can be redrawn from the originals. The job and the collected item share this picture. Deleting the task retains the picture for active items.
 
 A revision that changes a question's boxes, their order or the layout draws a new picture; a question whose boxes, layout and original bytes are unchanged keeps its picture. Correcting a page's orientation redraws the pictures cut from that page. A picture that exceeds the image bounds (8192 px per side, 16 MP) is scaled down uniformly to fit. Below half of the original resolution (`MinPictureScale`) it may not be legible: it is still published as the one picture with its mistake, and the question carries `imageWarning: "question_image_reduced"`, which the admin page shows with a prompt to recrop the boxes or re-upload clearer pages; Emenda never falls back to a gallery. A recrop that fits draws a legible picture on the same mistake. Planning uses the recorded page sizes, so nothing is decoded before the layout is known; each original is decoded once and its parts are cut straight out and reduced to their final size, so memory stays within one decoded original plus one full-resolution part, whatever the page count. A layout that cannot be drawn at all (not reachable within the upload bounds) is refused as `crop_too_large` (413), as before. If an original decodes to a size other than its recorded page size, the picture is planned again from the decoded size: it is never stretched, and the worksheet still publishes. Parts stay at least 2 px apart however far a picture is reduced. Orientation correction redraws the pictures cut from a turned page the same way; an older item's per-region bounding boxes are not carried into the redrawn picture.
 
@@ -163,7 +161,7 @@ Schema 41 introduces `student_worksheet`. The [v25 contract](../Integration/emen
 1. PUT each page to `worksheet-pages`. PUT `{"pages":[...]}` to `worksheets/{id}` with 1–30 ordered receipts and a fresh UUID. Repeating the manifest returns the same group. Changing it returns 409. Neither saving nor reading admits an extraction.
 2. GET `worksheets?page=1` for up to 20 recent groups and `hasMore`. GET `worksheets/{id}` or its one-based `pages/{position}` with the existing optional display size. The page registry and relocation worker preserve access before and after copying to private archive storage.
 3. GET `worksheets/{id}/analysis` for optional counts and a reviewable job ID. A trusted caller can POST on that path to bind a task in `AwaitingStart`. Replays return the existing live job. Starting it is a separate trusted request. The family upload flow never calls either operation.
-4. Published counts survive job removal. Only a successful active job exposes a review link. Confirmation, withdrawal and cleanup preserve the saved group. See [deployment and recovery](../development/Deployment.md#worksheet-recovery).
+4. Published counts survive job removal. Only a successful active job exposes an analysis link. Correction, withdrawal and cleanup preserve the saved group. See [deployment and recovery](../development/Deployment.md#worksheet-recovery).
 
 ### Exact duplicates in worksheets and exams
 
@@ -191,6 +189,6 @@ Exam admission uses a distinct key per student and exam. Repeating admission res
 
 ### Delegated exam candidate submission
 
-The [exam submission adapter](../Integration/ExamAnalysisProvider.md#mistake-submissions-and-confirmed-reads) calls the existing composition and revision publisher under the operation receipt transaction. It serializes exam, job, storage and admission changes. The first job binds ordered originals to the archive in the same transaction as its first revision. Later additions preserve earlier questions and decisions. A busy lock returns a conflict.
+The [exam submission adapter](../Integration/ExamAnalysisProvider.md#mistake-submissions-and-active-reads) calls the existing composition and revision publisher under the operation receipt transaction. It serializes exam, job, storage and admission changes. The first job binds ordered originals to the archive in the same transaction as its first revision. Later additions preserve earlier questions and decisions. A busy lock returns a conflict.
 
 Before the first transaction commits, an independent cleanup receipt tracks each derived object under a staging key derived from its job ID. The job storage lock prevents reclamation during publication. A rollback leaves no job or items. Cleanup only reclaims matching pending staging paths after checking retained references and validating the generated path. Ordinary orphan paths remain outside this exception. Run `ExamCandidatesPostgresTests` on an isolated database to exercise rollback, cleanup, retry, cross-page composition, confirmation and scoped reads.

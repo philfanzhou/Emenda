@@ -101,7 +101,7 @@ public sealed class MistakeMaterializerParityPostgresTests
         var item = new MistakeItemEntity
         {
             Id = source.Id, StudentId = source.StudentId, Subject = source.Subject, Grade = source.Grade, SourceUploadId = source.SourceUploadId,
-            ReviewStatus = source.ReviewStatus,
+            WithdrawnAt = source.WithdrawnAt,
             SourceDetail = System.Text.Json.JsonSerializer.Serialize(new { questionId = source.QuestionId }),
             SourceRegions = source.SourceRegions.Select(r => new SourceRegionEntry
             {
@@ -118,7 +118,7 @@ public sealed class MistakeMaterializerParityPostgresTests
     {
         var item = new MistakeItemEntity
         {
-            Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source, ReviewStatus = 1,
+            Id = Guid.NewGuid(), StudentId = "s", Subject = 2, Grade = 4, SourceUploadId = source,
             SourceRegions = paths.Select(p => new SourceRegionEntry { SourceImagePath = p }).ToList(),
             CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
         };

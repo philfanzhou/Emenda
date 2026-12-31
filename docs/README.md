@@ -35,14 +35,15 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Local build/test workflow and pull-request expectations |
 | [Deployment](./development/Deployment.md) | Container deployment, required configuration, health checks and API examples |
 | [Automation and releases](./development/Automation.md) | CI/CodeQL/Dependabot workflows, GHCR image tags and the release process |
-| [Lifecycle contract](./Integration/mistake-http-v15.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
+| [Direct admission](./database/DirectMistakes.md) | Schema 56 upgrade, item visibility and rollback |
+| [Lifecycle contract](./Integration/mistake-http-v16.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
 | [Private paper record revision storage, reads, writes and sizing](./database/paper-record-revision.md) | Scoped JSONB snapshots, indexes, migration, retention, rollback, immutable revision reads, compare-and-save writes, receipts, staging and measurement for formatVersion 1 private exam records |
 | [Extraction image reconciliation](./operations/extraction-image-reconciliation.md) | Daily audit, conditional cleanup and recovery |
 | [Display sizes](./Integration/ImageVariants.md) | Image kinds, thumbnail sizes, generation, automatic backfill and cleanup with task deletion |
 | [Standalone verification](./development/StandaloneVerification.md) | Task-owned PostgreSQL/S3 acceptance entry point (still targets the removed `/api/intake/uploads`; needs porting to extraction) |
 | [Local acceptance record](./development/StandaloneVerificationResult.md) | Observed checks, runtime versions, tested binary hashes and unverified boundaries |
 | [Automatic extraction](./modules/AutomaticExtraction.md) | Multi-image grouping, AI judgment, asynchronous intake, admin correction and retained history |
-| [Extraction HTTP contract](./Integration/emenda-extraction-v27.json) | Asynchronous intake with optional manual start, one stored picture per question, caller-scoped revisions, and administrative review |
+| [Extraction HTTP contract](./Integration/emenda-extraction-v28.json) | Asynchronous intake with optional manual start, one stored picture per question, caller-scoped revisions, and direct collection |
 | [Paired AI Tutor source](../integrations/ai-tutor/README.md) | Exact upstream baseline and complete shared-provider implementation patch |
 
 ## Inherited service documentation
@@ -64,7 +65,7 @@ The domain terminology inherited from the platform is in [CONTEXT.md](../CONTEXT
 
 ## Homework re-practice sources
 
-POST /api/repractice/sources requires the existing product caller key and the caller's verified student and subject scope. Supply studentId, subjects, optional examId and after (last UUID). Read items until after is null. The independent HomeworkRepracticeSourcesV1 projection keeps the pinned v15 mistake contract unchanged. Each page returns at most 200 confirmed records with original identity, collection time, revision, source exam ID, a short statement preview and optional catalog linkage. Supplying 1–100 questionIds filters the same scope and includes causes for historical comparison. The caller rebuilds the student slice only after a successful complete read. A missing link never deletes a submitted homework result. This operation cannot create a mistake or start analysis.
+POST /api/repractice/sources requires the existing product caller key and the caller's verified student and subject scope. Supply studentId, subjects, optional examId and after (last UUID). Read items until after is null. The independent HomeworkRepracticeSourcesV1 projection keeps the pinned v16 mistake contract unchanged. Each page returns at most 200 active records with original identity, collection time, revision, source exam ID, a short statement preview and optional catalog linkage. Supplying 1–100 questionIds filters the same scope and includes causes for historical comparison. The caller rebuilds the student slice only after a successful complete read. A missing link never deletes a submitted homework result. This operation cannot create a mistake or start analysis.
 
 - [Marking admission contract](Integration/Marking.md)
 - [Review dispatch](modules/review-signals.md)

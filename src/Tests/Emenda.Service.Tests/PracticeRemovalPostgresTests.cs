@@ -23,10 +23,10 @@ public sealed class PracticeRemovalPostgresTests
 
         var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(28, upgrade.FromVersion);
-        Assert.Equal(55, upgrade.ToVersion);
+        Assert.Equal(56, upgrade.ToVersion);
         Assert.True(await db.Database.SqlQuery<bool>($"""SELECT to_regclass('public.mistake_practice') IS NULL AS "Value" """).SingleAsync());
         var item = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == id);
-        Assert.Equal(2, item.ReviewStatus);
+        Assert.Null(item.WithdrawnAt);
         Assert.Equal("Missing unit", item.RootCause);
         Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(
             System.Text.Json.Nodes.JsonNode.Parse(content), System.Text.Json.Nodes.JsonNode.Parse(item.Content)));

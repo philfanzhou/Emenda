@@ -77,7 +77,6 @@ public static partial class MistakeHttpEndpoints
         [FromQuery] string? studentId,
         [FromQuery] int subject,
         [FromQuery] int grade,
-        [FromQuery] int reviewStatus,
         [FromQuery] int page,
         [FromQuery] int size,
         [FromQuery] Guid? examId,
@@ -87,7 +86,7 @@ public static partial class MistakeHttpEndpoints
     {
         if ((materialKind != null || materialId.HasValue) &&
             (!ValidMaterial(materialKind) || !materialId.HasValue || materialId == Guid.Empty
-                || examId.HasValue || string.IsNullOrWhiteSpace(studentId) || reviewStatus is not (0 or 2 or 4)))
+                || examId.HasValue || string.IsNullOrWhiteSpace(studentId)))
             return ErrorKind("invalid_material", 400);
 
         (page, size) = MistakeListPaging.Normalize(page, size);
@@ -96,7 +95,6 @@ public static partial class MistakeHttpEndpoints
             studentId ?? string.Empty,
             subject,
             grade,
-            reviewStatus,
             page,
             size, examId, materialKind, materialId);
 

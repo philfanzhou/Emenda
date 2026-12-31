@@ -40,15 +40,8 @@ public class MistakeItemEntity
     [Required]
     public List<SourceRegionEntry> SourceRegions { get; set; } = new();
 
-    [Column("review_status")]
-    public int ReviewStatus { get; set; }
-
-    [Column("reviewer_id")]
-    [MaxLength(36)]
-    public string? ReviewerId { get; set; }
-
-    [Column("reviewed_at")]
-    public DateTimeOffset? ReviewedAt { get; set; }
+    [Column("withdrawn_at")]
+    public DateTimeOffset? WithdrawnAt { get; set; }
 
     [Column("root_cause")]
     public string? RootCause { get; set; }

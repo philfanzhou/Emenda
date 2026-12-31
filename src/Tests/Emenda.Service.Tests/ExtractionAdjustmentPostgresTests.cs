@@ -55,12 +55,10 @@ public sealed class ExtractionAdjustmentPostgresTests
         {
             var item = await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId);
             Assert.Equal(savedCause, item.RootCause);
-            Assert.Equal((int)ReviewStatus.PendingReview, item.ReviewStatus);
+            Assert.Null(item.WithdrawnAt);
             Assert.Equal([adjusted.Picture().Path], item.SourceRegions.Select(r => r.SourceImagePath));
             using var analysis = JsonDocument.Parse(MistakeSource.Analysis(item)!);
             Assert.Equal("Question 12 with check", analysis.RootElement.GetProperty("statement").GetString());
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
-            item.ReviewerId = "teacher";
             item.RootCause = "confirmed after adjustment";
             await context.SaveChangesAsync();
         }
@@ -70,7 +68,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         Assert.Equal(1, analyzer.Revisions);
         await using (var context = db.CreateContext())
         {
-            Assert.Equal((int)ReviewStatus.Confirmed, (await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId)).ReviewStatus);
+            Assert.Null((await context.MistakeItems.SingleAsync(i => i.Id == q12.ItemId)).WithdrawnAt);
             Assert.Equal(result.Version, (await context.ExtractionJobs.SingleAsync()).Version);
         }
         Assert.Equal(409, (await Assert.ThrowsAsync<ExtractionException>(() => service.AdjustQuestionAsync(Caller, job.Id,
@@ -78,7 +76,7 @@ public sealed class ExtractionAdjustmentPostgresTests
     }
 
     [Theory]
-    [InlineData("confirmed", "review_conflict")]
+    [InlineData("confirmed", "item_binding_conflict")]
     [InlineData("removed", "item_binding_conflict")]
     public async Task TargetConfirmedOrRemovedWhileModelRuns_RejectsWithoutWriting(string change, string code)
     {
@@ -95,8 +93,7 @@ public sealed class ExtractionAdjustmentPostgresTests
             if (change == "removed") context.MistakeItems.Remove(item);
             else
             {
-                item.ReviewStatus = (int)ReviewStatus.Confirmed;
-                item.ReviewerId = "teacher";
+                item.WithdrawnAt = DateTimeOffset.UtcNow;
                 item.RootCause = "teacher cause";
             }
             await context.SaveChangesAsync();
@@ -115,7 +112,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         {
             Assert.Equal(job.Version, (await check.ExtractionJobs.SingleAsync()).Version);
             var item = await check.MistakeItems.SingleAsync(i => i.Id == target.ItemId);
-            Assert.Equal((int)ReviewStatus.Confirmed, item.ReviewStatus);
+            Assert.NotNull(item.WithdrawnAt);
             Assert.Equal("teacher cause", item.RootCause);
             Assert.Equal([target.Picture().Path], item.SourceRegions.Select(r => r.SourceImagePath));
             Assert.True(await db.Files.ObjectExistsAsync(target.Picture().Path));
@@ -138,8 +135,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         Assert.Equal(target.ItemId, result.Question.ItemId);
         Assert.Equal(("correct", collect), (result.Question.Question.Outcome, result.Question.Question.IncludedByRequest));
         await using var data = db.CreateContext();
-        Assert.Equal(collect ? (int)ReviewStatus.PendingReview : (int)ReviewStatus.Rejected,
-            (await data.MistakeItems.SingleAsync(i => i.Id == target.ItemId)).ReviewStatus);
+        Assert.Equal(collect, await data.ActiveMistakes.AnyAsync(i => i.Id == target.ItemId));
     }
 
     public static TheoryData<string, string> OutOfScopeOutputs => new()
@@ -182,7 +178,7 @@ public sealed class ExtractionAdjustmentPostgresTests
         Assert.Equal(job.Version, read.Version);
         Assert.Equal(JsonSerializer.Serialize(job.Questions), JsonSerializer.Serialize(read.Questions));
         await using var check = db.CreateContext();
-        Assert.Equal(2, await check.MistakeItems.CountAsync(i => i.ReviewStatus == (int)ReviewStatus.PendingReview));
+        Assert.Equal(2, await check.MistakeItems.CountAsync(i => i.WithdrawnAt == null));
     }
 
     [Fact]
@@ -262,10 +258,10 @@ public sealed class ExtractionAdjustmentPostgresTests
         await using (var context = db.CreateContext())
         {
             var item = await context.MistakeItems.SingleAsync(i => i.Id == target.ItemId);
-            item.ReviewStatus = (int)ReviewStatus.Confirmed;
+            item.WithdrawnAt = DateTimeOffset.UtcNow;
             await context.SaveChangesAsync();
         }
-        Assert.Equal((409, "review_conflict"), await Reject(valid));
+        Assert.Equal((409, "item_binding_conflict"), await Reject(valid));
         Assert.Equal(0, analyzer.Revisions);
         Assert.Equal(job.Version, (await service.GetAsync(Caller, job.Id)).Version);
     }

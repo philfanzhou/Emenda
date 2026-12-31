@@ -107,7 +107,7 @@ public sealed record ExtractionQuestionRevisionView(Guid Id, string StudentId, i
 }
 public sealed record ExtractionRetryRequest(Guid RequestKey);
 public sealed record ExtractionAdjustmentRequest(Guid RequestKey, int ExpectedVersion, Guid ItemId, string Instruction);
-public sealed record ExtractionMistakeRemovalRequest(int ExpectedVersion, Guid ItemId, int ExpectedReviewStatus);
+public sealed record ExtractionMistakeRemovalRequest(int ExpectedVersion, Guid ItemId);
 public sealed record ExtractionMistakeRemovalView(Guid JobId, string StudentId, Guid QuestionId, Guid ItemId, int Version,
     bool CleanupComplete, bool JobDeleted = false, bool JobArchived = false);
 /// <summary>
@@ -131,8 +131,6 @@ public sealed record ExtractionProposalView(Guid Id, Guid JobId, Guid RequestKey
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ExtractionProposalAdoptionRequest(Guid RequestKey, int ExpectedVersion);
 public sealed record ExtractionProposalAdoptionView(Guid Id, Guid JobId, Guid RequestKey, int Version, bool Superseded);
-public sealed record ExtractionReviewRequest(int ExpectedVersion, Guid ItemId, int ReviewStatus,
-    string ReviewerId, string? ReturnReason);
 public sealed record ExtractionAccess(string Caller, string Actor, bool Administrator = false);
 public sealed record ExtractionUpload(string StudentId, int Grade, string SourceKey, List<ExtractionImage> Images);
 

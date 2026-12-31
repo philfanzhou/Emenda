@@ -61,8 +61,8 @@ public sealed class ReportChecksTests
             [new(Guid.NewGuid(), "hash", "image/png", 1, 100, 100, 1, null, null)], [], 10, 0, "v1")
             { ScoreFindings = warnings };
         ReportChecks.RequirePublishable(reviewed);
-        var pending = reviewed with { Pending = 1, PendingItems = [First], AmbiguousItems = [First] };
-        Assert.Contains(ReportChecks.Assess(pending).Issues, i => i.Code == "ambiguous_answer" && i.Location.ItemId == First);
+        var pending = reviewed with { Pending = 1 };
+        Assert.Contains(ReportChecks.Assess(pending).Issues, i => i.Code == "ambiguous_answer" && i.Location.ItemId is null);
         Assert.Throws<ExtractionException>(() => ReportChecks.RequirePublishable(pending));
     }
 }

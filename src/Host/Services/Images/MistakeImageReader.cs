@@ -20,7 +20,7 @@ internal static class MistakeImageReader
         try
         {
             // Apply any additional student/review restrictions in the same query that loads the file references.
-            var item = await (visibleItems ?? db.MistakeItems).AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
+            var item = await (visibleItems ?? db.ActiveMistakes).AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
             if (item is null || index < 0 || index >= item.SourceRegions.Count) throw new ExtractionException("not_found", 404);
             var path = item.SourceRegions[index].SourceImagePath ?? "";
             if (item.SourceKind == MistakeSource.Extraction)

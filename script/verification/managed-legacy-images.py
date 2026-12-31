@@ -97,10 +97,11 @@ def verify(image, previous_image=None):
         def sql(q):
             return docker("exec", "-i", pg, "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "emenda", data=q.encode())
 
-        def seed(i):
+        def seed(i, *, previous=False):
+            column, value = ("review_status,", "1,") if previous else ("", "")
             sql(f"""INSERT INTO mistake_item(id,student_id,subject,grade,source_upload_id,source_regions,
-                review_status,created_at,source_kind,content) VALUES ('{i}','fixture',2,4,'fixture',
-                '[{{"sourceImagePath":"{old}"}}]',1,now(),'legacy','{{"images":[{{"path":"{old}"}}]}}');""")
+                {column}created_at,source_kind,content) VALUES ('{i}','fixture',2,4,'fixture',
+                '[{{"sourceImagePath":"{old}"}}]',{value}now(),'legacy','{{"images":[{{"path":"{old}"}}]}}');""")
 
         sentinel = str(uuid.uuid4())
         wait_for(lambda: subprocess.run(
@@ -111,7 +112,7 @@ def verify(image, previous_image=None):
                    "-e", "Emenda__Security__Callers__0__Name=fixture", "-e", "Emenda__Security__Callers__0__ApiKey=" + token,
                    previous_image, "--upgrade-empty-db")
             assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "31"
-            seed(sentinel)
+            seed(sentinel, previous=True)
         app = start(image, "app", ["-p", "127.0.0.1::5007"], {
             "ConnectionStrings__Emenda": connection,
             "Emenda__Security__Callers__0__Name": "fixture", "Emenda__Security__Callers__0__ApiKey": token,
@@ -134,8 +135,8 @@ def verify(image, previous_image=None):
         ready = lambda: request(api + "/health/live")[0] == 200
         try:
             wait_for(ready, "Emenda startup")
-            assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "55"
-            assert sql('SELECT max("MigrationId") FROM "__EFMigrationsHistory"') == "20261231020000_MaterialOrigins"
+            assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "56"
+            assert sql('SELECT max("MigrationId") FROM "__EFMigrationsHistory"') == "20261231030000_DirectMistakes"
             assert sql("SELECT count(*) FROM exam_operation") == "0"
             assert sql("SELECT count(*) FROM exam_export") == "0"
             assert sql("SELECT count(*) FROM exam_publication") == "0"

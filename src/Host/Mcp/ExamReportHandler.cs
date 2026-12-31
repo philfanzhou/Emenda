@@ -36,7 +36,7 @@ internal sealed class ExamReportHandler(ExamReportStore drafts, ExamPublicationS
                     "Read the latest draft, reapply the intended change and use a fresh request ID.",
                 "report_sources_changed" or "report_publication_changed" =>
                     "Reload the current inventory and validate the draft again before publishing.",
-                "report_review_incomplete" => "Inspect remaining review decisions for this paper.",
+                "report_review_incomplete" => "Check the analysis and resolve uncertain answers for this paper.",
                 "duplicate_loss_credit" => "Keep one allocation per item and use disjoint numbered subparts.",
                 "invalid_recovery" or "recovery_exceeds_loss" or "recovery_bound_unknown" =>
                     "Check the rubric, allocated losses and earned total before estimating a conditional gain.",

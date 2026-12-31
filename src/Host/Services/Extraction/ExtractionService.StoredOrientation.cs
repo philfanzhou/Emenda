@@ -71,7 +71,7 @@ public sealed partial class ExtractionService
                 if (revision.QuestionId is { } question)
                 {
                     var current = await CurrentSnapshotAsync(db, job, ct);
-                    await RequirePendingAsync(db, job, current, question, revision.ItemId!.Value, ct);
+                    await RequireActiveItemAsync(db, job, current, question, revision.ItemId!.Value, ct);
                     revisionPages = AdjustmentPages(Sources(job), current.Questions.Single(q => q.Question.Id == question).Question)
                         .Select(s => s.Id).ToHashSet();
                 }
@@ -140,7 +140,7 @@ public sealed partial class ExtractionService
                         throw new ExtractionException("version_conflict", 409);
                     if (!supplementWork) await RequireIdleAsync(db, id, ct, revision?.Executing);
                     if (revision?.QuestionId is { } target)
-                        await RequirePendingAsync(db, job, prior, target, revision.ItemId!.Value, ct);
+                        await RequireActiveItemAsync(db, job, prior, target, revision.ItemId!.Value, ct);
                     List<ExtractionSource> Replace(List<ExtractionSource> pages) =>
                         pages.Select(s => replacements.GetValueOrDefault(s.Id, s)).ToList();
                     job.SourcesJson = Payload.Serialize(Replace(Sources(job)));

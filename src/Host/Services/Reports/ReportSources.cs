@@ -17,9 +17,6 @@ internal sealed class ReportSources(MistakeDbContext db)
     {
         // Validation context is live editor data. Keep it out of published snapshots and content hashes.
         internal ReportChecks.Finding[] ScoreFindings { get; init; } = [];
-        internal Guid[] PendingItems { get; init; } = [];
-        internal Guid[] AmbiguousItems { get; init; } = [];
-        internal Dictionary<Guid, int?> ReviewPages { get; init; } = [];
 
         public string Fingerprint() => Hash(this);
 
@@ -50,7 +47,6 @@ internal sealed class ReportSources(MistakeDbContext db)
         }
     }
 
-    private sealed record ReviewRow(Guid Item, bool Uncertain, int? Page);
     private sealed record Paper(string? Title, DateOnly? Date, decimal? Score, decimal? Max, decimal? A, decimal? MaxA,
         decimal? B, decimal? MaxB, Guid Token, int? Reviewed, int? AnalysisVersion, int? Incorrect, int? Uncertain, Guid[] Pages);
     private sealed record PageRow(Guid Id, string Sha256, string Mime, int Position, int Width, int Height, int? Orientation,
@@ -102,8 +98,8 @@ internal sealed class ReportSources(MistakeDbContext db)
         var rows = await db.LearningItems(scope.Student)
             .Where(i => i.StudentId == scope.Student && i.SourceExamId == scope.Exam && i.Subject == scope.Subject)
             .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
-            .Select(i => new { i.Id, i.ReviewStatus, i.Content, i.SourceRegions, i.UpdatedAt, i.ReviewedAt }).ToListAsync(ct);
-        var items = rows.Where(i => i.ReviewStatus == (int)ReviewStatus.Confirmed).Select(i =>
+            .Select(i => new { i.Id, i.Content, i.SourceRegions, i.UpdatedAt }).ToListAsync(ct);
+        var items = rows.Select(i =>
         {
             using var content = JsonDocument.Parse(i.Content);
             string? Text(string name) => content.RootElement.TryGetProperty(name, out var value) &&
@@ -113,32 +109,12 @@ internal sealed class ReportSources(MistakeDbContext db)
         var split = paper.A.HasValue || paper.MaxA.HasValue || paper.B.HasValue || paper.MaxB.HasValue;
         var score = new ReportEvidence.Score(split ? paper.A + paper.B : paper.Score,
             split ? paper.MaxA + paper.MaxB : paper.Max, paper.A, paper.MaxA, paper.B, paper.MaxB);
-        var pending = rows.Where(r => r.ReviewStatus is (int)ReviewStatus.PendingReview or (int)ReviewStatus.Unspecified)
-            .Select(r => r.Id).ToArray();
-        var review = pending.Length == 0 ? [] : await db.Database.SqlQuery<ReviewRow>($"""
-            SELECT q.item_id AS "Item", bool_or(a.question->'question'->>'outcome'='unknown') AS "Uncertain",
-                min(array_position(e.pages, p.id)) AS "Page"
-            FROM student_exam e JOIN extraction_job j ON e.analysis_job=j.id AND j.student_id=e.student_id
-            JOIN extraction_revision v ON v.job_id=j.id AND v.version=j.version
-            JOIN extraction_question q ON q.job_id=j.id AND q.active
-            JOIN LATERAL jsonb_array_elements(v.snapshot_json->'questions') AS a(question) ON
-                a.question->>'itemId'=q.item_id::text
-            LEFT JOIN LATERAL jsonb_array_elements(j.sources_json) AS s(original) ON
-                s.original->>'id'=a.question->'question'->'regions'->0->>'sourceId'
-            LEFT JOIN worksheet_page p ON p.student_id=e.student_id AND p.id=ANY(e.pages)
-                AND p.sha256=s.original->>'sha256'
-            WHERE e.student_id={scope.Student} AND e.id={scope.Exam} AND e.subject={scope.Subject}
-                AND j.caller={"caller:" + scope.Caller} AND q.item_id=ANY({pending})
-            GROUP BY q.item_id
-            """).ToArrayAsync(ct);
         return new Snapshot(paper.Title, paper.Date, scope.Subject, score, paper.Token, originals, items, paper.Reviewed,
-            pending.Length + (paper.Uncertain ?? 0),
+            paper.Uncertain ?? 0,
             Hash(new { paper.AnalysisVersion, paper.Incorrect, paper.Uncertain,
-                items = rows.Select(i => new { i.Id, i.ReviewStatus, i.UpdatedAt, i.ReviewedAt, i.Content }) }))
+                items = rows.Select(i => new { i.Id, i.UpdatedAt, i.Content }) }))
         {
             ScoreFindings = ReportChecks.Scores(score with { Earned = paper.Score, Maximum = paper.Max }),
-            PendingItems = pending, AmbiguousItems = review.Where(r => r.Uncertain).Select(r => r.Item).ToArray(),
-            ReviewPages = review.ToDictionary(r => r.Item, r => r.Page)
         };
     }
 
