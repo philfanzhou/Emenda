@@ -67,7 +67,10 @@ public sealed class ExtractionIsolationHttpPostgresTests
         caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
         using var admin = factory.CreateClient(new() { AllowAutoRedirect = false });
         await factory.AddCsrfAsync(admin, await factory.SeedSessionAsync(admin));
-        using var created = await admin.PostAsJsonAsync("/admin/api/callers", new { name = "foreign-caller", note = "isolation test" });
+        using var created = await admin.PostAsJsonAsync("/admin/api/callers", new
+        {
+            name = "foreign-caller", note = "isolation test", scopes = new[] { "product.access" }
+        });
         var foreignCredential = await DataAsync<JsonElement>(created);
         using var foreign = factory.CreateClient(new() { AllowAutoRedirect = false });
         foreign.DefaultRequestHeaders.Add("X-Emenda-Api-Key", foreignCredential.GetProperty("apiKey").GetString());

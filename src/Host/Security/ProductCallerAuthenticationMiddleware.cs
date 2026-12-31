@@ -54,7 +54,7 @@ public sealed class ProductCallerAuthenticationMiddleware
         }
 
         var result = await context.AuthenticateAsync(ApiKeyHandler.SchemeName);
-        if (!result.Succeeded || result.Principal?.Identity?.Name is not { } caller)
+        if (!result.Succeeded || result.Principal == null || ApiKeyHandler.GetAppId(result.Principal) is not { } caller)
         {
             await context.ChallengeAsync(ApiKeyHandler.SchemeName);
             if (context.Response.StatusCode == StatusCodes.Status503ServiceUnavailable)
@@ -104,9 +104,7 @@ public sealed class ProductCallerAuthenticationMiddleware
             try
             {
                 var entries = await registry.ListAsync(context.RequestAborted);
-                if (!entries.Any(e => e.Name == configuredOwner && e.Enabled &&
-                    (e.ExpiresAt == null || e.ExpiresAt > DateTimeOffset.UtcNow) &&
-                    (e.Scopes == null || e.Scopes.Contains(ReviewAccess.Product))))
+                if (!entries.Any(e => e.Name == configuredOwner && e.IsActiveProduct))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     return;

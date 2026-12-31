@@ -101,7 +101,7 @@ public static class AdminConsoleEndpoints
         if (body?.RootElement.ValueKind != JsonValueKind.Object || BodyString(body, "caller") is not { } name)
             return Results.BadRequest(new { message = "请选择调用方。" });
         var caller = await FindCallerAsync(registry, name, ct);
-        if (caller is not { Enabled: true }) return CallerNotFound();
+        if (caller is not { IsActiveProduct: true }) return CallerNotFound();
         try
         {
             var (key, token) = await store.IssueMcpKeyAsync(caller.Name, BodyString(body, "studentId")?.Trim() ?? "",
@@ -319,9 +319,7 @@ public static class AdminConsoleEndpoints
             grants.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String ||
                 !ReviewAccess.Assignable.Names.Contains(x.GetString()!))) return false;
         scopes = grants.EnumerateArray().Select(x => x.GetString()!).Distinct().ToArray();
-        return scopes.Contains(ReviewAccess.Product)
-            ? scopes.All(scope => scope is ReviewAccess.Product or ReviewAccess.Extraction)
-            : !scopes.Contains(ReviewAccess.Extraction);
+        return ReviewAccess.ValidCombination(scopes);
     }
 
     private static string Mask(string key) =>

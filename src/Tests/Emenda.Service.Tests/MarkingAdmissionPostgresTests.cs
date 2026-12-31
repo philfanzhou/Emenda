@@ -97,6 +97,14 @@ public sealed class MarkingAdmissionPostgresTests
         client.DefaultRequestHeaders.Add("X-Api-Key", dedicated);
         client.DefaultRequestHeaders.Add("X-Emenda-Caller", "untrusted");
         Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
+        await store.UpdateAsync("exercita", null, null, scopes: ["product.access"]);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/mistakes")).StatusCode);
+        await store.UpdateAsync("exercita", null, null, scopes: ["review.read"]);
+        var owner = (await registry.ListAsync()).Single(c => c.Name == "http-tests");
+        Assert.NotNull(await store.RotateAsync(owner, ApiCredential.GenerateKey(), "operator", default));
+        await store.UpdateAsync(owner.Name, false, null);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Call("admitted", query)).StatusCode);
+        await store.UpdateAsync(owner.Name, true, null);
         var previous = (await registry.ListAsync()).Single(c => c.Name == "exercita");
         var rotated = ApiCredential.GenerateKey();
         Assert.NotNull(await store.RotateAsync(previous, rotated, "operator", default));

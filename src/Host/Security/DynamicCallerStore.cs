@@ -147,6 +147,7 @@ public sealed partial class DynamicCallerStore
                 entry = new DynamicCallerEntry
                 {
                     Name = name,
+                    Enabled = expected?.Enabled ?? true,
                     Scopes = initialScopes ?? expected?.Scopes?.ToArray(),
                     ExpiresAt = expiry ?? expected?.ExpiresAt,
                     CanOperateExtractions = initialScopes?.Contains(ReviewAccess.Extraction) ?? expected?.CanOperateExtractions ?? false,

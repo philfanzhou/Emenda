@@ -19,6 +19,10 @@ public enum CallerEntrySource
 /// </summary>
 public sealed class EffectiveCallerEntry
 {
+    internal bool IsActiveProduct => Enabled && (ExpiresAt == null || ExpiresAt > DateTimeOffset.UtcNow) &&
+        (Scopes == null || Scopes.Contains(ReviewAccess.Product) &&
+            ReviewAccess.ValidCombination(Scopes));
+
     public string[]? Scopes { get; init; }
     public DateTimeOffset? ExpiresAt { get; init; }
 
@@ -30,7 +34,7 @@ public sealed class EffectiveCallerEntry
 
     public required CallerEntrySource Source { get; init; }
 
-    public bool Enabled { get; init; } = true;
+    public bool Enabled { get; internal set; } = true;
 
     public bool CanOperateExtractions { get; init; }
 
@@ -54,13 +58,15 @@ public sealed class CallerRegistry
 {
     private readonly IOptionsMonitor<ProductCallerAuthenticationOptions> _options;
     private readonly DynamicCallerStore? _dynamic;
+    private readonly IConfiguration? _configuration;
 
     public CallerRegistry(
         IOptionsMonitor<ProductCallerAuthenticationOptions> options,
-        DynamicCallerStore? dynamic = null)
+        DynamicCallerStore? dynamic = null, IConfiguration? configuration = null)
     {
         _options = options;
         _dynamic = dynamic;
+        _configuration = configuration;
     }
 
     /// <summary>The dynamic store, or null when only static callers are configured.</summary>
@@ -102,7 +108,8 @@ public sealed class CallerRegistry
                     Source = CallerEntrySource.Configuration,
                     Scopes = caller.Scopes,
                     ExpiresAt = caller.ExpiresAt,
-                    Enabled = true
+                    CanOperateExtractions = caller.Scopes?.Contains(ReviewAccess.Extraction) == true,
+                    Enabled = caller.Enabled
                 });
             }
         }
@@ -110,6 +117,14 @@ public sealed class CallerRegistry
         {
             if (entry.Deleted) continue;
             result.Add(FromDynamic(entry.Name, entry));
+        }
+        var adapter = _configuration?["MaterialReview:AdapterAppId"];
+        foreach (var entry in result)
+        {
+            // The reserved adapter must never inherit the product or legacy two-key path.
+            if (string.Equals(entry.Name, adapter, StringComparison.OrdinalIgnoreCase) &&
+                (entry.Name != adapter || entry.Scopes == null || entry.Scopes.Contains(ReviewAccess.Product)))
+                entry.Enabled = false;
         }
         return result;
     }

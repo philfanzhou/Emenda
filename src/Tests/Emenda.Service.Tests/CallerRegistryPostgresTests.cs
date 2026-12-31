@@ -107,6 +107,33 @@ public sealed class CallerRegistryPostgresTests : IDisposable
         Assert.Equal(new CallerAuthenticationMatch("platform", false), await registry.MatchAsync("dynamic"));
     }
 
+    [Fact]
+    public async Task RotationPreservesStaticRestrictionsAndDoesNotReviveDisabledCallers()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await BootstrapAsync("""{"version":1,"callers":[]}""");
+        var store = CreateStore();
+        await DynamicCallerStore.InitializeAsync(store, database.Connection, ["original"], false);
+        var options = new ProductCallerAuthenticationOptions();
+        options.Callers.Add(new ProductCallerCredential
+        {
+            Name = "original", ApiKey = "old", Enabled = false, Scopes = ["product.access"],
+            ExpiresAt = DateTimeOffset.UnixEpoch
+        });
+        var registry = new CallerRegistry(new OptionsMonitorStub(options), store);
+        var before = Assert.Single(await registry.ListAsync());
+        Assert.False(before.IsActiveProduct);
+        Assert.NotNull(await store.RotateAsync(before, "replacement", "operator", default));
+        var after = Assert.Single(await registry.ListAsync());
+        Assert.False(after.Enabled);
+        Assert.Equal(before.Scopes, after.Scopes);
+        Assert.Equal(before.ExpiresAt, after.ExpiresAt);
+        Assert.Null(await registry.MatchAsync("old"));
+        Assert.Null(await registry.MatchAsync("replacement"));
+        await store.UpdateAsync("original", true, null);
+        Assert.Null(await registry.MatchAsync("replacement"));
+    }
+
     private static CallerRegistry Registry(DynamicCallerStore? store, params (string Name, string Key)[] callers)
     {
         var options = new ProductCallerAuthenticationOptions();

@@ -96,6 +96,6 @@ internal sealed class McpAccessMiddleware(RequestDelegate next)
             CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(k.Digest)));
         if (key is null) return null;
         var callers = await registry.ListAsync(ct);
-        return callers.Any(c => c.Enabled && c.Name == key.Caller) ? key : null;
+        return callers.Any(c => c.IsActiveProduct && c.Name == key.Caller) ? key : null;
     }
 }

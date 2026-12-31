@@ -179,6 +179,21 @@ public sealed class McpPostgresTests
                 var emptyList = await Call("list_mistakes");
                 Assert.Empty(emptyList.GetProperty("items").EnumerateArray());
                 Assert.True(!emptyList.TryGetProperty("nextPage", out var nextPage) || nextPage.ValueKind == JsonValueKind.Null);
+
+                // Re-use an issued token against the running server after changing the product grant.
+                await DynamicCallerStore.InitializeAsync(store, database.Connection, [HostProcess.HostCallerName], false, ct);
+                await store.UpsertAsync(HostProcess.HostCallerName, "replacement", "admin", "", ct);
+                async Task CheckRevoked(string[] scopes, DateTimeOffset? expiry)
+                {
+                    await store.UpdateAsync(HostProcess.HostCallerName, null, null, ct: ct, scopes: scopes,
+                        expiresAt: expiry, replaceExpiry: true);
+                    using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(setup, "/mcp"));
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    using var response = await http.SendAsync(request, ct);
+                    Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+                }
+                await CheckRevoked(["review.read"], null);
+                await CheckRevoked(["product.access"], DateTimeOffset.UnixEpoch);
             });
             Assert.DoesNotContain(token, run.Output);
             Assert.DoesNotContain(student, run.Output);

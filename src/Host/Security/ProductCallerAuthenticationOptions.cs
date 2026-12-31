@@ -21,6 +21,7 @@ public sealed class ProductCallerAuthenticationOptions
 
 public sealed class ProductCallerCredential
 {
+    public bool Enabled { get; set; } = true;
     public string[]? Scopes { get; set; }
     public DateTimeOffset? ExpiresAt { get; set; }
 

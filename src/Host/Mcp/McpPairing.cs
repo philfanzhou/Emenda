@@ -234,7 +234,7 @@ internal sealed class McpPairing(HttpClient portal, string origin, string caller
         Grant? grant;
         lock (gate)
             if (!active.TryGetValue(digest, out grant) || grant.Expires <= clock.GetUtcNow()) return null;
-        if (!(await registry.ListAsync(ct)).Any(c => c.Name == caller && c.Enabled)) return null;
+        if (!(await registry.ListAsync(ct)).Any(c => c.Name == caller && c.IsActiveProduct)) return null;
         if (!await OwnsAsync(grant.Access, grant.Key.StudentId, ct))
         {
             lock (gate) active.Remove(digest);
