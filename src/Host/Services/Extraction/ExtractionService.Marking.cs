@@ -17,7 +17,7 @@ public sealed partial class ExtractionService
         string? ReferenceAnswer, string? Reason, JsonElement? Basis);
     internal sealed record MarkedQuestion(Guid Id, bool? ContextMissing, string? Statement, MarkedAnswer[] Answers);
     internal sealed record Admission(Guid[]? Ids, Guid RequestId, string? Snapshot, int Subject, MarkedQuestion? Question,
-        List<ExtractionRegion>? Regions, ExtractionComposition? Composition, MarkingImage[]? Images, int Revision = 1);
+        List<ExtractionRegion>? Regions, ExtractionComposition? Composition, MarkingImage[]? Images, int Revision = 1, int? Grade = null);
 
     internal static Guid LinkId(string caller, Guid student, string kind, Guid material, Guid question) =>
         Payload.Identity($"marking:{caller}:{student:N}:{kind}:{material:N}:{question:N}");
@@ -80,7 +80,7 @@ public sealed partial class ExtractionService
             return Results.Json(new { ids = found.Select(k => keys[k]).Union(existing) });
         }
         if (input.Question is not { Answers: { Length: > 0 } } question || question.Id == Guid.Empty ||
-            input.Revision < 1 || input.RequestId == Guid.Empty || !scope.Subjects.Contains(input.Subject) || string.IsNullOrWhiteSpace(input.Snapshot))
+            input.Grade is < 1 or > 12 || input.Revision < 1 || input.RequestId == Guid.Empty || !scope.Subjects.Contains(input.Subject) || string.IsNullOrWhiteSpace(input.Snapshot))
             return Results.BadRequest();
         if (question.Answers.Any(a => a == null || a.EvidenceId == Guid.Empty ||
             a.Judgement is not ("correct" or "wrong" or "missing" or "incomplete" or "unclear")) ||
@@ -116,7 +116,7 @@ public sealed partial class ExtractionService
             return Results.Conflict(new { error = "already_collected" });
         if (op == "admit" && (jobId == null || await db.ExtractionJobs.AnyAsync(j => j.Id == jobId && j.Status == "Staging", ct)))
         {
-            var staged = await SubmitCoreAsync(new(caller, actor), student, null, sourceKey, sourceBytes, true, ct);
+            var staged = await SubmitCoreAsync(new(caller, actor), student, input.Grade, sourceKey, sourceBytes, true, ct);
             jobId = staged.Id;
         }
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -221,10 +221,22 @@ public sealed partial class ExtractionService
         }
         string Join(Func<MarkedAnswer, string?> field) => string.Join("\n", question.Answers
             .Where(a => !string.IsNullOrWhiteSpace(field(a))).Select(a => $"{a.Ref}: {field(a)}"));
+        // A late import must never inherit the learner's current grade. Only use evidence from this material.
+        var oldItemId = old?.ItemId;
+        var grade = old?.Question.Grade ?? job.Grade ?? input.Grade;
+        if (grade is null)
+        {
+            var known = await db.MistakeItems.Where(m => m.StudentId == student && m.SourceCaller == caller
+                    && m.MaterialKind == scope.Kind && m.MaterialId == scope.Id && m.Grade > 0
+                    && (m.ReviewStatus == (int)ReviewStatus.Confirmed || m.Id == oldItemId))
+                .Select(m => m.Grade).Distinct().Take(2).ToArrayAsync(ct);
+            if (known.Length == 1) grade = known[0];
+        }
         var draft = op == "recrop" ? old!.Question with { Regions = crop, Composition = input.Composition } :
             new ExtractionQuestionDraft
             {
                 Id = id,
+                Grade = grade,
                 Subject = input.Subject,
                 Statement = question.Statement ?? "",
                 StudentAnswer = Join(a => a.StudentAnswer),
@@ -258,6 +270,10 @@ public sealed partial class ExtractionService
                 answers = question.Answers.Select(a => new { a.EvidenceId, a.Ref, a.Judgement })
             }, Payload.Json);
             item.SourceDetail = detail.ToJsonString();
+            item.MaterialKind = scope.Kind;
+            item.MaterialId = scope.Id;
+            item.MaterialQuestionId = question.Id;
+            if (item.Grade == 0 && grade.HasValue) item.Grade = grade.Value;
             item.SourceExamId = scope.Kind == "exam" ? scope.Id : null;
             item.ReviewStatus = (int)(eligible ? ReviewStatus.Confirmed : ReviewStatus.Rejected);
             item.ReviewerId = actor;

@@ -21,6 +21,13 @@ public class MistakeItemEntity
     [Column("grade")]
     public int Grade { get; set; }
 
+    [Column("material_kind")]
+    public string? MaterialKind { get; set; }
+    [Column("material_id")]
+    public Guid? MaterialId { get; set; }
+    [Column("material_question_id")]
+    public Guid? MaterialQuestionId { get; set; }
+
     [Column("source_exam_id")]
     public Guid? SourceExamId { get; set; }
 

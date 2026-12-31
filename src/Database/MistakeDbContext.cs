@@ -84,6 +84,8 @@ public class MistakeDbContext : DbContext
 
             entity.HasIndex(e => e.StudentId);
             entity.HasIndex(e => new { e.StudentId, e.Subject, e.Grade, e.ReviewStatus });
+            entity.HasIndex(e => new { e.StudentId, e.MaterialKind, e.MaterialId, e.MaterialQuestionId, e.SourceCaller })
+                .IsUnique().HasDatabaseName("mistake_material_idx");
             entity.HasIndex(e => e.SourceUploadId);
             entity.HasIndex(e => new { e.StudentId, e.SourceExamId }).HasDatabaseName("mistake_item_source_exam_idx");
             entity.HasIndex(e => e.ReviewStatus);

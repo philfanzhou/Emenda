@@ -1158,6 +1158,29 @@
               "format": "uuid"
             },
             "description": "Restrict both results and total to items from this exam."
+          },
+          {
+            "name": "materialKind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exam",
+                "worksheet",
+                "homework"
+              ]
+            }
+          },
+          {
+            "name": "materialId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Use both material parameters with studentId for confirmed rows only. Cannot be combined with examId."
           }
         ],
         "responses": {
@@ -1521,6 +1544,247 @@
           }
         }
       }
+    },
+    "/api/mistakes/material-counts": {
+      "get": {
+        "operationId": "CountMistakesByMaterial",
+        "parameters": [
+          {
+            "name": "studentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "materialKind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exam",
+                "worksheet",
+                "homework"
+              ]
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Actual success or explicit inner business outcome; check inner success/state when present.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "materialKind",
+                        "counts"
+                      ],
+                      "properties": {
+                        "materialKind": {
+                          "type": "string",
+                          "enum": [
+                            "exam",
+                            "worksheet",
+                            "homework"
+                          ]
+                        },
+                        "counts": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Application validation JSON or framework malformed/missing binding; framework may send empty/plaintext body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/MessageError"
+                        },
+                        {
+                          "$ref": "#/components/schemas/IntakeError"
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "x-ruoyu-empty-or-non-json": true
+          },
+          "401": {
+            "description": "Missing or invalid product caller credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "x-ruoyu-empty-or-non-json": true
+          },
+          "403": {
+            "description": "Extraction object access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MessageError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/IntakeError"
+                    }
+                  ]
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "x-ruoyu-empty-or-non-json": true
+          },
+          "404": {
+            "description": "Application not found; route constraint mismatch may be empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MessageError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/IntakeError"
+                    }
+                  ]
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "x-ruoyu-empty-or-non-json": true
+          },
+          "405": {
+            "description": "Framework method mismatch, empty body and Allow header."
+          },
+          "409": {
+            "description": "Canonical replay, source/target/return/handoff/history/lease guards.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Known database unavailable or disabled Student/managed capability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MessageError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/IntakeError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unmapped server error/cancellation/transport loss; empty or non-JSON body, never completion evidence.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EmendaApiKey": []
+          }
+        ],
+        "x-ruoyu": {
+          "authorization": {
+            "caller": "authenticated product caller (X-Emenda-Api-Key); the caller owns student authorization"
+          },
+          "semantics": {
+            "pagination": "page<=0=>1; size<=0=>10; size>100=>100; raw integer query parameters are required bindings",
+            "scope": "resource or existing managed student scope applies owner filtering; anonymous managed401; no student defaults to allowed learners under resource"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1696,6 +1960,43 @@
                   "id",
                   "title"
                 ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialKind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "exam",
+                  "worksheet",
+                  "homework"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialQuestionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
@@ -1883,6 +2184,32 @@
             "$ref": "#/components/schemas/PageMetaDto"
           },
           "examId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialKind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "exam",
+                  "worksheet",
+                  "homework"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialId": {
             "anyOf": [
               {
                 "type": "string",

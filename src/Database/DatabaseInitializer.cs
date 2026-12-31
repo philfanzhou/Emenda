@@ -75,6 +75,7 @@ public static partial class DatabaseInitializer
         ReviewQueue.MigrationId,
         ReviewSignals.MigrationId,
         MaterialOnlySignals.MigrationId,
+        MaterialOrigins.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -496,6 +497,8 @@ public static partial class DatabaseInitializer
         if (version >= 49) expectedColumns.UnionWith(ExamExports.Columns);
         if (version >= 50) expectedColumns.UnionWith(PaperRecordRevisions.Columns);
         if (version >= 52) expectedColumns.UnionWith(ReviewQueueSchema.Columns);
+        if (version >= 55) expectedColumns.UnionWith([
+            "mistake_item|material_kind|text|Y", "mistake_item|material_id|uuid|Y", "mistake_item|material_question_id|uuid|Y"]);
         if (version >= 51) expectedColumns.UnionWith(MaterialAnnotations.Columns);
         if (version >= 48) expectedColumns.UnionWith(ExamOperations.Columns);
         if (version >= 46) expectedColumns.UnionWith(ExamPublications.Columns);
@@ -630,6 +633,7 @@ public static partial class DatabaseInitializer
             "exam_export_expiry_idx|exam_export|expires_at|N"]);
         if (version >= 50) expectedIndexes.UnionWith(PaperRecordRevisions.Indexes);
         if (version >= 52) expectedIndexes.UnionWith(ReviewQueueSchema.Indexes);
+        if (version >= 55) expectedIndexes.Add("mistake_material_idx|mistake_item|student_id,material_kind,material_id,material_question_id,source_caller|U");
         if (version >= 51) expectedIndexes.UnionWith(MaterialAnnotations.Indexes);
         if (version >= 48) expectedIndexes.UnionWith([
             "exam_operation_pkey|exam_operation|caller,request_id|U",
@@ -715,6 +719,7 @@ public static partial class DatabaseInitializer
             "exam_export_exam_fk|f|student_id,exam_id|student_exam|student_id,id|c|V"]);
         if (version >= 50) expectedConstraints.UnionWith(PaperRecordRevisions.Constraints);
         if (version >= 52) expectedConstraints.UnionWith(ReviewQueueSchema.Constraints);
+        if (version >= 55) expectedConstraints.Add("mistake_material_complete|c|material_kind,material_id,material_question_id|-|-|-|V");
         if (version >= 51) expectedConstraints.UnionWith(MaterialAnnotations.Constraints);
         if (version >= 48) expectedConstraints.UnionWith([
             "exam_operation_pkey|p|caller,request_id|-|-|-|V",

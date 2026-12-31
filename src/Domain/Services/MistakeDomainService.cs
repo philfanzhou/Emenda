@@ -50,12 +50,15 @@ public class MistakeDomainService : IMistakeDomainService
         return await _items.GetBySourceUploadIdAsync(sourceUploadId);
     }
 
+    public Task<Dictionary<Guid, int>> CountMaterialsAsync(string studentId, string kind, Guid[] ids, CancellationToken ct) =>
+        _items.CountMaterialsAsync(studentId, kind, ids, ct);
+
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetMistakeItemListAsync(
-        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null)
+        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null, string? materialKind = null, Guid? materialId = null)
     {
         (page, size) = MistakeListPaging.Normalize(page, size);
 
-        return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size, examId);
+        return await _items.GetListAsync(studentId, subject, grade, reviewStatus, page, size, examId, materialKind, materialId);
     }
 
     public async Task<MistakeItemModel?> ReviewMistakeItemAsync(Guid id, int reviewStatus, string? reviewerId, string? rootCause, int? grade = null, int? subject = null)

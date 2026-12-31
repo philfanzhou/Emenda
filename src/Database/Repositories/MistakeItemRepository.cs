@@ -108,12 +108,26 @@ public class MistakeItemRepository : IMistakeItemRepository
         return rows.Select(MapToModel).ToList();
     }
 
+    public async Task<Dictionary<Guid, int>> CountMaterialsAsync(string studentId, string kind, Guid[] ids, CancellationToken ct)
+    {
+        var counts = await _dbContext.MistakeItems.AsNoTracking()
+            .Where(m => m.StudentId == studentId && m.MaterialKind == kind && m.MaterialId.HasValue
+                && ids.Contains(m.MaterialId.Value) && m.ReviewStatus == (int)ReviewStatus.Confirmed)
+            .GroupBy(m => m.MaterialId!.Value)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(x => x.Id, x => x.Count, ct);
+        return ids.Distinct().ToDictionary(id => id, id => counts.GetValueOrDefault(id));
+    }
+
     public async Task<(List<MistakeItemModel> Items, int TotalCount)> GetListAsync(
-        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null)
+        string studentId, int subject, int grade, int reviewStatus, int page, int size, Guid? examId = null, string? materialKind = null, Guid? materialId = null)
     {
         var query = _dbContext.MistakeItems.AsNoTracking().Where(m => m.StudentId == studentId);
 
         if (examId.HasValue) query = query.Where(m => m.SourceExamId == examId);
+        if (materialId.HasValue)
+            query = query.Where(m => m.MaterialKind == materialKind && m.MaterialId == materialId
+                && m.ReviewStatus == (int)ReviewStatus.Confirmed);
         if (subject > 0) query = query.Where(m => m.Subject == subject);
         if (grade > 0) query = query.Where(m => m.Grade == grade);
         if (reviewStatus == LearnerViewReviewStatus) query = query.Where(m => m.ReviewStatus == (int)ReviewStatus.Confirmed);
@@ -137,6 +151,9 @@ public class MistakeItemRepository : IMistakeItemRepository
         public string StudentId { get; set; } = string.Empty;
         public int Subject { get; set; }
         public int Grade { get; set; }
+        public string? MaterialKind { get; set; }
+        public Guid? MaterialId { get; set; }
+        public Guid? MaterialQuestionId { get; set; }
         public string SourceUploadId { get; set; } = string.Empty;
         public List<SourceRegionEntry> SourceRegions { get; set; } = new();
         public int ReviewStatus { get; set; }
@@ -159,6 +176,9 @@ public class MistakeItemRepository : IMistakeItemRepository
             StudentId = entity.StudentId,
             Subject = entity.Subject,
             Grade = entity.Grade,
+            MaterialKind = entity.MaterialKind,
+            MaterialId = entity.MaterialId,
+            MaterialQuestionId = entity.MaterialQuestionId,
             SourceUploadId = entity.SourceUploadId,
             SourceRegions = entity.SourceRegions,
             ReviewStatus = entity.ReviewStatus,
@@ -180,6 +200,9 @@ public class MistakeItemRepository : IMistakeItemRepository
         StudentId = entity.StudentId,
         Subject = entity.Subject,
         Grade = entity.Grade,
+        MaterialKind = entity.MaterialKind,
+        MaterialId = entity.MaterialId,
+        MaterialQuestionId = entity.MaterialQuestionId,
         SourceUploadId = entity.SourceUploadId,
         SourceRegions = entity.SourceRegions?.Select(r => new SourceRegionModel
         {
@@ -215,6 +238,9 @@ public class MistakeItemRepository : IMistakeItemRepository
             StudentId = entity.StudentId,
             Subject = entity.Subject,
             Grade = entity.Grade,
+            MaterialKind = entity.MaterialKind,
+            MaterialId = entity.MaterialId,
+            MaterialQuestionId = entity.MaterialQuestionId,
             SourceUploadId = entity.SourceUploadId,
             SourceRegions = entity.SourceRegions?.Select(r => new SourceRegionModel
             {

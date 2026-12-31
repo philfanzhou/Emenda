@@ -8,6 +8,9 @@ Mistake Learning owns the original question, the learner’s answer at the time,
 某个 Student 在学习中产生并需要追踪的错误记录。
 _Avoid_: Question、Upload Record
 
+**Material Origin**:
+A student's worksheet upload, exam or submitted homework and the question within that material. The original question ID is separate from both a catalog question ID and a processing job. Re-practice is homework.
+
 **Source Upload**:
 Mistake Item 所依据的来源引用（自动提取为 `extract:{jobId}`）。
 _Avoid_: Upload Record Ownership、Document File

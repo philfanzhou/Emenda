@@ -7,6 +7,31 @@ namespace Emenda.Service.Tests;
 public sealed class MistakeListPostgresTests
 {
     [Fact]
+    public async Task MaterialCountsAndPagesUseTheSameConfirmedStudentAndParent()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var material = Guid.NewGuid();
+        var empty = Guid.NewGuid();
+        var rows = Enumerable.Range(0, 6).Select(i => new MistakeItemEntity
+        {
+            StudentId = i == 4 ? "other" : "student", SourceUploadId = $"unrelated-{i}",
+            MaterialKind = i == 5 ? "exam" : "worksheet", MaterialId = material, MaterialQuestionId = Guid.NewGuid(),
+            Subject = 2, Grade = 9, ReviewStatus = i switch { 2 => 1, 3 => 3, _ => 2 }
+        }).ToArray();
+        db.MistakeItems.AddRange(rows);
+        await db.SaveChangesAsync();
+        var repository = new MistakeItemRepository(db);
+        var counts = await repository.CountMaterialsAsync("student", "worksheet", [material, empty], default);
+        Assert.Equal(0, counts[empty]);
+        Assert.Equal(2, counts[material]);
+        var (page, total) = await repository.GetListAsync("student", 2, 9, 0, 1, 1, null, "worksheet", material);
+        Assert.Equal(counts[material], total);
+        Assert.Contains(Assert.Single(page).MaterialQuestionId, rows.Take(2).Select(m => m.MaterialQuestionId));
+        Assert.Empty((await repository.GetListAsync("student", 2, 9, 0, 1, 5, null, "homework", material)).Items);
+    }
+
+    [Fact]
     public async Task PagingBreaksTimestampTiesAndDoesNotTrackReadOnlyRows()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
