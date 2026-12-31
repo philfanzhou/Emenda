@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+using ServiceMantle.ApiKey;
 using Emenda.Host.Authentication;
 using Emenda.Host.Services.Extraction;
 using Microsoft.Extensions.Options;
@@ -125,6 +125,8 @@ public static class AdminConsoleEndpoints
                 maskedKey = Mask(entry.ApiKey),
                 source = entry.Source == CallerEntrySource.Configuration ? "configuration" : "dynamic",
                 enabled = entry.Enabled,
+                scopes = entry.Scopes,
+                expiresAt = entry.ExpiresAt,
                 canOperateExtractions = entry.CanOperateExtractions,
                 note = entry.Note,
                 createdAtUtc = entry.CreatedAtUtc,
@@ -138,7 +140,7 @@ public static class AdminConsoleEndpoints
         HttpContext http,
         CancellationToken ct)
     {
-        var body = await ReadJsonBody(http, ct).ConfigureAwait(false);
+        using var body = await ReadJsonBody(http, ct).ConfigureAwait(false);
         var name = BodyString(body, "name");
         var note = BodyString(body, "note") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(name))
@@ -148,7 +150,12 @@ public static class AdminConsoleEndpoints
             return StoreUnavailable();
         try
         {
-            var entry = await store.UpsertAsync(name, GenerateKey(), Actor(http), note, ct).ConfigureAwait(false);
+            if (!TryAccess(body!, out var scopes, out var expiry, out _))
+                return Results.BadRequest(new { message = "Invalid scopes or expiration." });
+            if (await FindCallerAsync(registry, name, ct) != null)
+                return Results.Conflict(new { message = "Caller already exists. Rotate its credential instead." });
+            var entry = await store.CreateAsync(name, GenerateKey(), Actor(http), note, scopes ?? [], expiry, ct);
+            http.Response.Headers.CacheControl = "no-store";
             return Results.Json(new { success = true, data = new { name = entry.Name, apiKey = entry.ApiKey } });
         }
         catch (ArgumentException ex)
@@ -181,6 +188,7 @@ public static class AdminConsoleEndpoints
         var existing = await FindCallerAsync(registry, name, ct).ConfigureAwait(false);
         if (existing is null)
             return CallerNotFound();
+        http.Response.Headers.CacheControl = "no-store";
         var rotated = await store.RotateAsync(existing, GenerateKey(), Actor(http), ct).ConfigureAwait(false);
         if (rotated is null) return CallerNotFound();
         return Results.Json(new { success = true, data = new { name = rotated.Name, apiKey = rotated.ApiKey } });
@@ -201,20 +209,28 @@ public static class AdminConsoleEndpoints
         var canOperateExtractions = BodyBool(body, capability);
         if (canOperateExtractions is null && body.RootElement.TryGetProperty(capability, out _))
             return Results.Json(new { success = false, message = "canOperateExtractions 必须是布尔值。" }, statusCode: 400);
+        if (canOperateExtractions == true &&
+            (await FindCallerAsync(registry, name, ct))?.Scopes is { } current &&
+            !current.Contains(ReviewAccess.Product))
+            return Results.BadRequest(new { message = "Operations require product access." });
+        if (!TryAccess(body, out var scopes, out var expiry, out var replaceExpiry) ||
+            scopes != null && canOperateExtractions != null)
+            return Results.BadRequest(new { message = "Invalid scopes or expiration." });
         var enabled = BodyBool(body, "enabled");
         var note = BodyString(body, "note");
-        var updated = await store.UpdateAsync(name, enabled, note, canOperateExtractions, ct).ConfigureAwait(false);
+        var updated = await store.UpdateAsync(name, enabled, note, canOperateExtractions, ct, scopes, expiry, replaceExpiry).ConfigureAwait(false);
+        if (updated != null) Audit(http, "updated", updated.Name);
         return updated is null
             ? CallerNotFound()
             : Results.Json(new
             {
                 success = true,
-                data = new { name = updated.Name, enabled = updated.Enabled, canOperateExtractions = updated.CanOperateExtractions }
+                data = new { name = updated.Name, enabled = updated.Enabled, canOperateExtractions = updated.CanOperateExtractions, updated.Scopes, updated.ExpiresAt }
             });
     }
 
     private static async Task<IResult> DeleteCaller(
-        string name, CallerRegistry registry, CancellationToken ct)
+        string name, CallerRegistry registry, HttpContext http, CancellationToken ct)
     {
         var store = registry.DynamicStore;
         if (store is null)
@@ -222,6 +238,7 @@ public static class AdminConsoleEndpoints
         if (await IsConfigurationManagedAsync(registry, name, ct).ConfigureAwait(false))
             return ConfigurationManaged();
         var removed = await store.RemoveAsync(name, ct).ConfigureAwait(false);
+        if (removed != null) Audit(http, "deleted", removed.Name);
         return removed is null
             ? CallerNotFound()
             : Results.Json(new { success = true, data = new { name = removed.Name } });
@@ -281,10 +298,30 @@ public static class AdminConsoleEndpoints
     private static string Actor(HttpContext http) =>
         http.User.Identity?.Name is { Length: > 0 } name ? name : http.User.FindFirst("sub")?.Value ?? "admin";
 
-    private static string GenerateKey()
+    private static void Audit(HttpContext http, string operation, string caller) =>
+        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Emenda.CallerAudit")
+            .LogInformation("Administrator {Actor} {Operation} caller {Caller}", Actor(http), operation, caller);
+
+    private static string GenerateKey() => ApiCredential.GenerateKey();
+
+    private static bool TryAccess(JsonDocument body, out string[]? scopes, out DateTimeOffset? expiry, out bool replaceExpiry)
     {
-        var bytes = RandomNumberGenerator.GetBytes(32);
-        return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        scopes = null;
+        expiry = null;
+        replaceExpiry = body.RootElement.TryGetProperty("expiresAt", out var date);
+        if (replaceExpiry && date.ValueKind != JsonValueKind.Null)
+        {
+            if (date.ValueKind != JsonValueKind.String || !date.TryGetDateTimeOffset(out var value)) return false;
+            expiry = value;
+        }
+        if (!body.RootElement.TryGetProperty("scopes", out var grants)) return true;
+        if (grants.ValueKind != JsonValueKind.Array ||
+            grants.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String ||
+                !ReviewAccess.Assignable.Names.Contains(x.GetString()!))) return false;
+        scopes = grants.EnumerateArray().Select(x => x.GetString()!).Distinct().ToArray();
+        return scopes.Contains(ReviewAccess.Product)
+            ? scopes.All(scope => scope is ReviewAccess.Product or ReviewAccess.Extraction)
+            : !scopes.Contains(ReviewAccess.Extraction);
     }
 
     private static string Mask(string key) =>

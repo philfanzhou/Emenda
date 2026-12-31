@@ -35,6 +35,10 @@ dialog { width:min(480px,90vw); border:1px solid var(--line); border-radius:12px
 dialog::backdrop { background:#21264055; }
 dialog input { display:block; width:100%; margin:5px 0 14px; }
 dialog label { font-size:14px; font-weight:600; }
+dialog .permissions { margin:10px 0 16px; display:grid; gap:6px; }
+.permissions label { display:flex; align-items:center; gap:8px; font-weight:400; }
+.permissions input { margin:0; width:auto; }
+dialog { max-height:90vh; overflow:auto; }
 dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
 #mcpKeys>div { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--line); }
 #mcpKeys { max-height:30vh; overflow:auto; margin-bottom:16px; }
@@ -66,7 +70,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     <button id="signIn" class="primary" type="button">使用统一身份登录</button>
   </section>
   <section id="console" class="hidden">
-    <div class="page-title"><div><h1>调用方凭据</h1><p class="muted">管理各接入服务使用的 <code>X-Emenda-Api-Key</code>。</p></div>
+    <div class="page-title"><div><h1>调用方凭据</h1><p class="muted">管理服务凭据和权限。支持 <code>X-Api-Key</code>，兼容 <code>X-Emenda-Api-Key</code>。</p></div>
       <button id="openCreate" disabled class="primary" type="button">＋ 新建调用方</button></div>
     <div class="card"><div class="toolbar spread">
       <div class="filters" aria-label="按状态筛选"><button data-filter="all">全部</button><button data-filter="on">已启用</button><button data-filter="off">已停用</button></div>
@@ -78,7 +82,10 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       <p class="muted">部署配置 <code>Emenda:Security:Callers</code> · 动态存储 <code>{{System.Net.WebUtility.HtmlEncode(state.DynamicPath)}}</code></p></details>
     <dialog id="createDialog" aria-labelledby="createTitle"><form id="createForm">
       <h2 id="createTitle">新建调用方</h2><label>调用方名称<input id="newName" maxlength="128" placeholder="例如 study-platform" required></label>
-      <label>备注（可选）<input id="newNote"></label><div class="row"><button class="primary" id="create">创建凭据</button><button type="button" data-close>取消</button></div>
+      <label>备注（可选）<input id="newNote"></label>
+      <div id="createScopes" class="permissions"></div>
+      <label>有效期至（本地时间，可选）<input type="datetime-local" id="newExpiry"></label>
+      <div class="row"><button class="primary" id="create">创建凭据</button><button type="button" data-close>取消</button></div>
     </form></dialog>
     <dialog id="mcpDialog" aria-labelledby="mcpTitle">
       <h2 id="mcpTitle">MCP 只读密钥</h2>
@@ -90,6 +97,12 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
         <div class="row"><button class="primary" id="issueMcp">签发只读密钥</button><button type="button" data-close>关闭</button></div>
       </form>
     </dialog>
+    <dialog id="scopeDialog" aria-labelledby="scopeTitle"><form id="scopeForm">
+      <h2 id="scopeTitle"></h2><p class="muted">保存后仅授予勾选的权限。批阅服务需要单独配置身份和数据归属。</p>
+      <div id="editScopes" class="permissions"></div>
+      <label>有效期至（本地时间，留空为长期有效）<input type="datetime-local" id="editExpiry"></label>
+      <div class="row"><button class="primary" id="saveAccess">保存权限</button><button type="button" data-close>取消</button></div>
+    </form></dialog>
     <dialog id="actionDialog" aria-labelledby="actionTitle"><h2 id="actionTitle"></h2><div id="actions" class="row"></div></dialog>
     <dialog id="keyDialog" aria-labelledby="keyTitle"><h2 id="keyTitle"></h2><p class="muted">密钥仅显示一次，请复制并妥善保存。</p><code id="newKey"></code><button type="button" data-close>关闭</button></dialog>
   </section>
@@ -204,6 +217,8 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       const row = rows.insertRow(), name = row.insertCell();
       name.append(element('strong', c.name), element('div', c.note || '—', 'muted'));
       const dynamic = c.source === 'dynamic';
+      name.append(element('div', c.scopes == null ? '兼容原有授权' : c.scopes.join(' · ') || '未授权', 'muted'));
+      if (c.expiresAt) name.append(element('div', '到期时间 ' + new Date(c.expiresAt).toLocaleString('zh-CN'), 'muted'));
       row.insertCell().append(element(dynamic ? 'code' : 'span', dynamic ? c.maskedKey : '由部署配置保管'));
       row.insertCell().textContent = dynamic ? '数据库' : '部署配置';
       row.insertCell().append(
@@ -213,7 +228,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       const actions = row.insertCell();
       if (dynamic) {
         actions.append(action('更多', () => openActions(c)));
-      } else actions.textContent = '配置管理';
+      } else actions.append(action('转为动态凭据', () => rotateCaller(c)));
       if (c.mcpKeys) actions.append(action('MCP 密钥 (' + c.mcpKeys.length + ')', () => openMcp(c), 'link'));
       const headings = rows.closest('table').tHead.rows[0].cells;
       for (let i = 1; i < actions.cellIndex; i++) row.cells[i].dataset.label = headings[i].textContent;
@@ -279,16 +294,59 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     };
     dialog.showModal();
   }
+  const scopeNames = {
+    'product.access':'产品 API 访问', 'extraction.operate':'跨调用方试卷运维',
+    'review.read':'批阅读取', 'review.write':'批阅保存', 'review.tasks':'批阅任务与反馈',
+    'mistake.collect':'错题收录', 'mistake.recrop':'错题重裁', 'mistake.sync':'错题纠正同步'
+  };
+  function showScopes(id, selected) {
+    const list = $(id);
+    list.replaceChildren();
+    for (const [value, text] of Object.entries(scopeNames)) {
+      const label = element('label', text + ' · ' + value);
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.value = value; box.checked = selected.includes(value);
+      label.prepend(box); list.append(label);
+    }
+  }
+  function permissions(id, date) {
+    const scopes = Array.from($(id).querySelectorAll('input:checked'), b => b.value);
+    if (scopes.includes('product.access') && scopes.some(s => /^(review|mistake)[.]/.test(s)))
+      throw new Error('批阅服务需使用独立凭据，请勿同时授予产品 API 访问权限。');
+    if (scopes.includes('extraction.operate') && !scopes.includes('product.access'))
+      throw new Error('试卷运维需要产品 API 访问权限。');
+    return { scopes, expiresAt: $(date).value ? new Date($(date).value).toISOString() : null };
+  }
+  function editScopes(c) {
+    const dialog = $('scopeDialog');
+    $('scopeTitle').textContent = '权限与有效期 · ' + c.name;
+    showScopes('editScopes', c.scopes ?? ['product.access', ...(c.canOperateExtractions ? ['extraction.operate'] : [])]);
+    const date = c.expiresAt && new Date(c.expiresAt);
+    $('editExpiry').value = date ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,16) : '';
+    $('scopeForm').onsubmit = async event => {
+      event.preventDefault();
+      if (c.scopes == null && !confirm('切换到显式权限后，原有双密钥批阅通道将不再对该凭据生效。确认继续？')) return;
+      $('saveAccess').disabled = true;
+      try {
+        await withCsrf('PUT', callerUrl(c), permissions('editScopes', 'editExpiry'));
+        dialog.close(); await reload();
+      } catch (error) { if (error.message !== 'unauthenticated') alert(error.message); }
+      finally { $('saveAccess').disabled = false; }
+    };
+    dialog.showModal();
+  }
+  async function rotateCaller(c) {
+    if (!confirm('轮换 ' + c.name + ' 的密钥？原密钥会立即失效，同名部署凭据将被覆盖。')) return;
+    $('actionDialog').close();
+    const result = await withCsrf('POST', callerUrl(c) + '/rotate');
+    showKey('已轮换 ' + c.name, result.data.apiKey); await reload();
+  }
   function openActions(c) {
     const dialog = $('actionDialog');
     $('actionTitle').textContent = c.name;
     $('actions').replaceChildren(
-      action('轮换密钥', async () => {
-        if (!confirm('轮换 ' + c.name + ' 的密钥？旧密钥会立即失效。')) return;
-        dialog.close();
-        const result = await withCsrf('POST', callerUrl(c) + '/rotate');
-        showKey('已轮换 ' + c.name, result.data.apiKey); await reload();
-      }),
+      action('权限与有效期', () => { dialog.close(); editScopes(c); }),
+      action('轮换密钥', () => rotateCaller(c)),
       action(c.enabled ? '停用' : '启用', async () => {
         if (c.enabled && !confirm('停用 ' + c.name + '？使用其密钥的请求将被拒绝。')) return;
         dialog.close(); await withCsrf('PUT', callerUrl(c), {enabled:!c.enabled}); await reload();
@@ -327,7 +385,10 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       loading = false; loadError = error.message || '未知错误'; renderCallers();
     }
   }
-  $('openCreate').onclick = () => $('createDialog').showModal();
+  $('openCreate').onclick = () => {
+    showScopes('createScopes', []);
+    $('createDialog').showModal();
+  };
   $('createDialog').oncancel = event => { if ($('create').disabled) event.preventDefault(); };
   $('createForm').onsubmit = async event => {
     event.preventDefault();
@@ -335,11 +396,11 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     const name = $('newName').value.trim(), note = $('newNote').value.trim();
     if (!name) { $('newName').focus(); return; }
     const existing = lastCallers.find(c => c.name.toLowerCase() === name.toLowerCase());
-    if (existing && !confirm('已存在调用方 ' + existing.name + '。继续将生成新密钥并覆盖同名凭据，旧密钥立即失效。')) return;
+    if (existing) { alert('调用方名称已存在，请使用轮换密钥操作。'); return; }
     $('createDialog').querySelector('[data-close]').disabled = true;
     $('create').disabled = true;
     try {
-      const result = await withCsrf('POST', '/admin/api/callers', {name, note});
+      const result = await withCsrf('POST', '/admin/api/callers', {name, note, ...permissions('createScopes', 'newExpiry')});
       $('createDialog').close(); $('createForm').reset(); showKey('已创建 ' + name, result.data.apiKey); await reload();
     } catch (error) { if (error.message !== 'unauthenticated') alert('创建失败：' + error.message); }
     finally { $('create').disabled = false; $('createDialog').querySelector('[data-close]').disabled = false; }

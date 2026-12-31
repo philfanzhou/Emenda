@@ -50,7 +50,7 @@ signs in on `/setup/authorize` and selects a student. The agent receives a short
 read-only key. Each request rechecks portal access. Administrator-issued keys still work.
 Both methods limit access to one caller and one student's confirmed mistakes.
 
-Business requests under `/api/*` must carry `X-Emenda-Api-Key`. Health (`/health/live`,
+Business requests under `/api/*` must carry one `X-Api-Key` or the compatible `X-Emenda-Api-Key`. See the [scoped caller rollout](docs/development/AdminConsole.md#scoped-product-callers). Health (`/health/live`,
 `/health/ready`), the contract endpoint (`/contracts/*`) and the root endpoint stay
 anonymous. Callers own student authorization; API keys identify trusted backends, not
 isolated tenants. Review rejection changes local state and preserves images. See

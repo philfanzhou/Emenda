@@ -21,6 +21,9 @@ public sealed class ProductCallerAuthenticationOptions
 
 public sealed class ProductCallerCredential
 {
+    public string[]? Scopes { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+
     public string Name { get; set; } = string.Empty;
 
     public string ApiKey { get; set; } = string.Empty;

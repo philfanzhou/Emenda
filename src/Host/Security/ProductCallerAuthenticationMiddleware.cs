@@ -1,9 +1,11 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using ServiceMantle.ApiKey.Http;
 
 namespace Emenda.Host.Security;
 
 /// <summary>
-/// Authenticates product callers with <c>X-Emenda-Api-Key</c> and rejects
+/// Authenticates product callers with <c>X-Api-Key</c> or <c>X-Emenda-Api-Key</c> and rejects
 /// unauthenticated access to the business <c>/api</c> surface. Health,
 /// contract and root endpoints stay anonymous. The caller name is recorded on
 /// the request for audit and logging; student ownership is not resolved here
@@ -43,8 +45,7 @@ public sealed class ProductCallerAuthenticationMiddleware
     }
 
     public async Task InvokeAsync(
-        HttpContext context,
-        CallerRegistry registry)
+        HttpContext context)
     {
         if (!context.Request.Path.StartsWithSegments("/api"))
         {
@@ -52,24 +53,18 @@ public sealed class ProductCallerAuthenticationMiddleware
             return;
         }
 
-        var provided = context.Request.Headers[ProductCallerAuthenticationOptions.ApiKeyHeaderName].ToString();
-        CallerAuthenticationMatch? match;
-        try
+        var result = await context.AuthenticateAsync(ApiKeyHandler.SchemeName);
+        if (!result.Succeeded || result.Principal?.Identity?.Name is not { } caller)
         {
-            match = await registry.MatchAsync(provided, context.RequestAborted).ConfigureAwait(false);
-        }
-        catch (DynamicCallerStoreUnavailableException)
-        {
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            await context.Response.WriteAsJsonAsync(new
+            await context.ChallengeAsync(ApiKeyHandler.SchemeName);
+            if (context.Response.StatusCode == StatusCodes.Status503ServiceUnavailable)
             {
-                success = false,
-                message = "caller credential storage unavailable"
-            }, context.RequestAborted).ConfigureAwait(false);
-            return;
-        }
-        if (match is not { } caller)
-        {
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    success = false, message = "caller credential storage unavailable"
+                }, context.RequestAborted);
+                return;
+            }
             _logger.LogWarning(
                 "Product caller authentication failed for {Method} {Path}",
                 SanitizeForLog(context.Request.Method),
@@ -84,15 +79,49 @@ public sealed class ProductCallerAuthenticationMiddleware
             return;
         }
 
-        context.Items[ExtractionOperationsItemKey] = caller.CanOperateExtractions ? OperationsGranted : OperationsDenied;
-        context.Items[CallerNameItemKey] = caller.Name;
-        context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            new[]
+        context.User = result.Principal;
+        var isReview = context.GetEndpoint()?.Metadata.GetMetadata<ReviewAccess>() != null;
+        if (!isReview && !ReviewAccess.Granted(context, ReviewAccess.Product))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        context.Items[ExtractionOperationsItemKey] = ReviewAccess.Granted(context, ReviewAccess.Extraction)
+            ? OperationsGranted : OperationsDenied;
+        var owner = caller;
+        if (isReview && !ReviewAccess.Granted(context, ReviewAccess.Legacy))
+        {
+            // Credentials identify the process. Admission IDs use the historical product owner.
+            var config = context.RequestServices.GetRequiredService<IConfiguration>();
+            var configuredOwner = config["MaterialReview:Owner"];
+            if (caller != config["MaterialReview:AdapterAppId"] || string.IsNullOrWhiteSpace(configuredOwner) ||
+                ReviewAccess.Granted(context, ReviewAccess.Product))
             {
-                new Claim(ClaimTypes.Name, caller.Name),
-                new Claim("emenda:caller", caller.Name)
-            },
-            authenticationType: "ProductCaller"));
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            var registry = context.RequestServices.GetRequiredService<CallerRegistry>();
+            try
+            {
+                var entries = await registry.ListAsync(context.RequestAborted);
+                if (!entries.Any(e => e.Name == configuredOwner && e.Enabled &&
+                    (e.ExpiresAt == null || e.ExpiresAt > DateTimeOffset.UtcNow) &&
+                    (e.Scopes == null || e.Scopes.Contains(ReviewAccess.Product))))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+            }
+            catch (DynamicCallerStoreUnavailableException)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+            owner = configuredOwner;
+            _logger.LogInformation("Review adapter {AppId} acting for product {Owner}", caller, owner);
+        }
+        context.Items[CallerNameItemKey] = owner;
+        context.User.AddIdentity(new ClaimsIdentity([new Claim("emenda:caller", caller)], "ProductCaller"));
 
         await _next(context).ConfigureAwait(false);
     }

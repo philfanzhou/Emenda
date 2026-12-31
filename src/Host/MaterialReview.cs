@@ -34,11 +34,17 @@ internal sealed partial class MaterialReview(ExamReportStore reports, ExamPublic
     {
         http.Response.Headers.CacheControl = "no-store";
         if (http.Items[ProductCallerAuthenticationMiddleware.CallerNameItemKey] is not string caller ||
-            string.IsNullOrWhiteSpace(caller) || service.DbCaller != caller ||
-            config["MaterialReview:Key"] is not { Length: >= 32 } key || string.IsNullOrWhiteSpace(key) ||
-            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key),
-                Encoding.UTF8.GetBytes(http.Request.Headers["X-Material-Review"].ToString())))
+            string.IsNullOrWhiteSpace(caller) || service.DbCaller != caller)
             return Results.Unauthorized();
+        if (ReviewAccess.Granted(http, ReviewAccess.Legacy))
+        {
+            if (config["MaterialReview:Key"] is not { Length: >= 32 } key || string.IsNullOrWhiteSpace(key) ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key),
+                    Encoding.UTF8.GetBytes(http.Request.Headers["X-Material-Review"].ToString())))
+                return Results.Unauthorized();
+        }
+        else if (ReviewAccess.Required(operation) is not { } permission || !ReviewAccess.Granted(http, permission))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
         if (input.Student == Guid.Empty || input.Actor == Guid.Empty || input.Subjects is not { Length: > 0 and <= 9 } ||
             input.Subjects.Any(x => x is < 1 or > 9) || input.Kind is not ("exam" or "worksheet" or "mistake" or "homework") ||
             input.Kind == "homework" && operation is not ("admitted" or "admit" or "recrop" or "sync") ||

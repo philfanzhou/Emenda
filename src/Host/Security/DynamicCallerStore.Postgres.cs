@@ -75,7 +75,9 @@ public sealed partial class DynamicCallerStore
             caller.ApiKeyDigest = Convert.ToHexString(Digest(caller.ApiKey));
             caller.ApiKey = string.Empty;
         }
-        return JsonSerializer.Serialize(new DynamicCallerDocument { Version = 3, Callers = callers, McpKeys = keys }, DocumentJson);
+        // A v3 writer must never silently erase a restriction it cannot interpret.
+        var version = callers.Any(c => c.Scopes != null || c.ExpiresAt != null) ? 4 : 3;
+        return JsonSerializer.Serialize(new DynamicCallerDocument { Version = version, Callers = callers, McpKeys = keys }, DocumentJson);
     }
 
     private async Task LoadAsync(CancellationToken ct)
@@ -105,7 +107,7 @@ public sealed partial class DynamicCallerStore
         await using var row = await cmd.ExecuteReaderAsync(ct);
         if (!await row.ReadAsync(ct)) throw new InvalidDataException("Missing PostgreSQL caller registry.");
         var document = JsonSerializer.Deserialize<DynamicCallerDocument>(row.GetString(1), DocumentJson);
-        if (document is not { Version: 3, Callers: not null })
+        if (document is not { Version: 3 or 4, Callers: not null })
             throw new InvalidDataException("Invalid PostgreSQL caller registry.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var caller in document.Callers)
@@ -115,6 +117,7 @@ public sealed partial class DynamicCallerStore
                     : caller.ApiKeyDigest is not { Length: 64 } || !caller.ApiKeyDigest.All(char.IsAsciiHexDigit)))
                 throw new InvalidDataException("Invalid PostgreSQL caller entry.");
             Validate(caller.Name, "digest");
+            if (caller.Scopes != null) ReviewAccess.Assignable.Validate(caller.Scopes);
         }
         ValidateMcpKeys(document.McpKeys);
         _revision = row.GetInt64(0);

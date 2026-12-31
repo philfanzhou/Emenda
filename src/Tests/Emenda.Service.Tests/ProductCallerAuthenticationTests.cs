@@ -141,8 +141,11 @@ public sealed class ProductCallerAuthenticationTests
         using var services = new ServiceCollection().Configure<ProductCallerAuthenticationOptions>(options =>
         {
             options.Callers = [new ProductCallerCredential { Name = "administrator", ApiKey = CallerKey }];
-        }).BuildServiceProvider();
-        var registry = new CallerRegistry(services.GetRequiredService<IOptionsMonitor<ProductCallerAuthenticationOptions>>());
+        }).AddLogging().AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()).AddSingleton<CallerRegistry>()
+            .AddSingleton<ServiceMantle.ApiKey.ICallerSource, ProductCallerSource>()
+            .AddServiceMantleApiKey(ReviewAccess.Catalog, ProductCallerAuthenticationOptions.ApiKeyHeaderName)
+            .BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = services };
         http.Request.Path = "/api/probe";
         if (!missingKey) http.Request.Headers[ProductCallerAuthenticationOptions.ApiKeyHeaderName] = CallerKey;
@@ -153,7 +156,7 @@ public sealed class ProductCallerAuthenticationTests
         var middleware = new ProductCallerAuthenticationMiddleware(
             _ => Task.CompletedTask, NullLogger<ProductCallerAuthenticationMiddleware>.Instance);
 
-        await middleware.InvokeAsync(http, registry);
+        await middleware.InvokeAsync(http);
 
         var rejection = ProductCallerAuthenticationMiddleware.RequireExtractionOperations(http);
         rejection.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(expectedStatus);
@@ -165,15 +168,18 @@ public sealed class ProductCallerAuthenticationTests
         using var services = new ServiceCollection().Configure<ProductCallerAuthenticationOptions>(options =>
         {
             options.Callers = [new ProductCallerCredential { Name = CallerName, ApiKey = CallerKey }];
-        }).BuildServiceProvider();
-        var registry = new CallerRegistry(services.GetRequiredService<IOptionsMonitor<ProductCallerAuthenticationOptions>>());
+        }).AddLogging().AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()).AddSingleton<CallerRegistry>()
+            .AddSingleton<ServiceMantle.ApiKey.ICallerSource, ProductCallerSource>()
+            .AddServiceMantleApiKey(ReviewAccess.Catalog, ProductCallerAuthenticationOptions.ApiKeyHeaderName)
+            .BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = services };
         http.Request.Method = HttpMethods.Get;
         http.Request.Path = "/api/probe\r\nForged entry";
         var logger = new CapturingLogger();
         var middleware = new ProductCallerAuthenticationMiddleware(_ => Task.CompletedTask, logger);
 
-        await middleware.InvokeAsync(http, registry);
+        await middleware.InvokeAsync(http);
 
         http.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         logger.Messages.Should().ContainSingle()

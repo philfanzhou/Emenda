@@ -2,9 +2,16 @@
 
 Schema 54 replaces the ruoyu_signal function. Exams and worksheet uploads still create initial tasks. Mistake inserts, changes to source regions and reopened items still notify readers. They never enqueue an initial review. Initial discovery, task listings and claims exclude mistake initials, including stale pending rows. Feedback uses its existing tickets and permissions. The migration changes no columns and does not backfill historic records.
 
+## Credential rollout
+
+1. Upgrade Emenda first. Set MaterialReview:AdapterAppId to the unique review backend name and MaterialReview:Owner to the exact current product caller name including its stored case. Only server configuration binds the two. The owner must still be active. No request can select another owner.
+2. Create the adapter with review.read, review.write, review.tasks, mistake.collect, mistake.recrop and mistake.sync as needed. Keep product.access off. Leave the shared product key, the original caller name and the old second credential intact during overlap. Existing product credentials alone cannot reach this endpoint.
+3. Switch the trusted client to the dedicated key. Compare admitted IDs before and after, replay admission, verify a recrop and synchronize a correction. The original owner remains the database filter, source caller, extraction job owner and deterministic question link input. Service identity remains the adapter for audit.
+4. Disable the old second credential only after confirming migration. To revert before retirement, remove MaterialReview:ApiKey on Exercita and restart it with the original pair. After retirement, issue a fresh authorized pair if needed. Never restore a revoked credential.
+
 ## Trusted adapter
 
-Exercita uses the existing private POST /api/repractice/review/{operation} service route with both the product caller key and X-Material-Review. Only this trusted adapter resolves the authorized original bytes and derives the following scope from the authenticated Portal request. Never expose this route or keys to an agent.
+Exercita uses the existing private POST /api/repractice/review/{operation} service route with either the original product caller key plus X-Material-Review or a dedicated scoped service key. Only this trusted adapter resolves the authorized original bytes and derives the following scope from the authenticated Portal request. Never expose this route or keys to an agent.
 
 | Operation | Admission payload | Effect |
 | --- | --- | --- |

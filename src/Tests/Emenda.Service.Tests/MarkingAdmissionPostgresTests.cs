@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Emenda.Service.Intake;
 using Emenda.Host;
+using Emenda.Host.Security;
+using ServiceMantle.ApiKey;
 using Emenda.TestFixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -24,6 +26,8 @@ public sealed class MarkingAdmissionPostgresTests
         using var app = factory.WithWebHostBuilder(b =>
         {
             b.UseSetting("MaterialReview:Key", key);
+            b.UseSetting("MaterialReview:AdapterAppId", "exercita");
+            b.UseSetting("MaterialReview:Owner", "http-tests");
             b.ConfigureTestServices(services => services.AddSingleton(Options.Create(new ExtractionOptions())));
         });
         using var client = app.CreateClient();
@@ -73,6 +77,45 @@ public sealed class MarkingAdmissionPostgresTests
         var item = writes[0].GetProperty("itemId").GetGuid();
         Assert.Equal(item, writes[1].GetProperty("itemId").GetGuid());
         Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
+        // Adopt the standard header without changing the owner or weakening the legacy pair.
+        client.DefaultRequestHeaders.Add("X-Api-Key", ExtractionHostFixture.CallerKey);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call("admitted", query)).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Emenda-Api-Key");
+        client.DefaultRequestHeaders.Remove("X-Material-Review");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call("admitted", query)).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Material-Review", key);
+        Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
+
+        var registry = app.Services.GetRequiredService<CallerRegistry>();
+        var store = registry.DynamicStore!;
+        var dedicated = ApiCredential.GenerateKey();
+        await store.CreateAsync("exercita", dedicated, "operator", "", ["review.read"], null, default);
+        client.DefaultRequestHeaders.Remove("X-Material-Review");
+        // A portal still has the old product key. Adapter grants must never reach it.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call("admitted", query)).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Api-Key");
+        client.DefaultRequestHeaders.Add("X-Api-Key", dedicated);
+        client.DefaultRequestHeaders.Add("X-Emenda-Caller", "untrusted");
+        Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
+        var previous = (await registry.ListAsync()).Single(c => c.Name == "exercita");
+        var rotated = ApiCredential.GenerateKey();
+        Assert.NotNull(await store.RotateAsync(previous, rotated, "operator", default));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Call("admitted", query)).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Api-Key");
+        client.DefaultRequestHeaders.Add("X-Api-Key", rotated);
+        client.DefaultRequestHeaders.Add("X-Material-Review", key);
+        // The old second secret must not upgrade a scoped read-only credential.
+        Assert.Equal(HttpStatusCode.Forbidden, (await Call("admit", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/mistakes")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Material-Review");
+        Assert.Equal(id, Assert.Single((await Success("admitted", query)).GetProperty("ids").EnumerateArray()).GetGuid());
+        client.DefaultRequestHeaders.Remove("X-Api-Key");
+        client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", rotated);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Call("admit", request)).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Emenda-Api-Key");
+        client.DefaultRequestHeaders.Add("X-Api-Key", rotated);
+        await store.UpdateAsync(previous.Name, null, null, scopes: ["review.read", "mistake.collect",
+            "mistake.recrop", "mistake.sync"]);
         var retry = await Success("admit", request with { requestId = Guid.NewGuid() });
         Assert.Equal(item, retry.GetProperty("itemId").GetGuid());
         Assert.Equal(HttpStatusCode.Conflict, (await Call("admit", request with { snapshot = "changed" })).StatusCode);
@@ -106,6 +149,7 @@ public sealed class MarkingAdmissionPostgresTests
         Assert.NotEqual(item, other.GetProperty("itemId").GetGuid());
         await using var db = database.CreateContext();
         Assert.Equal(2, await db.MistakeItems.IgnoreQueryFilters().CountAsync());
+        Assert.All(await db.MistakeItems.IgnoreQueryFilters().ToListAsync(), row => Assert.Equal("http-tests", row.SourceCaller));
         Assert.Equal(2, await db.ExtractionQuestions.CountAsync());
         Assert.Equal(2, (await db.MistakeItems.IgnoreQueryFilters().SingleAsync(m => m.Id == item)).ReviewStatus);
         Assert.Equal(0, await db.ExtractionJobs.CountAsync(j => j.Status == "Queued"));

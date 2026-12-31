@@ -21,6 +21,8 @@ public static class ProductCallerAuthenticationExtensions
             services.AddSingleton(provider => new DynamicCallerStore(
                 dynamicPath, provider.GetRequiredService<ILogger<DynamicCallerStore>>()));
         services.AddSingleton<CallerRegistry>();
+        services.AddSingleton<ServiceMantle.ApiKey.ICallerSource, ProductCallerSource>();
+        services.AddServiceMantleApiKey(ReviewAccess.Catalog, ProductCallerAuthenticationOptions.ApiKeyHeaderName);
         Console.WriteLine(string.IsNullOrWhiteSpace(dynamicPath)
             ? "Emenda caller import path: (disabled; Emenda:Security:DynamicCallers:Path is empty)"
             : $"Emenda caller import path: {dynamicPath}");

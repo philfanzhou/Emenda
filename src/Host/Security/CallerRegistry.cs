@@ -19,6 +19,9 @@ public enum CallerEntrySource
 /// </summary>
 public sealed class EffectiveCallerEntry
 {
+    public string[]? Scopes { get; init; }
+    public DateTimeOffset? ExpiresAt { get; init; }
+
     public required string Name { get; init; }
 
     public required string ApiKey { get; init; }
@@ -97,6 +100,8 @@ public sealed class CallerRegistry
                     Name = caller.Name,
                     ApiKey = caller.ApiKey,
                     Source = CallerEntrySource.Configuration,
+                    Scopes = caller.Scopes,
+                    ExpiresAt = caller.ExpiresAt,
                     Enabled = true
                 });
             }
@@ -109,32 +114,21 @@ public sealed class CallerRegistry
         return result;
     }
 
-    /// <summary>
-    /// Matches a presented credential with fixed-time comparisons. A key
-    /// shared by multiple effective entries never confers operations access.
-    /// </summary>
+    /// <summary>Resolve the current credential for non-HTTP diagnostics. Never select an ambiguous owner.</summary>
     public async Task<CallerAuthenticationMatch?> MatchAsync(string provided, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(provided)) return null;
-        var providedBytes = DynamicCallerStore.Digest(provided);
-        EffectiveCallerEntry? matched = null;
-        var matches = 0;
-        foreach (var entry in await ListAsync(ct).ConfigureAwait(false))
-        {
-            var expected = entry.ApiKeyDigest == null ? DynamicCallerStore.Digest(entry.ApiKey) : Convert.FromHexString(entry.ApiKeyDigest);
-            if (expected.Length == providedBytes.Length &&
-                System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected, providedBytes))
-            {
-                matches++;
-                if (entry.Enabled) matched = entry;
-            }
-        }
-        return matched is null ? null : new CallerAuthenticationMatch(matched.Name, matches == 1 && matched.CanOperateExtractions);
+        var entries = await ListAsync(ct).ConfigureAwait(false);
+        var credentials = entries.Select(ProductCallerSource.Credential);
+        var match = ServiceMantle.ApiKey.ApiCredential.Match(credentials, provided, DateTimeOffset.UtcNow);
+        return match is null ? null : new CallerAuthenticationMatch(match.AppId,
+            match.Scopes.Contains(ReviewAccess.Extraction) && match.Scopes.Contains(ReviewAccess.Product));
     }
 
     private static EffectiveCallerEntry FromDynamic(string name, DynamicCallerEntry entry) => new()
     {
         Name = name,
+        Scopes = entry.Scopes,
+        ExpiresAt = entry.ExpiresAt,
         ApiKey = entry.ApiKey,
         ApiKeyDigest = entry.ApiKeyDigest,
         Source = CallerEntrySource.Dynamic,

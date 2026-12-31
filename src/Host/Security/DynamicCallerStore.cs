@@ -6,6 +6,9 @@ namespace Emenda.Host.Security;
 /// <summary>Legacy input and one-time issuance can carry a key. PostgreSQL holds its digest only.</summary>
 public sealed class DynamicCallerEntry
 {
+    public string[]? Scopes { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+
     public string Name { get; set; } = string.Empty;
 
     public string ApiKey { get; set; } = string.Empty;
@@ -100,12 +103,18 @@ public sealed partial class DynamicCallerStore
         await WriteCallerAsync(name, apiKey, createdBy, note, null, ct)
             ?? throw new InvalidOperationException("Caller creation failed.");
 
+    internal async Task<DynamicCallerEntry> CreateAsync(string name, string key, string actor, string note,
+        string[] scopes, DateTimeOffset? expiresAt, CancellationToken ct) =>
+        await WriteCallerAsync(name, key, actor, note, null, ct, scopes, expiresAt)
+            ?? throw new ArgumentException("A caller with this name already exists.");
+
     internal Task<DynamicCallerEntry?> RotateAsync(
         EffectiveCallerEntry expected, string apiKey, string actor, CancellationToken ct) =>
         WriteCallerAsync(expected.Name, apiKey, actor, expected.Note, expected, ct);
 
     private async Task<DynamicCallerEntry?> WriteCallerAsync(
-        string name, string apiKey, string createdBy, string note, EffectiveCallerEntry? expected, CancellationToken ct)
+        string name, string apiKey, string createdBy, string note, EffectiveCallerEntry? expected, CancellationToken ct,
+        string[]? initialScopes = null, DateTimeOffset? expiry = null)
     {
         Validate(name, apiKey);
         await _lock.WaitAsync(ct).ConfigureAwait(false);
@@ -117,6 +126,7 @@ public sealed partial class DynamicCallerStore
                 string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
             // Only explicit creation may replace a tombstone. Recheck after loading the
             // latest committed revision because the console looked up the caller earlier.
+            if (initialScopes != null && entry is { Deleted: false }) return null;
             if (expected != null)
             {
                 if (expected.Source == CallerEntrySource.Configuration)
@@ -137,6 +147,9 @@ public sealed partial class DynamicCallerStore
                 entry = new DynamicCallerEntry
                 {
                     Name = name,
+                    Scopes = initialScopes ?? expected?.Scopes?.ToArray(),
+                    ExpiresAt = expiry ?? expected?.ExpiresAt,
+                    CanOperateExtractions = initialScopes?.Contains(ReviewAccess.Extraction) ?? expected?.CanOperateExtractions ?? false,
                     ApiKey = apiKey,
                     Note = note,
                     CreatedAtUtc = now,
@@ -164,7 +177,8 @@ public sealed partial class DynamicCallerStore
 
     /// <summary>Updates caller metadata and grants; deletion tombstones cannot be modified.</summary>
     public async Task<DynamicCallerEntry?> UpdateAsync(
-        string name, bool? enabled, string? note, bool? canOperateExtractions = null, CancellationToken ct = default)
+        string name, bool? enabled, string? note, bool? canOperateExtractions = null, CancellationToken ct = default,
+        string[]? scopes = null, DateTimeOffset? expiresAt = null, bool replaceExpiry = false)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -176,9 +190,23 @@ public sealed partial class DynamicCallerStore
             if (entry is null) return null;
             if (enabled is { } value) entry.Enabled = value;
             if (note is not null) entry.Note = note;
-            if (canOperateExtractions is { } grant) entry.CanOperateExtractions = grant;
+            if (scopes != null)
+            {
+                entry.Scopes = ReviewAccess.Assignable.Validate(scopes);
+                entry.CanOperateExtractions = entry.Scopes.Contains(ReviewAccess.Extraction);
+            }
+            if (replaceExpiry) entry.ExpiresAt = expiresAt;
+            if (canOperateExtractions is { } grant)
+            {
+                entry.CanOperateExtractions = grant;
+                if (entry.Scopes != null)
+                    entry.Scopes = grant ? entry.Scopes.Union([ReviewAccess.Extraction]).ToArray()
+                        : entry.Scopes.Except([ReviewAccess.Extraction]).ToArray();
+            }
             entry.UpdatedAtUtc = DateTimeOffset.UtcNow.ToString(TimestampFormat);
             await SaveAsync(next, null, ct);
+            _logger.LogInformation("Updated caller {Caller}, enabled={Enabled}, scopes={Scopes}, expiry={Expiry}",
+                entry.Name, entry.Enabled, entry.Scopes, entry.ExpiresAt);
             return Clone(entry);
         }
         finally
@@ -200,6 +228,8 @@ public sealed partial class DynamicCallerStore
             if (entry is null) return null;
             var removed = Clone(entry);
             entry.Deleted = true;
+            entry.Scopes = null;
+            entry.ExpiresAt = null;
             entry.Enabled = false;
             entry.CanOperateExtractions = false;
             entry.ApiKey = string.Empty;
@@ -306,6 +336,8 @@ public sealed partial class DynamicCallerStore
     private static DynamicCallerEntry Clone(DynamicCallerEntry entry) => new()
     {
         Name = entry.Name,
+        Scopes = entry.Scopes?.ToArray(),
+        ExpiresAt = entry.ExpiresAt,
         ApiKey = entry.ApiKey,
         ApiKeyDigest = entry.ApiKeyDigest,
         Enabled = entry.Enabled,

@@ -283,7 +283,7 @@ public sealed class DynamicCallerStoreTests : IDisposable
         await store.UpsertAsync("ops-agent", "shared-key", "admin", "");
         await store.UpdateAsync("ops-agent", null, null, canOperateExtractions: true);
 
-        (await Registry(store).MatchAsync("shared-key")).Should().Be(new CallerAuthenticationMatch("ops-agent", false));
+        (await Registry(store).MatchAsync("shared-key")).Should().BeNull();
     }
 
     [Theory]

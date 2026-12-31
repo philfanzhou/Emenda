@@ -82,6 +82,25 @@ through the browser. Keep query strings out of access logs for this route.
 
 [SignaCore hosted-login guide]: https://github.com/philfanzhou/SignaCore/blob/main/docs/integrations/HostedLogin.md
 
+## Scoped product callers
+
+Emenda registers the named ServiceMantle.ApiKey scheme. Accept exactly one X-Api-Key or X-Emenda-Api-Key header on the existing product surface. Authentication uses the same effective registry, expiry, disable and revocation state with either header. Requests with duplicate credentials, expired or disabled keys, or the same key assigned to multiple identities are rejected (401). Missing operation grants return 403. Store outages fail closed (503). Use TLS in transit and suppress credential headers at proxies.
+
+The existing admin session and CSRF protection apply. POST /admin/api/callers accepts a unique name, optional note, scopes array and optional expiresAt (ISO 8601 timestamp with offset). New entries default to zero grants. A duplicate live name returns 409. Use the rotate operation for an existing identity. PUT /admin/api/callers/{name} accepts a complete scopes array or an expiration update. Omission preserves the field, an empty scopes array revokes all grants, and a null expiresAt clears expiry. The UI exposes these operations under caller permissions. Rotation preserves grants, expiry and enabled state.
+
+| Grant | Access |
+|---|---|
+| product.access | Existing product surface, excluding the dedicated review adapter and privileged extraction operations |
+| extraction.operate | Cross-caller extraction operations, requires product.access |
+| review.read | Review context, list, page and admission lookup |
+| review.write | Native review save |
+| review.tasks | Review tasks, lease and feedback operations |
+| mistake.collect / mistake.recrop / mistake.sync | Admit, replace the crop or synchronize the existing question, respectively |
+
+Use a separate review adapter application. Never give the shared portal product key review privileges. The reserved compatibility grant cannot be assigned. Static configuration entries use the existing Name and ApiKey plus optional Scopes and ExpiresAt. Omitted scopes on a preexisting caller retain its legacy behavior including the separate X-Material-Review check. The explicitly selected adapter requires scopes and cannot use product.access. See [target binding and rollout](../Integration/Marking.md#credential-rollout).
+
+The existing registry document stays at version 3 until it contains granular grants or an expiry. Such writes use version 4, in the same JSONB column and revision transaction. A v3-only reader refuses this document. Upgrade all readers and writers before enabling scoped entries. For application rollback, keep the new Emenda reader with the old client credentials and turn off the new client path. Never reinstall a v3-only reader against v4 or restore an obsolete authorization snapshot. Existing MCP keys and student assertion checks remain independent. Remove duplicate key assignments before enabling the new reader.
+
 ## Caller credentials
 
 Caller names are case-insensitive. When a dynamic store is configured, its
@@ -117,7 +136,7 @@ never leaves the browser's cookie jar):
 | Action | Endpoint | Effect |
 |---|---|---|
 | List (masked keys) | `GET /admin/api/callers` | effective, non-deleted callers: name, masked key, source, state, `canOperateExtractions`, note |
-| Create | `POST /admin/api/callers` | generates a 43-char key, shown **once**; explicitly recreates a deleted name with a new key |
+| Create | `POST /admin/api/callers` | generates a 64-character random hexadecimal key, shown **once**; explicitly recreates a deleted name with a new key |
 | Reveal | `GET /admin/api/callers/{name}/secret` | 409 for digest-only and configuration entries. Rotate instead |
 | Rotate | `POST /admin/api/callers/{name}/rotate` | existing caller only; new key revokes the previous one; static entries become dynamic overrides; disabled entries stay disabled |
 | Enable/disable | `PUT /admin/api/callers/{name}` | dynamic entries only; disabling never reactivates their static predecessor |

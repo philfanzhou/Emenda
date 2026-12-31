@@ -146,7 +146,7 @@ public sealed partial class AdminConsoleEndpointTests
         // Create with the CSRF header.
         using var create = new HttpRequestMessage(HttpMethod.Post, "/admin/api/callers")
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { name = "study-platform", note = "test" }), Encoding.UTF8, "application/json")
+            Content = new StringContent(JsonSerializer.Serialize(new { name = "study-platform", note = "test", scopes = new[] { "product.access" } }), Encoding.UTF8, "application/json")
         };
         create.Headers.Add(AdminConsoleConstants.CsrfHeader, token);
         using var createResponse = await client.SendAsync(create);
@@ -154,6 +154,39 @@ public sealed partial class AdminConsoleEndpointTests
         using var createBody = JsonDocument.Parse(await createResponse.Content.ReadAsStringAsync());
         var generatedKey = createBody.RootElement.GetProperty("data").GetProperty("apiKey").GetString();
         generatedKey.Should().NotBeNullOrWhiteSpace();
+
+        using var restricted = new HttpRequestMessage(HttpMethod.Post, "/admin/api/callers")
+        {
+            Content = JsonContent.Create(new { name = "limited" })
+        };
+        restricted.Headers.Add(AdminConsoleConstants.CsrfHeader, token);
+        using var created = await client.SendAsync(restricted);
+        using var issued = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var isolated = issued.RootElement.GetProperty("data").GetProperty("apiKey").GetString()!;
+        async Task<HttpStatusCode> Probe(string header)
+        {
+            using var probe = factory.CreateClient();
+            probe.DefaultRequestHeaders.Add(header, isolated);
+            using var reply = await probe.GetAsync("/api/mistakes");
+            return reply.StatusCode;
+        }
+        async Task<HttpStatusCode> Access(object update)
+        {
+            using var edit = new HttpRequestMessage(HttpMethod.Put, "/admin/api/callers/limited")
+                { Content = JsonContent.Create(update) };
+            edit.Headers.Add(AdminConsoleConstants.CsrfHeader, token);
+            using var result = await client.SendAsync(edit);
+            return result.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, await Probe("X-Api-Key"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Probe("X-Emenda-Api-Key"));
+        Assert.Equal(HttpStatusCode.BadRequest, await Access(new { scopes = new[] { "internal.legacy-pair" } }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Access(new { scopes = new[] { "product.access", "mistake.collect" } }));
+        Assert.Equal(HttpStatusCode.OK, await Access(new { scopes = new[] { "product.access" } }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Probe("X-Api-Key"));
+        Assert.Equal(HttpStatusCode.OK, await Access(new { expiresAt = DateTimeOffset.UnixEpoch }));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Probe("X-Api-Key"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Probe("X-Emenda-Api-Key"));
 
         // The dynamic caller immediately authenticates the product API.
         using var withNewKey = await factory.CreateClient().SendAsync(new HttpRequestMessage(HttpMethod.Get, "/api/mistakes")
