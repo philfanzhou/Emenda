@@ -90,6 +90,13 @@ public sealed class MarkingAdmissionPostgresTests
             subject = 2,
             question = request.question with { answers = new[] { request.question.answers[0] with { judgement = "correct" } } }
         };
+        var issue = Guid.NewGuid();
+        await using (var pending = database.CreateContext())
+            await pending.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO review_task(id,owner,student_id,subject,kind,source_id,version,state,due,attempts,payload,created_at,lease)
+                VALUES ({issue},'http-tests',{student.ToString()},2,'mistake',{item},'before','processing',now(),1,
+                    jsonb_build_object('category','misjudged'),now(),gen_random_uuid())
+                """);
         Assert.Equal(item, (await Success("sync", sync)).GetProperty("itemId").GetGuid());
         Assert.True((await Success("sync", sync)).GetProperty("replayed").GetBoolean());
         await using (var corrected = database.CreateContext())
@@ -149,6 +156,10 @@ public sealed class MarkingAdmissionPostgresTests
             Assert.NotEqual(item, saved.GetProperty("itemId").GetGuid());
             Assert.Equal(HttpStatusCode.Conflict, (await Call("sync", sync, material)).StatusCode);
         }
-        Assert.Equal(0, await db.Database.SqlQueryRaw<int>("""SELECT count(*)::int AS "Value" FROM review_task WHERE kind='mistake'""").SingleAsync());
+        Assert.Equal(issue, await db.Database.SqlQueryRaw<Guid>("""SELECT id AS "Value" FROM review_task WHERE kind='mistake'""").SingleAsync());
+        Assert.Equal(1, await db.Database.SqlQueryRaw<int>("""
+            SELECT count(*)::int AS "Value" FROM review_task
+            WHERE kind='mistake' AND state='superseded' AND lease IS NULL AND result->>'verified'='true'
+            """).SingleAsync());
     }
 }
