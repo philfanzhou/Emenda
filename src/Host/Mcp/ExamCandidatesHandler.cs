@@ -39,7 +39,7 @@ internal sealed class ExamCandidatesHandler(MistakeDbContext db, ExtractionServi
                 recordAssociation = new { state } };
         }
         var cursor = payload.Read<Query>().Cursor;
-        var query = db.MistakeItems.AsNoTracking().Where(m => m.StudentId == call.Student &&
+        var query = db.LearningItems(call.Student).Where(m => m.StudentId == call.Student &&
             m.Subject == call.Subject && m.SourceExamId == call.Exam && m.ReviewStatus == (int)ReviewStatus.Confirmed);
         if (cursor is Guid last)
         {

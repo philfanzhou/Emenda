@@ -5,3 +5,5 @@ Material publication accepts ruoyu-review 2.2.0 documents and keeps accepting 2.
 Migration 54 keeps initial review dispatch for newly eligible exams and caller-owned worksheets. Changes to mistake pictures notify readers without creating an initial review. Pending discovery and initial claims exclude mistakes, including previously queued initial tasks. Explicit feedback remains available. See [marking admission](../Integration/Marking.md).
 
 Extraction uses a separate PostgreSQL session listening on ruoyu_extraction before draining jobs, corrections, supplements and storage cleanup. Retries and running leases set the next deadline. Retained objects sleep until revision or deletion. Reconnect performs a fresh drain. Do not use transaction pooling for listeners. Roll back with the matching database snapshot.
+
+First admission also sends the existing transactional review notification for a separate mistakeAudit ticket. No new listener or polling interval is required. The [admission contract](../Integration/Marking.md#first-admission-audit) defines gating, resolution and replay.
