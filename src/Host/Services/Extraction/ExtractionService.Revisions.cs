@@ -182,7 +182,11 @@ public sealed partial class ExtractionService
                 MistakeSource.SetAnalysis(item, SerializeAnalysis(proposed.Question, job.Version + 1));
                 row.ItemId = item.Id;
                 db.MistakeItems.Add(item);
-                admissions.Add((row.Id, item));
+                // The review API addresses learners by canonical, non-empty UUID.
+                // A legacy external ID could never claim or complete this task.
+                if (Guid.TryParseExact(job.StudentId, "D", out var learner) && learner != Guid.Empty &&
+                    learner.ToString("D") == job.StudentId)
+                    admissions.Add((row.Id, item));
                 db.ProcessLogs.Add(new() { Id = Guid.NewGuid(), MistakeItemId = item.Id, StudentId = job.StudentId,
                     Action = (int)ProcessAction.Created, CreatedAt = now,
                     Details = Payload.Serialize(new { operation = "extraction_created", actor, reason, jobId = job.Id,
@@ -263,20 +267,21 @@ public sealed partial class ExtractionService
                 """, ct);
         }
         foreach (var item in withdrawn)
-        {
-            // Rejection invalidates the old source lease and makes the item
-            // unavailable for a new claim. Retire only this caller's open work.
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE review_task SET state=CASE WHEN payload->>'category'='mistakeAudit' THEN 'completed' ELSE 'superseded' END,lease=NULL,
-                    result=CASE WHEN payload->>'category'='mistakeAudit'
-                        THEN jsonb_build_object('outcome','rejected','verified',true,'revision',{job.Version})
-                        ELSE jsonb_build_object('state','superseded','decision','superseded',
-                            'reason','Source no longer qualifies as a mistake.','verified',true) END
-                WHERE owner={caller} AND student_id={job.StudentId} AND kind='mistake' AND source_id={item.Id}
-                  AND state IN ('pending','processing','retrying','waiting_evidence')
-                """, ct);
-        }
+            await CloseWithdrawnWorkAsync(db, caller, job.StudentId, item.Id, job.Version, Guid.Empty, ct);
     }
+
+    // Leave the feedback ticket that triggered this withdrawal to the queue's receipt writer.
+    internal static Task CloseWithdrawnWorkAsync(MistakeDbContext db, string caller, string student,
+        Guid item, int revision, Guid resolving, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE review_task SET state=CASE WHEN payload->>'category'='mistakeAudit' THEN 'completed' ELSE 'superseded' END,lease=NULL,
+                result=CASE WHEN payload->>'category'='mistakeAudit'
+                    THEN jsonb_build_object('outcome','rejected','verified',true,'revision',{revision})
+                    ELSE jsonb_build_object('state','superseded','decision','superseded',
+                        'reason','Source no longer qualifies as a mistake.','verified',true) END
+            WHERE owner={caller} AND student_id={student} AND kind='mistake' AND source_id={item}
+              AND id <> {resolving} AND state IN ('pending','processing','retrying','waiting_evidence')
+            """, ct);
 
     private static string SerializeAnalysis(ExtractionQuestionDraft question, int version) =>
         Payload.Serialize(new MistakeAnalysisSnapshotDto(question.Statement, question.StudentAnswer,

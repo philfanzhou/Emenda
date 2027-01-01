@@ -57,8 +57,10 @@ public sealed class ExtractionReviewHttpPostgresTests
             Assert.Empty(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
     }
 
-    [Fact]
-    public async Task DirectExtractionAuditUsesTheSavedPictureWithoutAMarkingParent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectExtractionAuditUsesTheSavedPictureWithoutAMarkingParent(bool dispute)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         const string key = "direct-extraction-material-review-fixture";
@@ -95,6 +97,24 @@ public sealed class ExtractionReviewHttpPostgresTests
         var data = evidence.GetProperty("data");
         Assert.Equal(question.Question.Id, data.GetProperty("target").GetProperty("question").GetGuid());
         Assert.Equal(JsonValueKind.Null, data.GetProperty("context").GetProperty("marking").ValueKind);
+        if (dispute)
+        {
+            var uncertain = await Audit("resolve", new { taskId, lease, decision = "insufficient_evidence",
+                reason = "Unclear evidence" });
+            Assert.Equal("waiting_evidence", uncertain.GetProperty("data").GetProperty("state").GetString());
+            var issue = (await Audit("feedback", new { category = "misjudged", note = "Check extraction" }))
+                .GetProperty("data").GetProperty("taskId").GetGuid();
+            var holder = (await Audit("claim", new { taskId = issue })).GetProperty("data").GetProperty("lease").GetGuid();
+            var rejection = new { taskId = issue, lease = holder, decision = "reject", reason = "Incorrect extraction" };
+            Assert.Equal("completed", (await Audit("resolve", rejection)).GetProperty("data").GetProperty("state").GetString());
+            Assert.Empty((await Audit("tasks", new { })).GetProperty("tasks").EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await caller.GetAsync($"/api/mistakes/{id}/images/0")).StatusCode);
+            await using var db = database.CreateContext();
+            Assert.Equal("rejected", await db.Database.SqlQuery<string>($"""
+                SELECT result->>'outcome' AS "Value" FROM review_task WHERE id={taskId} AND lease IS NULL
+                """).SingleAsync());
+            return;
+        }
         var proof = new { taskId, lease, decision = "confirmed", reason = "Picture verified", body = "fixture",
             fragment = data.GetProperty("version").GetString(), revision = ready.Version };
         for (var attempt = 0; attempt < 2; attempt++)
@@ -132,6 +152,10 @@ public sealed class ExtractionReviewHttpPostgresTests
         // Regions stack top to bottom, 16px apart; one region is its own crop.
         Assert.Equal((80, count * 30 + (count - 1) * 16), (picture.Width, picture.Height));
         var itemId = question.ItemId!.Value;
+        await using (var db = database.CreateContext())
+            Assert.Equal(0, await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM review_task WHERE source_id={itemId}
+                """).SingleAsync());
         var itemPath = $"/api/mistakes/{itemId}";
         Assert.Equal($"{itemPath}/images/0", picture.Links!.OriginalUrl);
         var before = await caller.GetByteArrayAsync($"{itemPath}/images/0");
