@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Reports;
 using Emenda.Service.Intake;
@@ -89,7 +89,7 @@ public sealed class PortalExamFixturesTests
         if (directory == null) return;
         var bundle = new
         {
-            key, exam, skill = ExamTeaching.Version, contract = 1, publication = report.Visible(),
+            key, exam, skill = "1.0.0", contract = 1, publication = report.Visible(),
             sha256 = Payload.HashBytes(bytes), pages = source.Originals.Select(p => new
             {
                 p.Position, p.Id, p.Sha256, role = subject == 5 && p.Position >= 9 ? "answer-card" : "paper", bytes = files[p.Id]

@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Emenda.Host;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.HttpContracts;
 
 namespace Emenda.Service.Tests;
@@ -122,15 +122,9 @@ public sealed class MistakeHttpContractTests
                 denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
                 continue;
             }
-            // The published v15 REST artifact predates the MCP guide and transport.
-            if (path == "/setup")
+            if (path == LearningOperations.Route)
             {
-                other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().Equal("GET");
-                continue;
-            }
-            if (path is "/mcp" or "/mcp/")
-            {
-                other.Metadata.GetMetadata<McpAccessRequired>().Should().NotBeNull();
+                other.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().Equal("POST");
                 continue;
             }
             var namespaces = MistakeHttpContract.Definition.GetProperty("x-ruoyu")

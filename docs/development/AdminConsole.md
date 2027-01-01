@@ -123,7 +123,7 @@ The official image sets `Emenda:Security:DynamicCallers:Path` to `/app/data/emen
 1. Stop previous writers. Mount the original version 1 or 2 file for the first start. Only a **new installation** should use `./start.sh --init-callers`. Invalid or missing input blocks the initial import, including authentication with static keys. The database role needs schema creation rights on first start.
 2. Startup takes a transaction-scoped lock and imports all overrides, operations grants, creator and timestamps, tombstones and MCP bindings together. The singleton JSONB document (version 3 for legacy grants, version 4 for explicit scopes or expiry) and its revision form the atomic write boundary. Subsequent starts ignore the file even when every credential has been revoked. Inspect the console and test one permitted and one denied request. Keep the original plaintext file private during rollback validation. It receives no updates. Retire it after acceptance.
 3. Back up the **whole database**, including `emenda_security`, with object storage. Protect the database as sensitive data. Never restore only public tables. In a recovery, isolate traffic and restore both stores before starting Emenda. Verify the registry exists. Read `SELECT configured_names FROM emenda_security.registry` before startup to recover the last configured static names. Recreate deployment credentials under those exact names and replace database, object store, OIDC and service credentials, assertion trust pairs and upstream secrets. Configure the same issuer role policy. Refresh matching clients. No original caller file or application encryption key is required.
-4. Dynamic credentials and standalone MCP tokens are stored as SHA-256 digests. Existing clients can still authenticate with retained tokens. When lost, rotate each credential in the console and securely distribute the one-time result. Rotation retains the caller name, enabled state and extraction operations grant. Standalone MCP rotation retains its ID, caller, student and label. Gateway-only installations manage device grants in the User Portal. Reconcile any revocations after the snapshot before reopening traffic.
+4. Dynamic product credentials use SHA-256 digests. Historical MCP tokens cannot authenticate.
 5. Rolling back to a file-backed binary requires a matching pre-cutover snapshot and reconciliation of subsequent rotations and revocations. Never use stale credentials for a live rollback.
 
 ### Runtime operations
@@ -157,20 +157,7 @@ operations access.
 
 ## Remote agent access
 
-Open **MCP 密钥** for an enabled, unexpired product caller. Issuance, standalone MCP access and pairing require current product access. A review adapter cannot act as a product even if a legacy or product grant is configured for its reserved name. Confirm the exact student ID and label before
-issuing a key. Copy it immediately. The console can revoke this key independently.
-Share the public `/setup` link separately from the key. Never include a credential in
-the link or a chat message. The public page cannot issue, accept or recover a key.
-The [MCP integration guide](../Integration/MCP.md) covers access scope and client setup.
-
-| Action | Endpoint | Result |
-|---|---|---|
-| List | `GET /admin/api/callers` | Each caller's `mcpKeys` includes ID, label, student ID and creation time. A missing dynamic store makes key management unavailable. |
-| Issue | `POST /admin/api/mcp-keys` | Submit `caller`, `studentId` and `label`. Returns `data.id` and the one-time `data.token`. |
-| Rotate | `POST /admin/api/mcp-keys/{id}/rotate` | Replaces the token, retaining its grant. Returns the new token once. |
-| Revoke | `DELETE /admin/api/mcp-keys/{id}` | Returns 204 on success. The key stops working on the next request. |
-
-All mutations require the admin session and CSRF protection. The registry stores only a digest of each random MCP key alongside its grant.
+Use the Ruoyu gateway for consent and revocation. Emenda no longer issues, rotates or accepts standalone MCP credentials. Historical digests survive registry migration for rollback. See [private learning operations](../Integration/MCP.md).
 
 ## Student search in the admin workspace
 

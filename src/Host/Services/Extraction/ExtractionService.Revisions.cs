@@ -134,6 +134,8 @@ public sealed partial class ExtractionService
             """).SingleOrDefaultAsync(ct);
         if (examId.HasValue && worksheetId.HasValue)
             throw new ExtractionException("question_source_conflict", 409);
+        var admissions = new List<(Guid Question, MistakeItemEntity Item)>();
+        var withdrawn = new List<MistakeItemEntity>();
         var published = new List<ExtractionQuestionView>();
         foreach (var proposed in snapshot.Questions)
         {
@@ -149,6 +151,9 @@ public sealed partial class ExtractionService
             MistakeItemEntity? item = row.ItemId is { } itemId ? items.GetValueOrDefault(itemId) : null;
             if (geometryOnly && old is not null)
             {
+                // Marking sync updates the educational fields after publishing this revision.
+                if (item != null && model == "marking" && reason == "sync" && !Rules.Collected(proposed.Question))
+                    withdrawn.Add(item);
                 // A turned page redraws the question's picture; the item shows the redrawn one.
                 if (item is not null && (old.PrimaryImage?.Path != proposed.PrimaryImage?.Path || !old.Images.SequenceEqual(proposed.Images)))
                 {
@@ -177,6 +182,7 @@ public sealed partial class ExtractionService
                 MistakeSource.SetAnalysis(item, SerializeAnalysis(proposed.Question, job.Version + 1));
                 row.ItemId = item.Id;
                 db.MistakeItems.Add(item);
+                admissions.Add((row.Id, item));
                 db.ProcessLogs.Add(new() { Id = Guid.NewGuid(), MistakeItemId = item.Id, StudentId = job.StudentId,
                     Action = (int)ProcessAction.Created, CreatedAt = now,
                     Details = Payload.Serialize(new { operation = "extraction_created", actor, reason, jobId = job.Id,
@@ -189,6 +195,7 @@ public sealed partial class ExtractionService
                 item.Grade = proposed.Question.Grade ?? item.Grade;
                 item.SourceRegions = PublishedRegions(proposed);
                 item.WithdrawnAt = collected ? null : now;
+                if (!collected) withdrawn.Add(item);
                 MistakeSource.SetAnalysis(item, collected
                     ? SerializeAnalysis(proposed.Question, job.Version + 1) : null);
                 // A single-question AI adjustment revises the analysis of the same mistake.
@@ -212,6 +219,7 @@ public sealed partial class ExtractionService
             RetainBeforeCorrection(db, item, actor, reason, job.Version + 1, now);
             item.SourceRegions = [];
             item.WithdrawnAt = now;
+            withdrawn.Add(item);
             MistakeSource.SetAnalysis(item, null);
             item.RootCause = null;
             item.UpdatedAt = now;
@@ -239,6 +247,35 @@ public sealed partial class ExtractionService
         job.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         await PreserveWorksheetSummaryAsync(db, job, ct);
+        // All entry points publish the item and its one audit in the caller's transaction.
+        // Revisions of existing identities, recrops and request replays never enqueue another.
+        // Administrator-owned imports have no delegated learner grant.
+        if (!job.Caller.StartsWith("caller:", StringComparison.Ordinal)) return;
+        var caller = job.Caller["caller:".Length..];
+        foreach (var (id, item) in admissions)
+        {
+            var task = Payload.Identity($"mistake-audit:{id:N}:{item.Id:N}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO review_task(id,owner,student_id,subject,kind,source_id,version,state,due,attempts,payload,created_at)
+                VALUES ({task},{caller},{job.StudentId},{item.Subject},'mistake',{item.Id},{requestKey.ToString("N")},
+                    'pending',now(),0,jsonb_build_object('category','mistakeAudit','question',{id},
+                    'job',{job.Id},'revision',{job.Version}),now())
+                """, ct);
+        }
+        foreach (var item in withdrawn)
+        {
+            // Rejection invalidates the old source lease and makes the item
+            // unavailable for a new claim. Retire only this caller's open work.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE review_task SET state=CASE WHEN payload->>'category'='mistakeAudit' THEN 'completed' ELSE 'superseded' END,lease=NULL,
+                    result=CASE WHEN payload->>'category'='mistakeAudit'
+                        THEN jsonb_build_object('outcome','rejected','verified',true,'revision',{job.Version})
+                        ELSE jsonb_build_object('state','superseded','decision','superseded',
+                            'reason','Source no longer qualifies as a mistake.','verified',true) END
+                WHERE owner={caller} AND student_id={job.StudentId} AND kind='mistake' AND source_id={item.Id}
+                  AND state IN ('pending','processing','retrying','waiting_evidence')
+                """, ct);
+        }
     }
 
     private static string SerializeAnalysis(ExtractionQuestionDraft question, int version) =>

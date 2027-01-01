@@ -1,11 +1,11 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Services.Records;
 using Emenda.Service.Records;
 using Microsoft.EntityFrameworkCore;
-using ModelContextProtocol.Protocol;
+
 
 namespace Emenda.Service.Tests;
 
@@ -19,14 +19,12 @@ public sealed class ExamRecordCommitPostgresTests
         var (handler, call, config, baseline, delta) = await ExamRecordPreflightPostgresTests.PrepareAsync(db);
         var dispatcher = new ExamDispatcher(db, config, [handler]);
         config["Emenda:Mcp:ExamRecordWrites"] = "true";
-        var tools = new List<Tool>();
-        dispatcher.Describe("portal", tools, new JsonObject { ["operations"] = new JsonArray() });
-        Assert.Equal(3, tools.Count);
+        Assert.Equal(3, dispatcher.Available("portal").Count());
         async Task<JsonObject> Invoke(string operation, object input)
         {
             var payload = JsonSerializer.Serialize(input);
             var request = call with { Operation = operation, Digest = ExamDelegation.Hash(Encoding.UTF8.GetBytes(payload)) };
-            var response = await dispatcher.InvokeAsync(request, new CallToolRequestParams
+            var response = await dispatcher.InvokeAsync(request, new LearningRequest
             {
                 Name = operation,
                 Arguments = new Dictionary<string, JsonElement>
@@ -36,7 +34,7 @@ public sealed class ExamRecordCommitPostgresTests
                     ["payload"] = JsonSerializer.SerializeToElement(payload)
                 }
             }, default);
-            var data = JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(response.Content)).Text)!.AsObject();
+            var data = JsonSerializer.SerializeToNode(response.Data, JsonSerializerOptions.Web)!.AsObject();
             Assert.Equal(ExamRecordWire.Contract, data["contractId"]!.ToString());
             return data;
         }

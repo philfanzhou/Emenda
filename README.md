@@ -44,11 +44,7 @@ configured issuer and callback URLs directly. Trusted LAN deployments can keep t
 
 Use `./start.sh --init-callers` only on a **new installation**. Upgrades import the existing caller file once into PostgreSQL. Back up the full database including `emenda_security`. Restore the database and rotate lost keys under their existing names. See [Admin Console](docs/development/AdminConsole.md#first-bootstrap-and-recovery).
 
-[Remote MCP access](docs/Integration/MCP.md) runs at `/mcp` on the same listener.
-Share the HTTPS `/setup` URL with a native agent. With portal pairing enabled, the user
-signs in on `/setup/authorize` and selects a student. The agent receives a short-lived
-read-only key. Each request rechecks portal access. Administrator-issued keys still work.
-Both methods limit access to one caller and one student's active mistakes.
+[Learning operations](docs/Integration/MCP.md) are private validated HTTP APIs. Use Ruoyu User Portal for device consent and Ruoyu.Automation for Skill-backed tools.
 
 Business requests under `/api/*` must carry one `X-Api-Key` or the compatible `X-Emenda-Api-Key`. See the [scoped caller rollout](docs/development/AdminConsole.md#scoped-product-callers). Health (`/health/live`,
 `/health/ready`), the contract endpoint (`/contracts/*`) and the root endpoint stay

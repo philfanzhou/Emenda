@@ -120,20 +120,13 @@ case "${EMENDA_MCP_GATEWAY_ONLY:-false}" in
             exit 1
         fi
         PORT="$bind:$PORT"
-        if [[ -n ${EMENDA_MCP_PORTAL_URL:-}${EMENDA_MCP_PUBLIC_ORIGIN:-} ]]; then
-            echo "Gateway mode excludes standalone pairing." >&2
-            exit 1
-        fi
-        optional+=(-e Emenda__Mcp__GatewayOnly=true) ;;
+        ;;
     false) ;;
     *) echo "Invalid EMENDA_MCP_GATEWAY_ONLY" >&2; exit 1 ;;
 esac
 if [[ -n ${EMENDA_MCP_PORTAL_URL:-}${EMENDA_MCP_PUBLIC_ORIGIN:-} ]]; then
-    require_env EMENDA_MCP_PORTAL_URL
-    require_env EMENDA_MCP_PUBLIC_ORIGIN
-    optional+=(-e "Emenda__Mcp__Portal__BaseUrl=$EMENDA_MCP_PORTAL_URL"
-               -e "Emenda__Mcp__Portal__PublicOrigin=$EMENDA_MCP_PUBLIC_ORIGIN"
-               -e "Emenda__Mcp__Portal__Caller=${EMENDA_CALLER_NAME:-platform}")
+    echo "Standalone MCP pairing has been retired. Use the Ruoyu gateway." >&2
+    exit 1
 fi
 if [[ -n ${EMENDA_STUDENT_ASSERTION_ISSUER:-}${EMENDA_STUDENT_ASSERTION_AUDIENCE:-}${EMENDA_STUDENT_ASSERTION_PUBLIC_KEY_FILE:-}${EMENDA_STUDENT_ASSERTION_CALLER:-} ]]; then
     require_env EMENDA_STUDENT_ASSERTION_ISSUER

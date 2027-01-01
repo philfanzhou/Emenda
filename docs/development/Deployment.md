@@ -31,12 +31,7 @@ The runtime image includes the Tesseract CLI and its `osd` language data for wor
 
 ## Remote agents
 
-The integrated [MCP endpoint](../Integration/MCP.md) uses the existing HTTP listener and
-caller registry. For internet access, terminate TLS at the public ingress and forward only
-the exact paths `GET /setup` (public instructions) and `/mcp` (Bearer authentication)
-on the same dedicated hostname. The client derives the service URL from the guide URL.
-Do not redirect either path to another origin. Keep the admin console and product API
-on their existing private routes. No MCP process, port, startup flag or global token is needed.
+Use the [private learning API](../Integration/MCP.md) behind Automation. Remove public Emenda MCP routes and standalone pairing variables before deploying the matched hosts.
 
 ## Upgrading configuration
 

@@ -50,9 +50,6 @@ reject "${gateway[@]}" EMENDA_EXTRA_HTTP_PORTS=5010
 reject "${gateway[@]}" EMENDA_MCP_PORTAL_URL=https://portal.invalid EMENDA_MCP_PUBLIC_ORIGIN=https://mcp.invalid
 deploy "${gateway[@]}"
 grep -q '127.0.0.1:5007:5007' "$log"
-grep -q 'Emenda__Mcp__GatewayOnly=true' "$log"
-deploy EMENDA_MCP_PORTAL_URL=https://portal.invalid EMENDA_MCP_PUBLIC_ORIGIN=https://mcp.invalid
-grep -q 'Emenda__Mcp__Portal__Caller=platform' "$log"
 reject EMENDA_SHARED_ORIGINALS_STUDENTS=student
 reject "${upstreams[@]}" EMENDA_LAYOUT_ENABLED=false
 reject "${upstreams[@]}" EMENDA_EXTRACTION_ENABLED=false

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Hosting;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -54,6 +55,51 @@ public sealed class ExtractionReviewHttpPostgresTests
         }
         else
             Assert.Empty(await Data<List<ExtractionJobView>>(await caller.GetAsync("/api/intake/extractions")));
+    }
+
+    [Fact]
+    public async Task DirectExtractionAuditUsesTheSavedPictureWithoutAMarkingParent()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        const string key = "direct-extraction-material-review-fixture";
+        using var factory = new ExtractionHostFixture(database.Connection);
+        using var app = factory.WithWebHostBuilder(b => b.UseSetting("MaterialReview:Key", key));
+        using var caller = app.CreateClient();
+        caller.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var student = Guid.NewGuid();
+        var grant = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        using var image = RasterFixture.Solid(ImageMagick.MagickColors.Red, 80, 30);
+        using var upload = Upload("direct-audit", [image.ToByteArray(ImageMagick.MagickFormat.Png)], student.ToString());
+        var job = await Data<ExtractionJobView>(await caller.PostAsync("/api/intake/extractions", upload));
+        using var scope = app.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExtractionService>().RunQueuedAsync(default);
+        var ready = await Data<ExtractionJobView>(await caller.GetAsync($"/api/intake/extractions/{job.Id}"));
+        var question = Assert.Single(ready.Questions);
+        var id = question.ItemId!.Value;
+        var imageBytes = await caller.GetByteArrayAsync($"/api/mistakes/{id}/images/0");
+        caller.DefaultRequestHeaders.Add("X-Material-Review", key);
+        async Task<JsonElement> Audit(string operation, object work)
+        {
+            using var result = await caller.PostAsJsonAsync("/api/repractice/review/" + operation,
+                new { student, grant, actor, id, kind = "mistake", subjects = Enumerable.Range(1, 9).ToArray(), work });
+            var json = await result.Content.ReadAsStringAsync();
+            Assert.True(result.IsSuccessStatusCode, $"{result.StatusCode}: {json}");
+            return JsonSerializer.Deserialize<JsonElement>(json);
+        }
+        var task = Assert.Single((await Audit("tasks", new { })).GetProperty("tasks").EnumerateArray());
+        var taskId = task.GetProperty("taskId").GetGuid();
+        var lease = (await Audit("claim", new { taskId })).GetProperty("data").GetProperty("lease").GetGuid();
+        var evidence = await Audit("feedback-context", new { taskId, lease });
+        Assert.Equal(imageBytes, Assert.Single(evidence.GetProperty("images").EnumerateArray()).GetBytesFromBase64());
+        var data = evidence.GetProperty("data");
+        Assert.Equal(question.Question.Id, data.GetProperty("target").GetProperty("question").GetGuid());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("context").GetProperty("marking").ValueKind);
+        var proof = new { taskId, lease, decision = "confirmed", reason = "Picture verified", body = "fixture",
+            fragment = data.GetProperty("version").GetString(), revision = ready.Version };
+        for (var attempt = 0; attempt < 2; attempt++)
+            Assert.Equal("passed", (await Audit("resolve", proof)).GetProperty("data").GetProperty("outcome").GetString());
+        Assert.Empty((await Audit("tasks", new { })).GetProperty("tasks").EnumerateArray());
     }
 
     [Theory]
@@ -224,10 +270,10 @@ public sealed class ExtractionReviewHttpPostgresTests
         Assert.Equal((80, 30 + 16 + 30), (redrawn.Picture().Width, redrawn.Picture().Height));
     }
 
-    private static MultipartFormDataContent Upload(string key, byte[][] pages)
+    private static MultipartFormDataContent Upload(string key, byte[][] pages, string student = "student-review")
     {
         var form = new MultipartFormDataContent();
-        form.Add(new StringContent("student-review"), "studentId");
+        form.Add(new StringContent(student), "studentId");
         form.Add(new StringContent("4"), "grade");
         form.Add(new StringContent(key), "sourceKey");
         for (var index = 0; index < pages.Length; index++)

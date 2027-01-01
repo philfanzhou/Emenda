@@ -36,7 +36,11 @@ public sealed class CallerRegistryPostgresTests : IDisposable
         await legacy.UpdateAsync("disabled", false, null, true);
         await legacy.UpsertAsync("retired", "retired-key", "admin", "");
         await legacy.RemoveAsync("retired");
-        var (key, token) = await legacy.IssueMcpKeyAsync("platform", "student", "agent", "admin", ct);
+        var key = new McpKey(Guid.NewGuid(), "platform", "student", "agent", new string('a', 64), DateTimeOffset.UtcNow);
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var document = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(StorePath))!;
+        document["mcpKeys"] = System.Text.Json.JsonSerializer.SerializeToNode(new[] { key }, options);
+        await File.WriteAllTextAsync(StorePath, document.ToJsonString());
         var first = CreateStore();
         await InitializeAsync(first, true);
         await InitializeAsync(first);
@@ -47,12 +51,11 @@ public sealed class CallerRegistryPostgresTests : IDisposable
             var text = Assert.IsType<string>(await cmd.ExecuteScalarAsync());
             Assert.DoesNotContain("old-dynamic", text);
             Assert.DoesNotContain("disabled-key", text);
-            Assert.DoesNotContain(token, text);
+            Assert.Contains(key.Digest, text);
         }
         var old = Registry(first, ("platform", "original-static"));
         Assert.Equal(new CallerAuthenticationMatch("platform", true), await old.MatchAsync("old-dynamic"));
         Assert.Null(await old.MatchAsync("original-static"));
-        Assert.Equal(key, Assert.Single(await first.ListMcpKeysAsync(ct)));
         File.Delete(StorePath);
         await InitializeAsync(CreateStore(), true);
         await Assert.ThrowsAsync<InvalidOperationException>(() => InitializeAsync(null));
@@ -73,11 +76,6 @@ public sealed class CallerRegistryPostgresTests : IDisposable
         Assert.Null(await old.MatchAsync("old-dynamic"));
         Assert.Null(await registry.MatchAsync("replacement-disabled"));
         Assert.Equal(new CallerAuthenticationMatch("platform", true), await registry.MatchAsync("replacement"));
-        var rotated = await restored.RotateMcpKeyAsync(key.Id, "admin", ct);
-        Assert.NotNull(rotated);
-        var current = Assert.Single(await first.ListMcpKeysAsync(ct));
-        Assert.Equal(key with { Digest = Convert.ToHexStringLower(DynamicCallerStore.Digest(rotated)) }, current);
-        Assert.NotEqual(key.Digest, current.Digest);
         var stale = (await old.ListAsync(ct)).Single(c => c.Name == "platform");
         await restored.RemoveAsync("platform");
         Assert.Null(await first.RotateAsync(stale, "late-rotation", "admin", ct));
@@ -85,8 +83,6 @@ public sealed class CallerRegistryPostgresTests : IDisposable
         await BootstrapAsync("not json");
         var restart = CreateStore();
         await InitializeAsync(restart);
-        Assert.Empty(await restart.ListMcpKeysAsync(ct));
-        Assert.Null(await restart.RotateMcpKeyAsync(key.Id, "admin", ct));
         Assert.Null(await old.MatchAsync("replacement"));
         Assert.Null(await old.MatchAsync("original-static"));
         await using var context = database.CreateContext();

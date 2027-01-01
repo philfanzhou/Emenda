@@ -40,10 +40,6 @@ dialog .permissions { margin:10px 0 16px; display:grid; gap:6px; }
 .permissions input { margin:0; width:auto; }
 dialog { max-height:90vh; overflow:auto; }
 dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
-#mcpKeys>div { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--line); }
-#mcpKeys { max-height:30vh; overflow:auto; margin-bottom:16px; }
-#mcpKeys span { overflow-wrap:anywhere; }
-#mcpKeys button { flex:none; }
 #newKey { overflow-wrap:anywhere; display:block; padding:12px; border-radius:6px; background:var(--tint); margin:10px 0; user-select:all; }
 @media(max-width:780px) {
   .toolbar,.table-foot,.config {padding:12px 16px}
@@ -87,16 +83,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       <label>有效期至（本地时间，可选）<input type="datetime-local" id="newExpiry"></label>
       <div class="row"><button class="primary" id="create">创建凭据</button><button type="button" data-close>取消</button></div>
     </form></dialog>
-    <dialog id="mcpDialog" aria-labelledby="mcpTitle">
-      <h2 id="mcpTitle">MCP 只读密钥</h2>
-      <p class="muted">每个密钥仅允许读取该调用方可见的一名学生的错题。请为每个客户端单独签发。</p>
-      <div id="mcpKeys"></div>
-      <form id="mcpForm">
-        <label>用途<input id="mcpLabel" maxlength="80" placeholder="例如 WorkBuddy" required></label>
-        <label>学生 ID<input id="mcpStudent" maxlength="36" required></label>
-        <div class="row"><button class="primary" id="issueMcp">签发只读密钥</button><button type="button" data-close>关闭</button></div>
-      </form>
-    </dialog>
+
     <dialog id="scopeDialog" aria-labelledby="scopeTitle"><form id="scopeForm">
       <h2 id="scopeTitle"></h2><p class="muted">保存后仅授予勾选的权限。批阅服务需要单独配置身份和数据归属。</p>
       <div id="editScopes" class="permissions"></div>
@@ -229,7 +216,6 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
       if (dynamic) {
         actions.append(action('更多', () => openActions(c)));
       } else actions.append(action('转为动态凭据', () => rotateCaller(c)));
-      if (c.mcpKeys) actions.append(action('MCP 密钥 (' + c.mcpKeys.length + ')', () => openMcp(c), 'link'));
       const headings = rows.closest('table').tHead.rows[0].cells;
       for (let i = 1; i < actions.cellIndex; i++) row.cells[i].dataset.label = headings[i].textContent;
     });
@@ -240,65 +226,6 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
     $('count').textContent = '显示 ' + visible.length + ' / ' + lastCallers.length + ' 个调用方';
   }
   function callerUrl(c) { return '/admin/api/callers/' + encodeURIComponent(c.name); }
-  function openMcp(c) {
-    const dialog = $('mcpDialog'), form = $('mcpForm');
-    let pending = false;
-    function setPending(value) {
-      pending = value;
-      dialog.querySelectorAll('button, input').forEach(control => { control.disabled = value; });
-      $('issueMcp').disabled = value || !c.enabled;
-    }
-    dialog.oncancel = event => { if (pending) event.preventDefault(); };
-    $('mcpTitle').textContent = c.name + ' · MCP 只读密钥';
-    $('mcpKeys').replaceChildren();
-    for (const key of c.mcpKeys) {
-      const row = element('div', '');
-      const info = element('span', key.label);
-      info.append(element('div', '学生 ' + key.studentId + ' · ' + new Date(key.createdAt).toLocaleString('zh-CN', {hour12:false}), 'muted'));
-      info.append(element('div', '编号 ' + key.id, 'muted'));
-      row.append(info, action('轮换', async () => {
-        if (pending || !confirm('为学生 ' + key.studentId + ' 重新签发 ' + key.label + '？旧密钥会立即失效。')) return;
-        setPending(true);
-        try {
-          const result = await withCsrf('POST', '/admin/api/mcp-keys/' + key.id + '/rotate');
-          dialog.close();
-          showKey('MCP 只读密钥 · 编号 ' + key.id, result.data.token);
-          await reload();
-        } catch (error) { if (error.message !== 'unauthenticated') alert(error.message); }
-        finally { setPending(false); }
-      }), action('撤销', async () => {
-        if (pending || !confirm('撤销 ' + key.label + ' 的只读密钥？\n学生 ' + key.studentId + '\n编号 ' + key.id)) return;
-        setPending(true);
-        try {
-          await withCsrf('DELETE', '/admin/api/mcp-keys/' + key.id);
-          dialog.close(); await reload();
-        } finally { setPending(false); }
-      }));
-      $('mcpKeys').append(row);
-    }
-    form.reset();
-    $('issueMcp').disabled = !c.enabled;
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if ($('issueMcp').disabled) return;
-      const studentId = $('mcpStudent').value.trim(), label = $('mcpLabel').value.trim();
-      if (!studentId || !label || !confirm('允许 ' + label + ' 读取学生 ' + studentId + ' 的错题？')) return;
-      setPending(true);
-      try {
-        const result = await withCsrf('POST', '/admin/api/mcp-keys', {caller:c.name, studentId, label});
-        dialog.close();
-        showKey('MCP 只读密钥 · 仅显示一次 · 编号 ' + result.data.id, result.data.token);
-        await reload();
-      } catch (error) { if (error.message !== 'unauthenticated') alert(error.message); }
-      finally { setPending(false); }
-    };
-    dialog.showModal();
-  }
-  const scopeNames = {
-    'product.access':'产品 API 访问', 'extraction.operate':'跨调用方试卷运维',
-    'review.read':'批阅读取', 'review.write':'批阅保存', 'review.tasks':'批阅任务与反馈',
-    'mistake.collect':'错题收录', 'mistake.recrop':'错题重裁', 'mistake.sync':'错题纠正同步'
-  };
   function showScopes(id, selected) {
     const list = $(id);
     list.replaceChildren();
@@ -360,7 +287,7 @@ dialog h2 { margin-bottom:14px; overflow-wrap:anywhere; }
         dialog.close(); await withCsrf('PUT', callerUrl(c), {canOperateExtractions:grant}); await reload();
       }),
       action('删除', async () => {
-        if (!confirm('删除 ' + c.name + '？该调用方的业务密钥和全部 MCP 密钥都会失效。')) return;
+        if (!confirm('删除 ' + c.name + '？该调用方的业务密钥将失效。')) return;
         dialog.close(); await withCsrf('DELETE', callerUrl(c)); await reload();
       }, 'danger'), action('取消', () => dialog.close()));
     dialog.showModal();

@@ -1,12 +1,12 @@
 # Emenda exam analysis provider
 
-**Proposed integration surface.** No new operation below is enabled by this document. See [current MCP access](MCP.md), [domain behavior and publication rules](../design/ExamAnalysis.md) and the [Ruoyu gateway contract](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/integrations/exam-analysis.md).
+**Proposed integration surface.** No new operation below is enabled by this document. See [current API contract](MCP.md), [domain behavior and publication rules](../design/ExamAnalysis.md) and the [Ruoyu gateway contract](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/integrations/exam-analysis.md).
 
 ## Integration boundary
 
-In Ruoyu gateway mode the User Portal is the public server. Emenda serves its private provider through the existing internal transport. Preserve standalone operation and the four existing read tools. Do not grant new actions to standalone keys or previously paired devices. Portal HTTP routes and MCP tools must use the same application services. Neither path requires an agent to access a database, object key or service credential.
+User Portal owns public MCP. Ruoyu.Automation hosts teaching resources and serves the provider. Emenda executes [signed learning API requests](MCP.md).
 
-The provider advertises versioned schemas, required permissions, side effects, limits and skill compatibility. The gateway registers the provider, admits contracts and prefixes new names with `emenda_`. For example, `get_exam` becomes `emenda_get_exam`. Route by exact operation. Scope every request, cursor, artifact, draft and receipt to authenticated caller and learner. Verify the current paper, subject, actor and purpose before processing. A read assertion cannot authorize a grade, mark, draft, review or publication. Bind writes to a trusted actor and record delegation separately from any teacher identity. The model cannot choose a reviewer identity.
+Automation advertises only supported operations. User Portal applies local consent and version pins.
 
 ## Operation families
 
@@ -36,7 +36,7 @@ Authorize submission separately. Check mappings and image readiness, submit once
 
 ## Teaching skills
 
-Maintain the authoritative packages in Emenda. Publish a versioned manifest for each reviewed `SKILL.md` with its allowed files, digests, minimum compatible contract and capabilities. The gateway handles native [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview), ordinary tool fallback and local package access from the same release. No live learner material belongs in these bundles.
+Maintain authoritative teaching packages in Ruoyu.Study under src/ruoyu.automation/Host/Mcp. The reviewed manifest and file digests define the release.
 
 | Package | Instruction set and references |
 | --- | --- |
@@ -72,7 +72,7 @@ Handle 403 for denied access, 404 for a missing paper or revision, 409 for stale
 
 ## Private submission transport
 
-Use gateway-only mode, `Emenda:Mcp:ExamOperations=true` and `Emenda:Mcp:ExamCaller` set to the trusted product caller. The default is off. Discovery advertises registered handlers only. Each invocation including retries requires a fresh gateway check and the signed purpose `mcp-exam:<operation>:<delegation>`. The delegation joins v1, grant, actor, exam (zero for listing), subject, request, invocation and lower-case SHA-256 of the UTF-8 payload with dots. It travels in `X-Emenda-Mcp-Delegation`. Use UUIDs in D format. The gateway supplies identities. A legacy read assertion can access only the original four tools.
+Use the private API, `Emenda:Mcp:ExamOperations=true` and `Emenda:Mcp:ExamCaller` set to the trusted product caller. The default is off. Discovery advertises registered handlers only. Each invocation including retries requires a fresh gateway check and the signed purpose `mcp-exam:<operation>:<delegation>`. The delegation joins v1, grant, actor, exam (zero for listing), subject, request, invocation and lower-case SHA-256 of the UTF-8 payload with dots. It travels in `X-Emenda-Mcp-Delegation`. Use UUIDs in D format. The gateway supplies identities. A legacy read assertion can access only the original four tools.
 
 Send the same examId and requestId across the entire logical write. The payload is a JSON object encoded as a string (48,000 characters at most). Keep encoded arguments under 60,000 bytes and the complete message within 64 KiB. Small writes can send the domain object directly. For handlers with staging, encode the complete domain object as UTF-8 once. The examples below show decoded payloads.
 
@@ -148,15 +148,15 @@ The five existing exam packages and the optional private record guide target con
 
 | Package | Minimum visible gateway permissions | Manifest SHA-256 |
 | --- | --- | --- |
-| [emenda-exam-analysis](../../src/Host/Mcp/Skills/emenda-exam-analysis/SKILL.md) 1.2.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `a69b49fb72984f8b22220d698757abae54df9d42ebe7190f2ecc802a048e160b` |
-| [emenda-exam-grading](../../src/Host/Mcp/Skills/emenda-exam-grading/SKILL.md) | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
-| [emenda-exam-annotation](../../src/Host/Mcp/Skills/emenda-exam-annotation/SKILL.md) | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
-| [emenda-mistake-analysis](../../src/Host/Mcp/Skills/emenda-mistake-analysis/SKILL.md) | `emenda_get_exam_page` | `2bf949a8bcc8648861e83dabbfed648791490d0a36a819931a077a2f83cdb761` |
-| [emenda-exam-records](../../src/Host/Mcp/Skills/emenda-exam-records/SKILL.md) | `emenda_get_exam_record` | `d3e7e6ca10fba71fd23c4e5bc9697b7c17b5640b2fea9d0d2ce3f6396209ea3e` |
+| `emenda-exam-analysis` 1.2.0 | `emenda_get_exam_analysis_context`, `emenda_get_exam_page` | `a69b49fb72984f8b22220d698757abae54df9d42ebe7190f2ecc802a048e160b` |
+| `emenda-exam-grading` | `emenda_get_exam` | `8f5f0bc3d51c75a38c3a7fe970afcb276a1fd6a8b79a4627abbc350eb3cd0702` |
+| `emenda-exam-annotation` | `emenda_get_exam_annotations`, `emenda_preview_exam_annotations` | `2d3bd9a9a030e95b7106bbae8eca73913cef49dde66cdc6ffa712210aeeb6a6e` |
+| `emenda-mistake-analysis` | `emenda_get_exam_page` | `2bf949a8bcc8648861e83dabbfed648791490d0a36a819931a077a2f83cdb761` |
+| `emenda-exam-records` | `emenda_get_exam_record` | `d3e7e6ca10fba71fd23c4e5bc9697b7c17b5640b2fea9d0d2ce3f6396209ea3e` |
 
 The private resource directory serves the exam set only to the enabled exam caller. Each package is pinned in `ExamTeaching`. A damaged package is omitted independently. The legacy analysis context reports the availability of its original set, without disclosing whether private guidance is present. Minimum permissions control discovery. Every further action requires its own current grant and the requested task scope.
 
-After publishing the Host, copy the complete selected folder under `Mcp/Skills/` for local use. Preserve LF, UTF-8 and names. Verify the manifest against the table, then verify each listed file. Reject extra paths and unsupported actions. Native and tool-only transports use the same gateway package reader and release digest. Update the gateway admission list in a separately reviewed change when releasing new versions. A local copy never supplies credentials or bypasses the gateway.
+For local use copy the complete selected package from Ruoyu.Study under src/ruoyu.automation/Host/Mcp/Skills. Preserve LF endings and verify each digest.
 
 For release verification run `TeachingBundleTests`, `ExamRecordGuideTests` and `PrivateCatalogTests`. Compare the published directory to the resource inventory. Exercise client discovery, entry and reference reads, denied grants and stale pins in Ruoyu.Study.
 
@@ -164,9 +164,9 @@ During the coordinated release, keep the 1.0.0 exam and mistake workflow manifes
 
 ### Private record release inputs
 
-The exam workflow 1.1.0 adds optional record read, validate and save actions without changing the minimum grants. The previous 1.0.0 manifest remains available at `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f`. The legacy context availability version remains 1.0.0. Clients select each workflow by its published manifest version and digest. Follow the [full-paper checklist](../../src/Host/Mcp/Skills/emenda-exam-analysis/references/checklist.md) to collect once, verify individual outcomes and hand off any incomplete work.
+The exam workflow 1.1.0 adds optional record read, validate and save actions without changing the minimum grants. The previous 1.0.0 manifest remains available at `71aa8c672718e626e7bcd85486e6e361604a97417cebc307ffe8d736cb455a4f`. The legacy context availability version remains 1.0.0. Clients select each workflow by its published manifest version and digest. Follow the full-paper checklist in Ruoyu.Study `src/ruoyu.automation/Host/Mcp/Skills/emenda-exam-analysis/references/checklist.md` to collect once, verify individual outcomes and hand off any incomplete work.
 
-The [manifest](../../src/Host/Mcp/Skills/emenda-exam-records/manifest.json) pins the capture guide, protocol, examples and [rule index](../../src/Host/Mcp/Skills/emenda-exam-records/references/rules.md). The document uses [format 1](../design/ExamRecords.v1.schema.json). Check its independent [catalogue version and digest](../design/ExamRecordRuleCatalogue.md) against the executable catalogue. Each entry names the responsible layer, trigger, evidence, expected finding, repair and contrasting fixtures. `ExamRecordGuideTests` verifies every entry and the consumer policy fixture.
+The `manifest` pins the capture guide, protocol, examples and rule index in Ruoyu.Study `src/ruoyu.automation/Host/Mcp/Skills/emenda-exam-records/references/rules.md`. The document uses [format 1](../design/ExamRecords.v1.schema.json). Check its independent [catalogue version and digest](../design/ExamRecordRuleCatalogue.md) against the executable catalogue. Each entry names the responsible layer, trigger, evidence, expected finding, repair and contrasting fixtures. `ExamRecordGuideTests` verifies every entry and the consumer policy fixture.
 
 For gateway admission pin the manifest above as `emenda-exam-records` 1.1.0. Its only required capability is `emenda_get_exam_record`. Optional `emenda_validate_exam_record` and `emenda_save_exam_record` retain their own grants. Validation also requires private read. Do not add any of these as a prerequisite of an existing workflow. R06 coordinates the final gateway policy and rollout after the individual workflow releases.
 
@@ -239,7 +239,7 @@ Use `view=questions` and `view=pages` with the returned revision and opaque curs
 
 ### Private record preflight
 
-For `delta.locations` and `delta.scoringRules`, see the [format 1 projections](../design/ExamRecords.md#optional-service-projections), [score allocation](../design/ScoreNormalization.md) and [capture example](../../src/Host/Mcp/Skills/emenda-exam-records/references/capture.md#locations-and-marks). Preview and commit share the same matching and arithmetic. The record guide 1.1.0 and mistake workflow 1.2.0 supersede 1.0.0 and 1.1.0 respectively. Previous resources remain available by exact digest under their original read gates.
+For `delta.locations` and `delta.scoringRules`, see the [format 1 projections](../design/ExamRecords.md#optional-service-projections), [score allocation](../design/ScoreNormalization.md) and capture example in Ruoyu.Study `src/ruoyu.automation/Host/Mcp/Skills/emenda-exam-records/references/capture.md#locations-and-marks`. Preview and commit share the same matching and arithmetic. The record guide 1.1.0 and mistake workflow 1.2.0 supersede 1.0.0 and 1.1.0 respectively. Previous resources remain available by exact digest under their original read gates.
 
 The independently delegated `validate_exam_record` operation requires a gateway grant for both private read and validation. It accepts `expectedRevision`, `baselineDigest`, `formatVersion`, `delta` and optional `compatibility`. Keep previews within the direct envelope and split long inputs at complete question boundaries. No staging occurs. A rejected preview reports versioned findings without a proposed snapshot. Successful previews include scoped changes, provisional reference outcomes, group suggestions and remaining gaps. The next commit must re-read its sources. Arbitrary crop identifiers cannot establish verified evidence.
 

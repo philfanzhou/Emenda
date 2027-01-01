@@ -3,7 +3,7 @@ using System.Text.Json;
 using Emenda.Database;
 using Emenda.Database.Repositories;
 using Emenda.Domain.Services;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Services.Reports;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Images;
@@ -11,7 +11,7 @@ using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using ModelContextProtocol.Protocol;
+
 
 namespace Emenda.Service.Tests;
 
@@ -64,12 +64,12 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database, bool configu
         db.CallerScope = call.Caller;
         var service = Service();
         var domain = new MistakeDomainService(new MistakeItemRepository(db), new ProcessLogRepository(db), new UnitOfWork(db));
-        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service, new ExamTeaching()),
+        var dispatcher = new ExamDispatcher(db, Config, [new ExamArchiveHandler(db, service),
             new ExamRecordHandler(db, Config),
             new ExamCandidatesHandler(db, service),
             new ExamReportHandler(new(db), new(db, new(db), new(db)), new(db), Config),
             new ExamExportHandler(new(db, new(db, new(db), new(db)), new(db), new(db), service, Config), Config)]);
-        var input = new CallToolRequestParams
+        var input = new LearningRequest
         {
             Name = operation, Arguments = new Dictionary<string, JsonElement>
             {
@@ -82,12 +82,11 @@ internal sealed class ExamMcpFixture(PostgresTestDatabase database, bool configu
         var response = await dispatcher.InvokeAsync(call, input, CancellationToken.None);
         if (denied)
         {
-            Assert.True(response.IsError);
+            Assert.True(response.Denied);
             return (default, null);
         }
-        Assert.False(response.IsError == true, operation);
-        return (JsonSerializer.Deserialize<JsonElement>(Assert.IsType<TextContentBlock>(response.Content[0]).Text),
-            response.Content.OfType<ImageContentBlock>().SingleOrDefault()?.DecodedData.ToArray());
+        Assert.False(response.Denied == true, operation);
+        return (JsonSerializer.SerializeToElement(response.Data, JsonSerializerOptions.Web), response.Image);
     }
 
     internal async Task<JsonElement> Data(string op, object payload, Guid? request = null)
@@ -111,7 +110,7 @@ public sealed partial class ExamArchivePostgresTests
         foreach (var identity in new[] { f.Call with { Student = "other" }, f.Call with { Subject = 3 } })
             Assert.Equal(404, (await f.InvokeAsync("get_exam_analysis_context", new { }, identity)).Body.GetProperty("status").GetInt32());
         var context = await f.Data("get_exam_analysis_context", new { });
-        Assert.Equal(ExamTeaching.Version, context.GetProperty("versions").GetProperty("guide").GetString());
+        Assert.False(context.GetProperty("versions").TryGetProperty("guide", out _));
         var exam = context.GetProperty("exam");
         Assert.Equal(f.Pages, exam.GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("id").GetGuid()));
         Assert.Equal(0, context.GetProperty("state").GetProperty("revision").GetInt32());

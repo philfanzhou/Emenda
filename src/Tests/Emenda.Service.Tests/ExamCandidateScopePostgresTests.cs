@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Emenda.Database.Repositories;
 using Emenda.Domain.Models;
 using Emenda.Domain.Services;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Services.Records;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
