@@ -8,9 +8,10 @@ Studia manages its own bucket. Send a stable source ID in `Idempotency-Key` duri
 
 ## Upgrade
 
-Back up the database and object storage together with writers paused. Restore to an isolated database first. Run the candidate with `--upgrade-known-db --database NAME`. Compare ordered job, revision, supplement and mistake rows through their respective `_images` views with the pre-upgrade tables, including withdrawn and retained records. Validate the current-file join for every image, compare the object inventory and preserve pre-existing missing-object evidence. Run the upgrade a second time to verify the schema with no changes.
+Back up the database and object storage together with writers paused. Restore to an isolated database first. Use the existing owner of `extraction_job` for the upgrade. Verify the application role owns both new tables, all four projection views and the three mapping functions before opening traffic. Read a real source through the service after startup to verify application access.
+
+Run the candidate with `--upgrade-known-db --database NAME`. Compare ordered job, revision, supplement and mistake rows through their respective `_images` views with the pre-upgrade tables, including withdrawn and retained records. Validate the current-file join for every image, compare the object inventory and preserve pre-existing missing-object evidence. Run the upgrade a second time to verify the schema with no changes.
 
 Roll out this reader before Studia stops returning storage keys. Do not mix version 56 writers with version 57 data. On failure stop writers and restore the matched snapshot and prior artifact. Preserve publication and assessment evidence.
-
 
 For the offline file catalog, pass a private JSON inventory keyed by exact object key with hash (lowercase SHA-256), size (bytes) and mime (media type) from the verified object backup. Install psycopg 3 and set `EMENDA_PG_DSN`. Run `python3 script/verification/image-catalog.py manifest.json --database NAME` for a transaction that rolls back. Resolve every missing address against business references and retirement receipts. Repeat with `--apply` after review. This command records the physical inventory and parent relationships without creating access grants or deleting objects. An unclaimed physical file receives an isolated inventory record even when a legacy handle with the same name already resolves elsewhere.

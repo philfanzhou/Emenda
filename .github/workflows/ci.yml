@@ -7,11 +7,6 @@ on:
     branches: [main, feat/service-api-key]
   workflow_call:
   workflow_dispatch:
-    inputs:
-      publish_candidate:
-        description: Publish this branch's tested linux/amd64 build under its commit SHA
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -133,9 +128,6 @@ jobs:
           --filter "FullyQualifiedName!~PostgresTests"
 
   container-build:
-    permissions:
-      contents: read
-      packages: write
     name: Container image build
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -196,17 +188,3 @@ jobs:
         run: >-
           python3 script/verification/managed-legacy-images.py emenda:ci
           ghcr.io/philfanzhou/emenda:0.1.1-rc.32@sha256:b44ea432258144489fac2cc22295f4eb08cf11451daafcf047fd33d9c06d4f31
-
-      - name: Authenticate for an explicitly requested candidate
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_candidate && github.ref_type == 'branch'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish candidate by commit without touching release tags
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_candidate && github.ref_type == 'branch'
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:pr-${GITHUB_SHA}"
-          docker tag emenda:ci "$image"
-          docker push "$image"
