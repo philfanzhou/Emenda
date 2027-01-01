@@ -45,7 +45,7 @@ public sealed class UnifiedMistakeSchemaPostgresTests
         // removes conversation mistakes.
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(23, upgraded.FromVersion);
-        Assert.Equal(56, upgraded.ToVersion);
+        Assert.Equal(57, upgraded.ToVersion);
         Assert.Equal(updatedAt, await UpdatedAtAsync(db, conversation.Id));
 
         using (var row = await ReadAsync(db, extraction.Id))
@@ -235,6 +235,6 @@ public sealed class UnifiedMistakeSchemaPostgresTests
     private static async Task<JsonDocument> ReadAsync(MistakeDbContext db, Guid id) =>
         JsonDocument.Parse(await db.Database.SqlQuery<string>($"""
             SELECT jsonb_build_object('kind',source_kind,'caller',source_caller,'content',content,'detail',source_detail)::text AS "Value"
-            FROM mistake_item WHERE id={id}
+            FROM mistake_item_images WHERE id={id}
             """).SingleAsync());
 }

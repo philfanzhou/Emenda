@@ -51,7 +51,7 @@ public sealed class StudentOriginalTests
             var image = Guid.NewGuid(); var job = Guid.NewGuid();
             var prefix = $"/api/students/student/emenda-jobs/{job:D}/originals";
             var hash = Convert.ToHexStringLower(SHA256.HashData(input));
-            var studentHash = Convert.ToHexStringLower(SHA256.HashData("student"u8));
+            var requestId = Guid.NewGuid();
             var requests = new List<HttpMethod>();
             using var http = new HttpClient(new Handler(async request => {
                 var jwt = request.Headers.Authorization!;
@@ -68,7 +68,8 @@ public sealed class StudentOriginalTests
                     Assert.Equal(prefix, request.RequestUri!.AbsolutePath);
                     Assert.Equal(input, await request.Content!.ReadAsByteArrayAsync());
                     Assert.Equal("image/png", request.Content.Headers.ContentType!.MediaType);
-                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { success=true, data=new { imageId=image, sha256=hash, mimeType="image/png", byteLength=3, objectKey=$"uploads/originals/{studentHash}/{hash}.png" } }) };
+                    Assert.Equal(requestId.ToString("D"), request.Headers.GetValues("Idempotency-Key").Single());
+                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { success=true, data=new { imageId=image, sha256=hash, uploadSha256=hash, contentSha256=hash, revision=1, mimeType="image/png", byteLength=3 } }) };
                 }
                 Assert.Equal(prefix+"/"+image.ToString("D"), request.RequestUri!.AbsolutePath);
                 if (request.Method == HttpMethod.Delete) return new(HttpStatusCode.OK) { Content=JsonContent.Create(new {success=true}) };
@@ -79,7 +80,7 @@ public sealed class StudentOriginalTests
             var client = new StudentOriginalClient(http, settings);
             Assert.True(client.Enrolled("student"));
             Assert.False(client.Enrolled("Student"));
-            var source = new ExtractionSource(Guid.NewGuid(), "", "image/png", input.Length, hash, 2, 2, null);
+            var source = new ExtractionSource(requestId, "", "image/png", input.Length, hash, 2, 2, null);
             Assert.Equal(image, await client.AttachAsync("student",job,source,input,default));
             // Removing the list stops new enrollment but preserves existing holds.
             var retained = new ConfigurationBuilder().AddInMemoryCollection(

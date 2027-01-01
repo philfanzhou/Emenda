@@ -78,7 +78,7 @@ public sealed partial class ExtractionService
 
     private static Task<List<string>> RetainedReferencesAsync(MistakeDbContext db, string[] paths, CancellationToken ct) =>
         db.Database.SqlQuery<string>($"""
-            SELECT r->>'sourceImagePath' AS "Value" FROM mistake_item m, jsonb_array_elements(m.source_regions) r
+            SELECT r->>'sourceImagePath' AS "Value" FROM mistake_item_images m, jsonb_array_elements(m.source_regions) r
                 WHERE r->>'sourceImagePath'=ANY({paths})
             """).ToListAsync(ct);
 
@@ -86,7 +86,7 @@ public sealed partial class ExtractionService
 
     private static Task<List<string>> WithdrawalPathsAsync(MistakeDbContext db, Guid jobId, CancellationToken ct) =>
         db.Database.SqlQuery<string>($"""
-            SELECT DISTINCT image->>'path' AS "Value" FROM extraction_revision r,
+            SELECT DISTINCT image->>'path' AS "Value" FROM extraction_revision_images r,
                 jsonb_array_elements((r.withdrawal_json->'images') ||
                     CASE WHEN jsonb_typeof(r.withdrawal_json->'primaryImage') = 'object'
                          THEN jsonb_build_array(r.withdrawal_json->'primaryImage') ELSE '[]'::jsonb END) image

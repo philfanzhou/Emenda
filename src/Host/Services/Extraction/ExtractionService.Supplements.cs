@@ -113,7 +113,7 @@ public sealed partial class ExtractionService
                     if (original is not null) { sources.Add(original); continue; }
                     if (managedJob && !job.SourceKey.Contains(":pages:", StringComparison.Ordinal) && !SharedOriginals.Enrolled(job.StudentId)) throw new ExtractionException("shared_original_intake_disabled", 503);
                     string PathFor(Guid sourceId, string type) => managedJob
-                        ? new StudentOriginalReference(job.StudentId, id, true, Guid.Empty).Path
+                        ? new StudentOriginalReference(job.StudentId, id, true, Guid.Empty).Receipt
                         : $"mistakes/extractions/{id:N}/supplements/{staged.Id:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
                     sources.Add(DescribeUpload(image, sha, PathFor));
                 }

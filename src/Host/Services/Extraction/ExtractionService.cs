@@ -176,7 +176,7 @@ public sealed partial class ExtractionService(
                     }
                     // Only the assertion-verified images route can enroll a shared original.
                     string PathFor(Guid sourceId, string type) => grade is null && studentOriginals?.Enrolled(studentId) == true
-                        ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Path
+                        ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Receipt
                         : $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
                     originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
                 }
@@ -267,7 +267,7 @@ public sealed partial class ExtractionService(
         // Load the page's view inputs with a fixed number of set-based statements; the previous per-job
         // ViewAsync loop cost about four round trips per job inside this transaction.
         var snapshotRows = versioned.Length == 0 ? [] : await db.Database.SqlQuery<SnapshotRow>($"""
-            SELECT r.job_id AS "JobId", r.snapshot_json::text AS "SnapshotJson"
+            SELECT r.job_id AS "JobId", image_document(r.snapshot_json,false)::text AS "SnapshotJson"
             FROM extraction_revision r
             JOIN unnest({versionedIds}::uuid[], {versioned.Select(j => j.Version).ToArray()}::int[]) AS v(job_id, version)
                 ON r.job_id = v.job_id AND r.version = v.version

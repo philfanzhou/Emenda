@@ -160,7 +160,7 @@ public sealed class ExamReportPostgresTests
             INSERT INTO student_exam(student_id,id,pages,subject,score,score_token,admission_hash)
             VALUES('learner',{exam},ARRAY[{page}],2,58,{token},'saved')
             """);
-        Assert.Equal(56, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+        Assert.Equal(57, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
         Assert.True(await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM student_exam WHERE student_id='learner' AND id={exam}
                 AND pages[1]={page} AND score=58 AND score_token={token}) AS "Value"

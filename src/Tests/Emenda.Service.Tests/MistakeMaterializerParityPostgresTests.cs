@@ -84,7 +84,10 @@ public sealed class MistakeMaterializerParityPostgresTests
 
     private static async Task AssertSameAsync(MistakeDbContext db, MistakeDbContext old, MistakeItemEntity item)
     {
-        var current = await StoredAsync(db, item.Id);
+        var current = await db.Database.SqlQuery<string>($"""
+            SELECT jsonb_build_object('kind',source_kind,'caller',source_caller,'content',content,'detail',source_detail)::text AS "Value"
+            FROM mistake_item_images WHERE id={item.Id}
+            """).SingleAsync();
         var derived = await StoredAsync(old, item.Id);
         Assert.True(current == derived, $"{item.SourceUploadId}: v24 trigger {derived} / v26 write path {current}");
     }

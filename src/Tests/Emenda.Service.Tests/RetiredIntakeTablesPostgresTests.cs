@@ -32,16 +32,16 @@ public sealed class RetiredIntakeTablesPostgresTests
         var jobs = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM reanalyze_job t ORDER BY id");
         var receipts = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM product_intake_request t ORDER BY request_id");
         // Compare shared columns across the v31 removal and v40 exam link addition.
-        var items = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active')::text AS \"Value\" FROM mistake_item t ORDER BY id");
+        var items = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active'-'review_status'-'reviewer_id'-'reviewed_at' || jsonb_build_object('withdrawn_at',NULL))::text AS \"Value\" FROM mistake_item t ORDER BY id");
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(27, upgraded.FromVersion);
-        Assert.Equal(56, upgraded.ToVersion);
+        Assert.Equal(57, upgraded.ToVersion);
         Assert.False(await TableAsync(db, "reanalyze_job"));
         Assert.False(await TableAsync(db, "product_intake_request"));
         Assert.Equal(jobs, await ArchivedAsync(db, "reanalyze_job", RetiredIntakeTablesSchema.ReanalyzeReason));
         Assert.Equal(receipts, await ArchivedAsync(db, "product_intake_request", RetiredIntakeTablesSchema.IntakeReason));
-        Assert.Equal(items, await RowsAsync(db, "SELECT (to_jsonb(t)-'source_exam_id'-'material_kind'-'material_id'-'material_question_id')::text AS \"Value\" FROM mistake_item t ORDER BY id"));
+        Assert.Equal(items, await RowsAsync(db, "SELECT (to_jsonb(t)-'source_exam_id'-'material_kind'-'material_id'-'material_question_id')::text AS \"Value\" FROM mistake_item_images t ORDER BY id"));
         Assert.False(db.Database.HasPendingModelChanges());
         Assert.False((await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded);
 

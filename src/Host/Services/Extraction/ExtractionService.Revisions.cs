@@ -122,7 +122,7 @@ public sealed partial class ExtractionService
             throw new ExtractionException("question_source_conflict", 409);
         var itemIds = current.Where(q => q.ItemId.HasValue).Select(q => q.ItemId!.Value).ToArray();
         var items = await db.MistakeItems.FromSqlInterpolated(
-            $"SELECT * FROM mistake_item WHERE id = ANY({itemIds}) ORDER BY id FOR UPDATE").ToDictionaryAsync(i => i.Id, ct);
+            $"SELECT * FROM mistake_item_images WHERE id = ANY({itemIds}) ORDER BY id FOR UPDATE").ToDictionaryAsync(i => i.Id, ct);
         // Historical jobs shared by multiple archives have no unique source exam.
         var examId = await db.Database.SqlQuery<Guid?>($"""
             SELECT CASE WHEN count(*) = 1 THEN (array_agg(id))[1] END AS "Value"

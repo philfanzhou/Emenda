@@ -77,6 +77,14 @@ internal static class SourceIntakeCatalog
         if (schema.Number >= 53) bodies.Add("ruoyu_signal", schema.Number >= 54 ? MaterialOnlySignals.Body : ReviewSignals.Body);
         if (schema.Number >= 51) bodies.Add("clear_material_overlay", MaterialAnnotations.Clear);
         if (schema.Number >= 32) bodies.Add("guard_managed_legacy_image", ManagedLegacyImageSchema.Guard);
+        if (schema.Number >= 57)
+        {
+            bodies["register_image"] = ImageReferences.Register;
+            bodies["image_document"] = ImageReferences.Translate;
+            bodies["bind_images"] = ImageReferences.Bind;
+            bodies["guard_extraction_object_reference"] = ImageReferences.ItemGuard;
+            bodies["guard_managed_legacy_image"] = ImageReferences.LegacyGuard;
+        }
         var found = new HashSet<string>(StringComparer.Ordinal);
         while (await reader.ReadAsync(ct))
         {
@@ -100,6 +108,8 @@ internal static class SourceIntakeCatalog
 
         return name switch
         {
+            "register_image" => ("address text", "uuid", 'v', 1),
+            "image_document" => ("input jsonb, encode_ids boolean", "jsonb", 'v', 2),
             "intake_source_key" => ("input_source text", "text", 'i', 1),
             "reserved_target_path" => ("input_path text", "boolean", 'i', 1),
             "return_payload_digest" => ("input_student text, input_payload text", "text", 'i', 2),
@@ -110,6 +120,9 @@ internal static class SourceIntakeCatalog
     internal static async Task<string?> VerifyTriggersAsync(DbConnection connection, SchemaVersion schema, CancellationToken ct)
     {
         var expected = new HashSet<string>(StringComparer.Ordinal);
+        if (schema.Number >= 57)
+            foreach (var table in ImageReferences.Documents.Keys)
+                expected.Add($"{table}|zz_bind_images|23|bind_images|False|False");
         if (schema.Number >= 53) expected.UnionWith(ReviewSignals.Triggers);
         if (schema.ManagedIntake) expected.UnionWith([
             "source_intake|trg_source_intake|31|guard_source_intake|False|False",

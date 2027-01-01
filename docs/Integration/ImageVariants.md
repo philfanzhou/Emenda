@@ -1,4 +1,6 @@
-# 错题图片显示尺寸（缩略图）
+# Image display sizes
+
+Schema 57 assigns separate UUIDs to an image and its files. A generated display file links to the exact source file through `source_file_id`. The serving adapter preserves the existing size names and cache layout below. See [image references](ImageReferences.md) for the database transition.
 
 错题服务里所有界面上显示的图片使用同一套尺寸、同一种生成方式和同一条清理规则。代码中的唯一定义是 `Emenda.Common.Oss.ImageVariants`。
 

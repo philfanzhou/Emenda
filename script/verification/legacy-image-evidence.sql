@@ -8,7 +8,7 @@ WITH candidate AS (
     SELECT :'image_path'::text AS path, regexp_replace(:'image_path', '\.[^./]*$', '') AS stem
 ), item_paths AS (
     SELECT m.id, p.path
-    FROM public.mistake_item m
+    FROM public.mistake_item_images m
     CROSS JOIN LATERAL (
         SELECT r->>'sourceImagePath' AS path FROM jsonb_array_elements(m.source_regions) r
         UNION ALL
