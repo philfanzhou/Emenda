@@ -48,7 +48,7 @@ public sealed class ConversationRemovalPostgresTests
         var receipts = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM conversation_mistake_receipt t ORDER BY event_id");
         var items = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM mistake_item t WHERE source_kind='conversation' ORDER BY id");
         var logs = await LogsAsync(db, conversation);
-        var kept = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active')::text AS \"Value\" FROM mistake_item t WHERE source_kind<>'conversation' ORDER BY id");
+        var kept = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active'-'review_status'-'reviewer_id'-'reviewed_at' || jsonb_build_object('withdrawn_at',NULL))::text AS \"Value\" FROM mistake_item t WHERE source_kind<>'conversation' ORDER BY id");
         var keptLogs = await LogsAsync(db, legacy);
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);

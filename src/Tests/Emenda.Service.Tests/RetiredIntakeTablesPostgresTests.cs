@@ -32,7 +32,7 @@ public sealed class RetiredIntakeTablesPostgresTests
         var jobs = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM reanalyze_job t ORDER BY id");
         var receipts = await RowsAsync(db, "SELECT to_jsonb(t)::text AS \"Value\" FROM product_intake_request t ORDER BY request_id");
         // Compare shared columns across the v31 removal and v40 exam link addition.
-        var items = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active')::text AS \"Value\" FROM mistake_item t ORDER BY id");
+        var items = await RowsAsync(db, "SELECT (to_jsonb(t)-'conversation_active'-'review_status'-'reviewer_id'-'reviewed_at' || jsonb_build_object('withdrawn_at',NULL))::text AS \"Value\" FROM mistake_item t ORDER BY id");
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(27, upgraded.FromVersion);

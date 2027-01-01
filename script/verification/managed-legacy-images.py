@@ -136,7 +136,7 @@ def verify(image, previous_image=None):
         try:
             wait_for(ready, "Emenda startup")
             assert sql('SELECT count(*) FROM "__EFMigrationsHistory"') == "57"
-            assert sql('SELECT max("MigrationId") FROM "__EFMigrationsHistory"') == "20261231030000_DirectMistakes"
+            assert sql('SELECT max("MigrationId") FROM "__EFMigrationsHistory"') == "20270101010000_ImageIdentity"
             assert sql("SELECT count(*) FROM exam_operation") == "0"
             assert sql("SELECT count(*) FROM exam_export") == "0"
             assert sql("SELECT count(*) FROM exam_publication") == "0"
