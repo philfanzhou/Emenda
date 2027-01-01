@@ -99,7 +99,7 @@ public sealed partial class ExtractionService
             ?? throw new ExtractionException("not_found", 404);
         if (target.ItemDeleted || target.ItemId != itemId) throw new ExtractionException("item_binding_conflict", 409);
         if (!Rules.Collected(target.Question)) throw new ExtractionException("item_binding_conflict", 409);
-        var item = (await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item WHERE id = {itemId} FOR UPDATE")
+        var item = (await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item_images WHERE id = {itemId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).SingleOrDefault();
         if (item is null || item.StudentId != job.StudentId || item.SourceUploadId != $"extract:{job.Id:N}"
             || item.Subject != target.Question.Subject

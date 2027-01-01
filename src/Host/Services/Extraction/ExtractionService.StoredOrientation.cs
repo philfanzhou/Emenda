@@ -96,18 +96,38 @@ public sealed partial class ExtractionService
                         || revisionPages != null && !revisionPages.Contains(old.Id)) continue;
                     if ((lease != null || supplementWork) && old.PendingTurn == null && old.OrientationChecked) continue;
                     var shared = StudentOriginalReference.From(old.Path);
+                    if (shared != null && old.PendingTurn.HasValue && old.PendingDigest != null)
+                    {
+                        // Recover the exact publication after a lost PUT response, without rotating twice.
+                        var latest = await SharedOriginals.CurrentAsync(shared.Student, id, shared.Image, ct);
+                        if (latest.Revision != (old.ImageRevision ?? 1))
+                        {
+                            if (latest.ContentSha256 != old.PendingDigest || latest.Revision != (old.ImageRevision ?? 1) + 1)
+                                throw new ExtractionException("revision_conflict", 409);
+                            var recovered = new ExtractionSource(old.Id, old.Path, latest.MimeType, latest.ByteLength,
+                                latest.ContentSha256, latest.Width, latest.Height, null)
+                            {
+                                ImageRevision = latest.Revision,
+                                UploadRotation = new(old.UploadRotation?.InputSha256 ?? old.Sha256,
+                                    old.UploadRotation?.InputContentType ?? old.ContentType, old.PendingTurn.Value)
+                            };
+                            await VerifiedSourceAsync(recovered, ct);
+                            replacements.Add(old.Id, recovered);
+                            continue;
+                        }
+                    }
                     var fileId = Payload.Identity($"{id:N}:{old.Id:N}:{old.Sha256}:orientation");
                     var directory = IsWorksheetPath(old.Path) ? JobStoragePrefix(id) + "originals" : old.Path[..old.Path.LastIndexOf('/')];
                     string Destination(string type) => shared is null
                         ? $"{directory}/{fileId:N}.{(type == "image/png" ? "png" : "jpg")}"
-                        : (shared with { Image = Guid.Empty }).Path;
+                        : old.Path;
                     var corrected = await OrientStoredPageAsync(db, old, requireDetector: lease is null && !supplementWork && revision == null, ct);
                     if (corrected is not { } turn)
                     {
                         sources[i] = old with { OrientationChecked = true };
                         continue;
                     }
-                    // A lost Student attach receipt can be recovered by replaying the same job and canonical bytes.
+                    // Never discard an outstanding retirement receipt.
                     if (old.UploadRotation?.PreviousPath is { } retired &&
                         await db.ExtractionObjects.AnyAsync(o => o.JobId == id && o.Path == retired, ct))
                         throw new ExtractionException("source_cleanup_pending", 409);
@@ -115,12 +135,22 @@ public sealed partial class ExtractionService
                         Payload.HashBytes(turn.Bytes), turn.Degrees == 180 ? old.Width : old.Height,
                         turn.Degrees == 180 ? old.Height : old.Width, null)
                     { UploadRotation = new(old.UploadRotation?.InputSha256 ?? old.Sha256,
-                        old.UploadRotation?.InputContentType ?? old.ContentType, turn.Degrees, old.Path) };
-                    sources[i] = old with { PendingTurn = turn.Degrees };
+                        old.UploadRotation?.InputContentType ?? old.ContentType, turn.Degrees, shared == null ? old.Path : null) };
+                    sources[i] = old with { PendingTurn = turn.Degrees, PendingDigest = shared == null ? null : next.Sha256 };
                     job.SourcesJson = Payload.Serialize(sources);
                     await db.SaveChangesAsync(ct);
-                    if (shared is null) await TrackObjectAsync(id, next.Path, ct);
-                    next = await StoreSourceAsync(next, turn.Bytes, ct);
+                    if (shared is null)
+                    {
+                        await TrackObjectAsync(id, next.Path, ct);
+                        next = await StoreSourceAsync(next, turn.Bytes, ct);
+                    }
+                    else
+                    {
+                        var published = await SharedOriginals.ReplaceAsync(shared.Student, id, shared.Image,
+                            old.ImageRevision ?? 1, turn.Bytes, turn.Type, ct);
+                        next = next with { ImageRevision = published.Revision };
+                        await VerifiedSourceAsync(next, ct);
+                    }
                     if (shared is null && !(await ImageVariants.StoreAsync(oss, next.Path, turn.Bytes, ct)).Stored)
                         throw new ExtractionException("source_bytes_conflict", 503);
                     replacements.Add(old.Id, next);
@@ -147,7 +177,7 @@ public sealed partial class ExtractionService
                     var supplements = await db.ExtractionSupplements.Where(s => s.JobId == id && (s.Status == "Completed" || s.Status == "Queued")).ToListAsync(ct);
                     foreach (var row in supplements)
                         row.SourcesJson = Payload.Serialize(Replace(Sources(job, row.SourcesJson)));
-                    var oldPaths = replacements.Values.Select(s => s.UploadRotation!.PreviousPath!).Where(p => !IsWorksheetPath(p)).Distinct().ToArray();
+                    var oldPaths = replacements.Values.Select(s => s.UploadRotation!.PreviousPath).OfType<string>().Where(p => !IsWorksheetPath(p)).Distinct().ToArray();
                     await RegisterJobObjectsAsync(db, id, oldPaths, ct);
                     await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_object SET legacy=false,pending=true,next_attempt=clock_timestamp() WHERE job_id={id} AND path=ANY({oldPaths})", ct);
                     var currentPaths = replacements.Values.Select(s => s.Path).ToArray();

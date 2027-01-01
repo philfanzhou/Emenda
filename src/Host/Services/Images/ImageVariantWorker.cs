@@ -120,11 +120,11 @@ public sealed class ImageVariantBacklog(DbContextOptions<MistakeDbContext> datab
         if (!Guid.TryParseExact(parts[2], "N", out var jobId)) return "";
         await using var db = Open();
         var digest = await db.Database.SqlQuery<string>($"""
-            SELECT s->>'sha256' AS "Value" FROM extraction_job j CROSS JOIN LATERAL jsonb_array_elements(j.sources_json) s
+            SELECT s->>'sha256' AS "Value" FROM extraction_job_images j CROSS JOIN LATERAL jsonb_array_elements(j.sources_json) s
             WHERE j.id={jobId} AND s->>'path'={path}
             UNION ALL
             SELECT s->>'sha256' FROM extraction_supplement x JOIN extraction_job j ON j.id=x.job_id
-                CROSS JOIN LATERAL jsonb_array_elements(x.sources_json) s
+                CROSS JOIN LATERAL jsonb_array_elements(image_document(x.sources_json,false)) s
             WHERE x.job_id={jobId} AND s->>'path'={path}
             """).FirstOrDefaultAsync(ct);
         return digest ?? "";

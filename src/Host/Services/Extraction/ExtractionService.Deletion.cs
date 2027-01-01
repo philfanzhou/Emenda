@@ -46,7 +46,7 @@ public sealed partial class ExtractionService
         var sourceId = $"extract:{id:N}";
         // Withdrawals and concurrent item writes must settle before choosing what stays.
         var items = await db.MistakeItems.FromSqlInterpolated($"""
-            SELECT m.* FROM public.mistake_item m JOIN public.extraction_question q ON q.item_id=m.id
+            SELECT m.* FROM public.mistake_item_images m JOIN public.extraction_question q ON q.item_id=m.id
             WHERE q.job_id={id} AND m.source_upload_id={sourceId} AND m.student_id={job.StudentId}
             ORDER BY m.id FOR UPDATE OF m
             """).ToListAsync(ct);

@@ -37,7 +37,11 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
             parents = parents.Select(ImageLayout.FlatExamPage).ToArray();
         await using var db = new MistakeDbContext(options);
         var row = await Locations(db).Where(l => parents.Contains(l.Handle)).OrderBy(l => l.Handle).FirstOrDefaultAsync(ct);
-        if (row == null) return (ImageLayout.DefaultKey(handle), false);
+        if (row == null)
+        {
+            var current = await ImageFiles.ResolveAsync(db, handle, ct);
+            return current == null ? (ImageLayout.DefaultKey(handle), false) : (current, true);
+        }
         var parent = write || row.Ready ? row.Target : row.Source!;
         return (size == null ? parent : ImageVariants.PathFor(parent, size), true);
     }
@@ -97,6 +101,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
             }
         }
         if (await PutAsync(objects, key, data, contentType) != key) throw new IOException("Image address mismatch.");
+        await ImageFiles.RecordAsync(options, handle, key, data, contentType, default);
         return handle;
     }
 
@@ -126,6 +131,7 @@ internal sealed class LayoutObjectStore(DbContextOptions<MistakeDbContext> optio
             throw new InvalidDataException("A crop write requires its registered student and image address.");
         var actual = await PutAsync(objects, key, data, contentType);
         if (actual != key) throw new IOException("Image address mismatch.");
+        await ImageFiles.RecordAsync(options, key, key, data, contentType, ct);
         return actual;
     }
 

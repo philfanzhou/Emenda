@@ -73,6 +73,10 @@ public class MistakeDbContext : DbContext
         modelBuilder.Entity<ProcessLogEntity>().HasQueryFilter(e => CallerScope == null
             || MistakeItems.Any(item => item.Id == e.MistakeItemId));
         ExtractionModel.Configure(modelBuilder);
+        modelBuilder.Entity<MistakeItemEntity>().ToTable("mistake_item").ToView("mistake_item_images");
+        modelBuilder.Entity<ExtractionJobEntity>().ToTable("extraction_job").ToView("extraction_job_images");
+        modelBuilder.Entity<ExtractionSupplementEntity>().ToTable("extraction_supplement").ToView("extraction_supplement_images");
+        modelBuilder.Entity<ExtractionRevisionEntity>().ToTable("extraction_revision").ToView("extraction_revision_images");
 
         var sourceRegionComparer = new ValueComparer<List<SourceRegionEntry>>(
             (c1, c2) => c1 != null && c2 != null && c1.SequenceEqual(c2),

@@ -31,7 +31,7 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         var school = await RetainedAsync(db, "school", extractionQuestionId);
         var escaped = await RetainedAsync(db, "a+b");
         var unknown = await RetainedAsync(db, "ghost");
-        var updatedAt = await db.MistakeItems.AsNoTracking().OrderBy(i => i.Id).Select(i => i.UpdatedAt).ToListAsync();
+        var updatedAt = await db.Database.SqlQueryRaw<DateTimeOffset?>("""SELECT updated_at AS "Value" FROM mistake_item ORDER BY id""").ToListAsync();
 
         // The receipts are in the application's format, so each caller scope already sees its retained row,
         // while v24 left every one of these callers NULL.
@@ -39,13 +39,13 @@ public sealed class ExtractionCallerRecoveryPostgresTests
         {
             await using var scoped = database.CreateContext();
             scoped.CallerScope = caller;
-            Assert.True(await scoped.MistakeItems.AnyAsync(i => i.Id == id));
+            Assert.True(await scoped.MistakeItems.FromSqlRaw("SELECT * FROM mistake_item").AnyAsync(i => i.Id == id));
             Assert.Null(await CallerAsync(db, id));
         }
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(24, upgraded.FromVersion);
-        Assert.Equal(56, upgraded.ToVersion);
+        Assert.Equal(57, upgraded.ToVersion);
         var retained = await db.MistakeItems.AsNoTracking().SingleAsync(i => i.Id == school);
         Assert.Null(retained.QuestionId);
         Assert.Equal(extractionQuestionId, JsonSerializer.Deserialize<JsonElement>(retained.SourceDetail!).GetProperty("questionId").GetGuid());

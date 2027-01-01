@@ -396,7 +396,7 @@ public sealed class LegacySchemaConvergencePostgresTests
         var oldItems = await database.ScalarAsync<string>("SELECT jsonb_object_agg(id::text,to_jsonb(m))::text FROM mistake m");
         var oldLogs = await database.ScalarAsync<string>("SELECT jsonb_object_agg(id::text,to_jsonb(p)-'mistake_id'-'action')::text FROM process_log p");
         var mixed = shape.StartsWith("M-", StringComparison.Ordinal);
-        var existing = mixed ? await database.ScalarAsync<string>("SELECT jsonb_object_agg(id::text,to_jsonb(i)-'type'-'source_image_path'-'bbox_x1'-'bbox_y1'-'bbox_x2'-'bbox_y2'-'question_number'-'question_text'-'student_answer'-'ai_confidence'-'source_regions')::text FROM mistake_item i") : null;
+        var existing = mixed ? await database.ScalarAsync<string>("SELECT jsonb_object_agg(id::text,to_jsonb(i)-'review_status'-'reviewer_id'-'reviewed_at'-'type'-'source_image_path'-'bbox_x1'-'bbox_y1'-'bbox_x2'-'bbox_y2'-'question_number'-'question_text'-'student_answer'-'ai_confidence'-'source_regions')::text FROM mistake_item i") : null;
         await using (var context = database.CreateContext())
         {
             var result = await DatabaseInitializer.UpgradeToTargetAsync(context);
@@ -406,7 +406,7 @@ public sealed class LegacySchemaConvergencePostgresTests
         Assert.True(await database.ScalarAsync<bool>("SELECT to_regclass('public.mistake_practice') IS NULL"));
         Assert.Equal(oldLogs, await database.ScalarAsync<string>("SELECT jsonb_object_agg(id::text,to_jsonb(p)-'mistake_item_id'-'action'-'student_id')::text FROM process_log p"));
         Assert.True(await database.ScalarAsync<bool>("SELECT bool_and(action=CASE details WHEN 'created' THEN 1 WHEN 'old-action-2' THEN 2 WHEN 'old-action-3' THEN 5 WHEN 'old-action-4' THEN 6 END) FROM process_log"));
-        Assert.True(await database.ScalarAsync<bool>("SELECT bool_and(i.source_exam_id IS NULL AND to_jsonb(i)-'source_exam_id'-'material_kind'-'material_id'-'material_question_id'-'source_kind'-'source_caller'-'content'-'source_detail'-'source_regions'-'source_upload_id'-'withdrawn_at'-'root_cause'=a.payload-'date'-'type'-'status' AND (i.withdrawn_at IS NULL)=((a.payload->>'status')::integer IN (1,2))) FROM mistake_item i JOIN legacy_archive a ON a.source_key=i.id::text WHERE a.reason='legacy_mistake_converted'"));
+        Assert.True(await database.ScalarAsync<bool>("SELECT bool_and(i.source_exam_id IS NULL AND to_jsonb(i)-'withdrawn_at'-'source_exam_id'-'material_kind'-'material_id'-'material_question_id'-'source_kind'-'source_caller'-'content'-'source_detail'-'source_regions'-'source_upload_id'-'withdrawn_at'-'root_cause'=a.payload-'date'-'type'-'status' AND (i.withdrawn_at IS NULL)=((a.payload->>'status')::integer IN (1,2))) FROM mistake_item i JOIN legacy_archive a ON a.source_key=i.id::text WHERE a.reason='legacy_mistake_converted'"));
         Assert.Equal(4L, await database.ScalarAsync<long>($"SELECT count(*) FROM process_log WHERE mistake_item_id='{Item2}' AND action IN (1,2,5,6)"));
         Assert.True(await database.ScalarAsync<bool>($"SELECT withdrawn_at IS NULL FROM mistake_item WHERE id='{Item2}'"));
         Assert.Equal("", await database.ScalarAsync<string>($"SELECT source_upload_id FROM mistake_item WHERE id='{Item2}'"));
@@ -415,7 +415,7 @@ public sealed class LegacySchemaConvergencePostgresTests
         Assert.Equal(mixed ? 1L : 0L, await database.ScalarAsync<long>("SELECT count(*) FROM legacy_archive WHERE reason='legacy_mistake_superseded'"));
         Assert.Equal(mixed ? 2L : 0L, await database.ScalarAsync<long>("SELECT count(*) FROM legacy_archive WHERE source_table='mistake_item'"));
         if (mixed)
-            Assert.Equal(existing, await database.ScalarAsync<string>($"SELECT jsonb_object_agg(id::text,to_jsonb(i)-'source_exam_id'-'material_kind'-'material_id'-'material_question_id'-'source_kind'-'source_caller'-'content'-'source_detail'-'root_cause'-'source_regions' || jsonb_build_object('review_comment',root_cause))::text FROM mistake_item i WHERE id IN ('{Item1}','{Item3}')"));
+            Assert.Equal(existing, await database.ScalarAsync<string>($"SELECT jsonb_object_agg(id::text,to_jsonb(i)-'withdrawn_at'-'source_exam_id'-'material_kind'-'material_id'-'material_question_id'-'source_kind'-'source_caller'-'content'-'source_detail'-'root_cause'-'source_regions' || jsonb_build_object('review_comment',root_cause))::text FROM mistake_item i WHERE id IN ('{Item1}','{Item3}')"));
         await using var read = database.CreateContext();
         var repository = new MistakeItemRepository(read);
         var item = await repository.GetByIdAsync(Item1);
@@ -496,7 +496,7 @@ public sealed class LegacySchemaConvergencePostgresTests
         await DatabaseInitializer.InitializeAsync(context, NullLoggerFactory.Instance);
         Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM legacy_archive WHERE reason='legacy_table_dropped_images_backfilled'"));
         Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM legacy_archive WHERE source_table='mistake_detail' AND reason='legacy_table_dropped'"));
-        Assert.True(await database.ScalarAsync<bool>($"SELECT (SELECT jsonb_agg(jsonb_build_object('sourceImagePath',p,'boundingBox',null)) FROM legacy_archive a CROSS JOIN LATERAL jsonb_array_elements_text((a.payload->>'original_images')::jsonb) p WHERE reason='legacy_table_dropped_images_backfilled')=source_regions FROM mistake_item WHERE id='{Item1}'"));
+        Assert.True(await database.ScalarAsync<bool>($"SELECT (SELECT jsonb_agg(jsonb_build_object('sourceImagePath',p,'boundingBox',null)) FROM legacy_archive a CROSS JOIN LATERAL jsonb_array_elements_text((a.payload->>'original_images')::jsonb) p WHERE reason='legacy_table_dropped_images_backfilled')=source_regions FROM mistake_item_images WHERE id='{Item1}'"));
     }
 
     private static async Task BuildShapeAsync(IsolatedDatabase database, string shape)

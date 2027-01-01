@@ -34,7 +34,7 @@ internal static class ManagedLegacyImageUpload
         }
         var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var item = await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item WHERE id={id} AND withdrawn_at IS NULL FOR UPDATE")
+        var item = await db.MistakeItems.FromSqlInterpolated($"SELECT * FROM mistake_item_images WHERE id={id} AND withdrawn_at IS NULL FOR UPDATE")
             .SingleOrDefaultAsync(ct);
         if (item is null) return Results.NotFound();
         if (item.SourceKind != MistakeSource.Legacy) return Results.Conflict(new { errorKind = "source_managed" });
