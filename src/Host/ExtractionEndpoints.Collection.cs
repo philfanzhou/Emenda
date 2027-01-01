@@ -147,7 +147,7 @@ public static partial class ExtractionEndpoints
             var page = await db.Database.SqlQuery<Guid?>($"""
                 SELECT pages[{position}] AS "Value" FROM student_exam WHERE student_id={student} AND id={id}
                 """).SingleOrDefaultAsync(ct);
-            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct, id), mutable: true) : Error("page_not_found", 404);
+            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct, id, http.Response), mutable: true) : Error("page_not_found", 404);
         });
         exams.MapPost("/{id:guid}/analysis", AnalyzeExamAsync);
         exams.MapGet("/{id:guid}/analysis", ExamResultAsync);
@@ -196,6 +196,7 @@ public static partial class ExtractionEndpoints
         if (id == Guid.Empty || !details.Valid ||
             paper.Pages is not { Length: >= 1 and <= Rules.MaxWorksheetPages }) throw new ExtractionException("invalid_exam");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await ExtractionService.ResolvePagesAsync(db,student,paper.Pages,ct,lockForSave:true);
         var hash = Payload.HashJson(paper with { Title = title, Reuse = null });
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,pages,admission_hash)

@@ -8,7 +8,8 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    internal sealed record WorksheetPage(Guid ImageId, string Sha256, string ContentType, int Length, int Width, int Height, int? Orientation);
+    internal sealed record WorksheetPage(Guid ImageId, string Sha256, string ContentType, int Length, int Width, int Height,
+        int? Orientation, Guid? PendingImage = null, string? UploadDigest = null);
 
     private static bool IsWorksheetPath(string path) => path.StartsWith(ImageLayout.Worksheets, StringComparison.Ordinal) || path.StartsWith("emenda/exam-papers/", StringComparison.Ordinal);
     private static string PagePath(string student, string hash, string type) =>
@@ -22,7 +23,7 @@ public sealed partial class ExtractionService
         var path = ImageLayout.FlatExamPage(source.Path);
         var parts = path.Split('/');
         if (parts.Length != 6 || !Guid.TryParseExact(parts[4], "N", out var exam)) return false;
-        var page = Payload.Identity($"worksheet:{student}:{source.Sha256}");
+        var page = Payload.Identity($"worksheet:{student}:{source.PageUploadDigest ?? source.Sha256}");
         return path == ImageLayout.ExamPage(student, exam, page, source.ContentType);
     }
 
@@ -32,6 +33,7 @@ public sealed partial class ExtractionService
     {
         foreach (var page in pages.DistinctBy(p => p.ImageId).OrderBy(p => p.ImageId))
         {
+            if (page.PendingImage != null) continue;
             var handle = PagePath(student, page.Sha256, page.ContentType);
             await LockAsync(db, handle, ct);
             var previous = await db.Database.SqlQuery<ImageLocation>($"""
@@ -93,7 +95,23 @@ public sealed partial class ExtractionService
         if (orientation != null)
         {
             Rules.ValidateImages(student,[input]);
-            return await RegisterPageAsync(student,await orientation.PrepareAsync($"page:{student}",input,ct),ct);
+            var digest = Payload.HashBytes(input.Content);
+            var id = Payload.Identity($"worksheet:{student}:{digest}");
+            await using var db = Open();
+            if (await db.Database.SqlQuery<Guid>($"""
+                SELECT id AS "Value" FROM worksheet_page WHERE student_id={student} AND id={id}
+                """).AnyAsync(ct)) return id;
+            var stage = await orientation.EnqueueAsync($"page:{student}",input,ct);
+            var admitted = await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height,pending_image,upload_digest)
+                SELECT {student},{id},{digest},{input.ContentType},{input.Content.Length},0,0,image_id,{digest}
+                FROM image WHERE image_id={stage.Id} AND orientation_status<>'discarded'
+                ON CONFLICT(student_id,id) DO NOTHING
+                """,ct);
+            if (admitted == 0 && !await db.Database.SqlQuery<Guid>($"""
+                SELECT id AS "Value" FROM worksheet_page WHERE student_id={student} AND id={id}
+                """).AnyAsync(ct)) throw new ExtractionException("orientation_pending",503);
+            return id;
         }
         await PagePreparationSlots.WaitAsync(ct);
         try { input = WorksheetUploadPolicy.Current.Prepare(input); }
@@ -123,24 +141,39 @@ public sealed partial class ExtractionService
     }
 
     internal static async Task<WorksheetPage[]> ResolvePagesAsync(MistakeDbContext db, string student, Guid[] ids,
-        CancellationToken ct, bool lockForSave = false)
+        CancellationToken ct, bool lockForSave = false, bool preview = false)
     {
         const string select = """
             SELECT id AS "ImageId", sha256 AS "Sha256", content_type AS "ContentType", length AS "Length",
-                   width AS "Width", height AS "Height", orientation AS "Orientation"
+                   width AS "Width", height AS "Height", orientation AS "Orientation",
+                   pending_image AS "PendingImage", upload_digest AS "UploadDigest"
             FROM worksheet_page WHERE student_id={0} AND id=ANY({1})
             """;
         const string locked = select + " ORDER BY id FOR UPDATE";
         var rows = await db.Database.SqlQueryRaw<WorksheetPage>(lockForSave ? locked : select, student, ids)
             .ToDictionaryAsync(p => p.ImageId, ct);
+        if (!lockForSave && !preview && rows.Values.Any(p => p.PendingImage != null))
+            throw new ExtractionException("orientation_pending",503);
         return ids.Select(id => rows.TryGetValue(id, out var page) ? page : throw new ExtractionException("invalid_page_reference")).ToArray();
     }
 
-    internal async Task<(byte[] Bytes, string ContentType)> ReadPageAsync(string student, Guid id, string? size, CancellationToken ct, Guid? exam = null)
+    internal async Task<(byte[] Bytes, string ContentType)> ReadPageAsync(string student, Guid id, string? size,
+        CancellationToken ct, Guid? exam = null, HttpResponse? preview = null)
     {
         var display = DisplaySize(size);
         await using var db = Open();
-        var source = PageSource(student, (await ResolvePagesAsync(db, student, [id], ct))[0]);
+        var page = (await ResolvePagesAsync(db, student, [id], ct, preview: preview != null))[0];
+        if (page.PendingImage is Guid image && preview != null && orientation != null)
+        {
+            var current = await orientation.CurrentAsync(image,true,ct);
+            if (!await db.Database.SqlQuery<Guid>($"""
+                SELECT image_id AS "Value" FROM image WHERE image_id={image} AND orientation_status='failed'
+                """).AnyAsync(ct)) preview.Headers["X-Image-Pending"] = "1";
+            preview.Headers.CacheControl = "private, no-store";
+            return (current.Content,current.ContentType);
+        }
+        if (page.PendingImage != null) throw new ExtractionException("orientation_pending",503);
+        var source = PageSource(student,page);
         if (exam is Guid archive) source = source with { Path = ImageLayout.ExamPage(student, archive, id, source.ContentType) };
         if (display == ImageVariants.Full) return (await VerifiedSourceAsync(source, ct), source.ContentType);
         return (await VariantAsync(source.Path, display, token => VerifiedSourceAsync(source, token), ct), ImageVariants.ContentType);

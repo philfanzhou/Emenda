@@ -1,4 +1,7 @@
 using Emenda.Common.Oss;
+using Emenda.Host.Services.Extraction;
+using Emenda.Host.Services.Images;
+using Microsoft.Extensions.Logging.Abstractions;
 using Emenda.Service.Intake;
 using ImageProcessing;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +11,47 @@ namespace Emenda.Service.Tests;
 
 public sealed class OrientationPostgresTests
 {
+    [Fact]
+    public async Task WorksheetWaitsForAllPagesAndReleasesOneTaskAfterPublication()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var queue = new OrientationQueue(database.Connection,90);
+        var files = new OrientationFiles(db,database.Files,new OssOptions(),new ConfigurationBuilder().Build());
+        var options = new ExamMcpFixture(database).Options;
+        var service = new ExtractionService(options,new LayoutObjectStore(options,database.Files),
+            Moq.Mock.Of<IQuestionAnalysisClient>(),Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
+            Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()),
+            NullLogger<ExtractionService>.Instance,orientation:files);
+        var student = Guid.NewGuid().ToString();
+        var worksheet = Guid.NewGuid();
+        var input = new ExtractionImage { Content=ExtractionTestImages.Png(), ContentType="image/png" };
+        var page = await service.UploadPageAsync(student,input,default);
+        Assert.Equal(page,await service.UploadPageAsync(student,input,default));
+        await ExtractionService.SaveWorksheetAsync(db,student,"caller:study-platform",worksheet,[page],null,default);
+        var exam = Guid.NewGuid();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO student_exam(student_id,id,subject,pages,admission_hash,score_token)
+                VALUES({student},{exam},2,{new[]{page}},'e2e',{Guid.NewGuid()})
+            """);
+        Assert.Equal(0,await Tasks());
+        var blocked = await Assert.ThrowsAsync<ExtractionException>(() =>
+            service.ReadPageAsync(student,page,null,default));
+        Assert.Equal("orientation_pending",blocked.Code);
+        var preview = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        Assert.Equal(input.Content,(await service.ReadPageAsync(student,page,null,default,preview:preview.Response)).Bytes);
+        var attempt = Assert.IsType<ImageAttempt>(await queue.ClaimAsync(default));
+        Assert.True(await queue.CompleteAsync(attempt,new OrientationResult("uncertain",null,1,1,false,null,null,null),null,default));
+        Assert.Equal(0,await Tasks());
+        Assert.True(await service.PublishPageAsync(default));
+        Assert.False(await service.PublishPageAsync(default));
+        Assert.Equal(2,await Tasks());
+        Assert.Equal(2,await db.Database.SqlQueryRaw<string>("SELECT DISTINCT kind AS \"Value\" FROM review_task").CountAsync());
+        Assert.Equal(input.Content,(await service.ReadPageAsync(student,page,null,default)).Bytes);
+
+        Task<int> Tasks() => db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\" FROM review_task").CountAsync();
+    }
+
     [Fact]
     public async Task OnlyLatestLeaseCanPublishAndReplayKeepsOriginalInputIdentity()
     {

@@ -180,7 +180,8 @@ public sealed partial class ExtractionService(
                         var sourceId = Guid.NewGuid();
                         var path = exam is Guid archive ? ImageLayout.ExamPage(studentId, archive, page.ImageId, page.ContentType)
                             : $"{JobStoragePrefix(jobId)}originals/{sourceId:N}.{(page.ContentType == "image/png" ? "png" : "jpg")}";
-                        originals.Add(new(sourceId, path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation) { OrientationChecked = orientation != null });
+                        originals.Add(new(sourceId, path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation)
+                            { OrientationChecked = orientation != null, PageUploadDigest = page.UploadDigest });
                         continue;
                     }
                     // Only the assertion-verified images route can enroll a shared original.

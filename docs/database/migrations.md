@@ -471,3 +471,12 @@ The additive migration 20270102010000_ImageOrientation verifies deferred current
 references from the preceding upgrade before changing the table. It records status,
 operation, attempt, expiry, retry deadline, error class, result and file retirement.
 No existing handles are scheduled. See [the operating guide](../operations/image-orientation.md).
+
+## Schema 59 — archive readiness
+
+Migration 20270102020000_ArchiveReadiness preserves the original upload digest and
+pending owner image on worksheet_page. The worksheet_pending index supports
+publication recovery. student_exam and student_worksheet retain review_pending
+until the last required page is published. The updated ruoyu_signal routine
+queues only complete material and invalidates obsolete initial work.
+Drain pending uploads before downgrade. See [operations](../operations/image-orientation.md).

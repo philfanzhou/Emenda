@@ -18,6 +18,7 @@ public sealed partial class ExtractionService
                 j.StudentId == student && j.Caller == owner && j.UpdatedAt == historical.UpdatedAt, ct))
                 throw new ExtractionException("history_changed", 409);
         }
+        await ResolvePagesAsync(db,student,ids,ct,lockForSave:true);
         var hash = Payload.HashJson(ids);
         var created = historical?.CreatedAt ?? await NowAsync(db, ct);
         var jobId = historical?.Id;

@@ -32,14 +32,25 @@ within each endpoint's aggregate limit. StructaDoc enforces decoded size (16,384
 edge and 52 million pixels), single-frame and output limits (8,192 per edge, 16
 million pixels, 15 MiB). Unchanged JPEG/PNG can retain display EXIF.
 
-The original upload digest identifies replays. Worker input is isolated per owner
-and digest in emenda/orientation/. Only verified bytes enter immutable worksheet,
-extraction, supplement and replacement records. Shared sources use Studia's
-revision and content digest. Existing marked material keeps its coordinate basis.
-No background task is created solely by processing a page. Legacy synchronous
-receipts require a completed file. Intake can wait up to 40 seconds per owned file
-with no orientation transaction open. On 503 orientation_pending retry the same
-submission. Persisted image work continues independently. Invalid files fail with
-422. Abandoned initial writes and terminal staging records are collected after one
-hour. Disable new uploads before draining and rolling back. Restore matching
-database and objects when reverting to an older strict schema reader.
+## Material readiness (schema 59)
+
+The archive page receipt binds the student and the original upload digest. Saving an
+ordered set of pages does not wait for orientation. A pending page holds its source
+in emenda/orientation/. Only the authorized display routes may show temporary bytes.
+They send X-Image-Pending while the viewer should refresh. Consumers must use the
+current content digest for extraction and the original digest for duplicate checks.
+
+The archive publisher resumes from worksheet_page.pending_image. It installs the verified
+file metadata and binds archive copies before clearing the last pending page. The database
+queues eligible exams and worksheets once, preserving the time when the trigger first
+admitted the batch. Invalid or unfinished pages block the entire batch. An uncertain result
+passes after publication. Old pages stay readable without new work.
+
+Direct extraction and supplement receipts still wait up to 40 seconds per owned file.
+On 503 orientation_pending retry with the same request identity. Invalid media returns
+422. Shared inputs require the authorized Studia revision, digest and completed status.
+Legacy receipts without an orientation field still require valid published dimensions.
+
+Deploy the owner before updating consumers. Before rollback, stop intake and drain pending
+pages. Retain the verified database and object backup together. A schema 58 binary cannot
+read schema 59. Do not downgrade with pending pages.

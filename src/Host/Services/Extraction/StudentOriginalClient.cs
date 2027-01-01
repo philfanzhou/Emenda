@@ -5,7 +5,7 @@ using Emenda.Service.Intake;
 namespace Emenda.Host.Services.Extraction;
 
 public sealed record OriginalContent(Guid ImageId, string MimeType, long ByteLength, string ContentSha256,
-    long Revision, int Width, int Height);
+    long Revision, int Width, int Height, string? OrientationStatus = null);
 
 public interface IStudentOriginals
 {
@@ -57,6 +57,9 @@ public sealed class StudentOriginalClient(HttpClient http, StudentOriginalSettin
         try
         {
             var data = JsonSerializer.Deserialize<ContentEnvelope>(response, Payload.Json);
+            if (data?.Data?.OrientationStatus is string status && status != "complete")
+                throw status == "failed" ? new ExtractionException("invalid_image",422)
+                    : new ExtractionException("orientation_pending",503);
             if (data is not { Success: true, Data: { Revision: > 0, Width: > 0, Height: > 0, ByteLength: > 0 } value }
                 || value.ImageId != image || value.ContentSha256?.Length != 64 ||
                 value.ByteLength > Rules.MaxImageBytes || value.MimeType is not ("image/jpeg" or "image/png"))

@@ -53,7 +53,7 @@ public static partial class ExtractionEndpoints
                 SELECT pages[{position}] AS "Value" FROM student_worksheet
                 WHERE student_id={student} AND caller={owner} AND id={id}
                 """).SingleOrDefaultAsync(ct);
-            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct), mutable: true)
+            return page is Guid image ? Image(http, await service.ReadPageAsync(student, image, size, ct, preview:http.Response), mutable: true)
                 : Error("page_not_found", 404);
         });
         group.MapPut("/{id:guid}", async (HttpContext http, string student, Guid id, WorksheetInput input, IConfiguration config,

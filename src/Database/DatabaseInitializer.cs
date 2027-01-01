@@ -79,6 +79,7 @@ public static partial class DatabaseInitializer
         DirectMistakes.MigrationId,
         ImageIdentity.MigrationId,
         ImageOrientation.MigrationId,
+        ArchiveReadiness.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -537,6 +538,8 @@ public static partial class DatabaseInitializer
             "student_worksheet|result_uncertain|integer|Y"]);
         if (version >= 40) expectedColumns.UnionWith(["mistake_item|source_exam_id|uuid|Y", "extraction_deletion|status_before_deletion|text|Y"]);
         if (version >= 58) expectedColumns.UnionWith(ImageOrientation.Columns);
+        if (version >= 59) expectedColumns.UnionWith(["worksheet_page|pending_image|uuid|Y", "worksheet_page|upload_digest|text|Y",
+            "student_exam|review_pending|timestamp with time zone|Y", "student_worksheet|review_pending|timestamp with time zone|Y"]);
         if (version >= 57) expectedColumns.UnionWith(ImageIdentity.Columns);
         if (version >= 38) expectedColumns.UnionWith(ImageLayoutMigration.Columns);
         if (version >= 36) expectedColumns.UnionWith(WorksheetArchive.Columns);
@@ -677,6 +680,7 @@ public static partial class DatabaseInitializer
             "student_worksheet_analysis_idx|student_worksheet|analysis_job|U"]);
         if (version >= 40) expectedIndexes.Add("mistake_item_source_exam_idx|mistake_item|student_id,source_exam_id|N");
         if (version >= 58) expectedIndexes.UnionWith(["image_orientation_due|image|orientation_status,next_retry_at|N","image_orientation_retired|image_file|retired_at|N"]);
+        if (version >= 59) expectedIndexes.Add("worksheet_pending|worksheet_page|pending_image|N");
         if (version >= 57) expectedIndexes.UnionWith(ImageIdentity.Indexes);
         if (version >= 38) expectedIndexes.UnionWith(["image_location_pkey|image_location|handle|U", "image_location_due|image_location|next_attempt|N", "image_location_source|image_location|source|N", "image_location_target|image_location|target|N"]);
         if (version >= 36) expectedIndexes.UnionWith(["worksheet_page_pkey|worksheet_page|student_id,id|U", "student_exam_pkey|student_exam|student_id,id|U", "student_exam_date_idx|student_exam|student_id,exam_date,id|N"]);
