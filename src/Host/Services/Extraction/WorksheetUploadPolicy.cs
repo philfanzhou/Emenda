@@ -7,11 +7,12 @@ namespace Emenda.Host.Services.Extraction;
 internal sealed class WorksheetUploadPolicy
 {
     internal static WorksheetUploadPolicy Current { get; } = new();
-    private WorksheetUploadPolicy() { }
+    private readonly bool normalize;
+    internal WorksheetUploadPolicy(bool normalize = false) => this.normalize = normalize;
 
-    public int MaxUploadBytes => Rules.MaxImageBytes;
+    public int MaxUploadBytes => normalize ? 31457280 : Rules.MaxImageBytes;
     public int MaxInputEdge => 16384;
-    public int MaxInputPixels => 48_000_000;
+    public int MaxInputPixels => normalize ? 52_000_000 : 48_000_000;
     public int TargetEdge => QuestionImage.MaxSide;
     public int TargetPixels => (int)QuestionImage.MaxPixels;
 

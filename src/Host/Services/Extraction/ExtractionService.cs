@@ -11,7 +11,7 @@ namespace Emenda.Host.Services.Extraction;
 public sealed partial class ExtractionService(
     DbContextOptions<MistakeDbContext> databaseOptions, IOssService oss,
     IQuestionAnalysisClient analysis, Layout.ILayoutDetectionClient layout,
-    IOptions<ExtractionOptions> options, ILogger<ExtractionService> logger, IStudentOriginals? studentOriginals = null) : IExtractionService, IExtractionDeletionService
+    IOptions<ExtractionOptions> options, ILogger<ExtractionService> logger, IStudentOriginals? studentOriginals = null, ImageProcessing.OrientationFiles? orientation = null) : IExtractionService, IExtractionDeletionService
 {
     private const string AdministratorOwner = "admin:";
     private static string Owner(ExtractionAccess access) => access.Administrator ? AdministratorOwner : "caller:" + access.Caller;
@@ -125,6 +125,15 @@ public sealed partial class ExtractionService(
         // original payload digest can identify the exact historical input with multiplicity/order.
         var legacyHashes = Enumerable.Range(1, 12).Select(g => LegacyPayloadHash(studentId, g, identity)).ToArray();
         var payloadHash = grade.HasValue ? legacyHashes[grade.Value - 1] : contentHash;
+        var turns = new List<int>();
+        var managed = grade is null && studentOriginals?.Enrolled(studentId) == true;
+        if (orientation != null && pages == null && !managed && suppliedSourceKey?.StartsWith(MarkingPrefix, StringComparison.Ordinal) != true)
+        {
+            var normalized = new List<ExtractionImage>();
+            foreach (var image in images)
+                normalized.Add(await orientation.PrepareAsync($"job:{studentId}",image,ct,turns.Add));
+            images = normalized;
+        }
         Guid jobId;
         await using (var db = Open())
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
@@ -171,14 +180,20 @@ public sealed partial class ExtractionService(
                         var sourceId = Guid.NewGuid();
                         var path = exam is Guid archive ? ImageLayout.ExamPage(studentId, archive, page.ImageId, page.ContentType)
                             : $"{JobStoragePrefix(jobId)}originals/{sourceId:N}.{(page.ContentType == "image/png" ? "png" : "jpg")}";
-                        originals.Add(new(sourceId, path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation));
+                        originals.Add(new(sourceId, path, page.ContentType, page.Length, page.Sha256, page.Width, page.Height, page.Orientation) { OrientationChecked = orientation != null });
                         continue;
                     }
                     // Only the assertion-verified images route can enroll a shared original.
                     string PathFor(Guid sourceId, string type) => grade is null && studentOriginals?.Enrolled(studentId) == true
                         ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Receipt
                         : $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
-                    originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
+                    var upload = images[i];
+                    var normalizedHash = Payload.HashBytes(upload.Content);
+                    var described = DescribeUpload(upload, normalizedHash, PathFor, orientation != null && managed);
+                    if (orientation != null && !managed)
+                        described = described with { OrientationChecked = true,
+                            UploadRotation = normalizedHash == input.Hash ? null : new(input.Hash,input.ContentType,turns[i]) };
+                    originals.Add(described);
                 }
                 var now = await NowAsync(db, ct);
                 db.ExtractionJobs.Add(new() { Id = jobId, Caller = owner, SourceKey = suppliedSourceKey ?? ImagesSourceKey(jobId, manualStart, pages != null),

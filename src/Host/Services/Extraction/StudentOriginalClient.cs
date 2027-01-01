@@ -37,9 +37,9 @@ public sealed class StudentOriginalClient(HttpClient http, StudentOriginalSettin
         content.Headers.ContentType = new(source.ContentType);
         var body = await ExchangeAsync(HttpMethod.Post, student, job, null, content, null, EnvelopeBufferBytes, ct, source.Id);
         var receipt = Parse(body).Data;
-        if (receipt is null || receipt.ImageId == Guid.Empty || receipt.MimeType != source.ContentType ||
-            receipt.ByteLength != source.Length || (receipt.UploadSha256 ?? receipt.Sha256) != source.Sha256 ||
-            (receipt.ContentSha256 ?? receipt.Sha256) != source.Sha256 || receipt.Revision is <= 0) throw Invalid();
+        if (receipt is null || receipt.ImageId == Guid.Empty || (receipt.UploadSha256 ?? receipt.Sha256) != source.Sha256 ||
+            receipt.Revision is <= 0 || (receipt.Revision is null or 1 && (receipt.MimeType != source.ContentType ||
+            receipt.ByteLength != source.Length || (receipt.ContentSha256 ?? receipt.Sha256) != source.Sha256))) throw Invalid();
         return receipt.ImageId;
     }
 

@@ -132,6 +132,8 @@ builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IMistakeDomainService, MistakeDomainService>();
 
 // Preserve logical image references while object families move to their business-owned locations.
+builder.Services.AddSingleton(ossConfig);
+ImageProcessing.OrientationOptions.Register(builder.Services, builder.Configuration, connectionString);
 builder.Services.AddSingleton<IImageObjectStore>(_ => new S3OssService(ossConfig, ["emenda/", "mistakes/"]));
 builder.Services.AddSingleton<IOssService>(sp => new Emenda.Host.Services.Images.LayoutObjectStore(
     new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(connectionString).Options,

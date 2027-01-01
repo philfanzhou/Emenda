@@ -14,8 +14,14 @@ public sealed partial class ExtractionService
         (source.Sha256 == hash && source.ContentType == type) ||
         (source.UploadRotation is { } rotation && rotation.InputSha256 == hash && rotation.InputContentType == type);
 
-    private static ExtractionSource DescribeUpload(ExtractionImage input, string hash, Func<Guid, string, string> pathFor)
+    private static ExtractionSource DescribeUpload(ExtractionImage input, string hash, Func<Guid, string, string> pathFor, bool deferred = false)
     {
+        if (deferred)
+        {
+            if (!ImageProcessing.InputFormats.Matches(input.Content,input.ContentType)) throw new ExtractionException("invalid_image");
+            var pending = Guid.NewGuid();
+            return new(pending,pathFor(pending,input.ContentType),input.ContentType,input.Content.LongLength,hash,0,0,null);
+        }
         QuestionImage.Metadata info;
         try { info = QuestionImage.Inspect(input.Content, input.ContentType); }
         catch (Exception e) when (e is ArgumentException or MagickException or InvalidDataException)

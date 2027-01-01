@@ -82,6 +82,19 @@ public sealed partial class ExtractionService
         Rules.ValidateImages(request.Images);
         var hash = Payload.HashJson(new { questionId, supplementId, request.ExpectedVersion, request.ItemId,
             images = request.Images.Select(i => new { i.ContentType, sha256 = Payload.HashBytes(i.Content) }).ToList() });
+        var prepared = new Dictionary<string,ExtractionImage>();
+        var turns = new Dictionary<string,int>();
+        if (orientation != null)
+        {
+            await using var lookup = Open();
+            var parentJob = await FindAsync(lookup,access,id,ct);
+            if (!Sources(parentJob).Any(s => StudentOriginalReference.From(s.Path) is not null))
+                foreach (var image in request.Images)
+                {
+                    var key = Payload.HashBytes(image.Content);
+                    prepared[key] = await orientation.PrepareAsync($"supplement:{id}",image,ct,d => turns[key] = d);
+                }
+        }
         await using var jobLock = await SerializeJobAsync(id, ct);
         ExtractionSupplementEntity staged;
         await using (var db = Open())
@@ -115,7 +128,13 @@ public sealed partial class ExtractionService
                     string PathFor(Guid sourceId, string type) => managedJob
                         ? new StudentOriginalReference(job.StudentId, id, true, Guid.Empty).Receipt
                         : $"mistakes/extractions/{id:N}/supplements/{staged.Id:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
-                    sources.Add(DescribeUpload(image, sha, PathFor));
+                    if (prepared.TryGetValue(sha,out var normalized))
+                    {
+                        var digest = Payload.HashBytes(normalized.Content);
+                        sources.Add(DescribeUpload(normalized,digest,PathFor) with { OrientationChecked=true,
+                            UploadRotation = digest == sha ? null : new(sha,image.ContentType,turns[sha]) });
+                    }
+                    else sources.Add(DescribeUpload(image, sha, PathFor, managedJob && orientation != null));
                 }
                 staged.SourcesJson = Payload.Serialize(sources);
                 db.ExtractionSupplements.Add(staged);
@@ -130,7 +149,7 @@ public sealed partial class ExtractionService
                 if (StudentOriginalReference.From(source.Path) is null)
                     await TrackObjectAsync(id, source.Path, ct);
                 var image = request.Images.First(input => MatchesInput(source, Payload.HashBytes(input.Content), input.ContentType));
-                pages[i] = await StoreSourceAsync(source, image.Content, ct);
+                pages[i] = await StoreSourceAsync(source, prepared.GetValueOrDefault(Payload.HashBytes(image.Content),image).Content, ct);
                 if (pages[i] != source)
                 {
                     staged.SourcesJson = Payload.Serialize(pages);

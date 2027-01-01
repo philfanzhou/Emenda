@@ -20,7 +20,7 @@ public static partial class ExtractionEndpoints
     /// <summary>The upload budget slack that covers multipart framing around the image payloads.</summary>
     private const long UploadBudgetSlackBytes = 65536;
 
-    private const long UploadBudget = (long)Rules.MaxSources * Rules.MaxImageBytes + UploadBudgetSlackBytes;
+    private const long UploadBudget = (long)Rules.MaxSources * 31457280 + UploadBudgetSlackBytes;
 
     private sealed record PageManifest(Guid[] Pages);
 
@@ -211,7 +211,7 @@ public static partial class ExtractionEndpoints
 
         var options = new FormOptions
         {
-            MultipartBodyLengthLimit = Rules.MaxImageBytes,
+            MultipartBodyLengthLimit = 30 * 1024 * 1024,
             ValueLengthLimit = FormValueLengthLimit,
             ValueCountLimit = FormValueCountAllowance + Rules.MaxSources,
             MultipartHeadersLengthLimit = FormHeadersLengthLimit
@@ -222,7 +222,7 @@ public static partial class ExtractionEndpoints
     private static async Task<List<ExtractionImage>> ReadImagesAsync(IFormCollection form, CancellationToken ct)
     {
         if (form.Files.Count is < 1 or > Rules.MaxSources || form.Files.Any(f => f.Name is not ("images" or "images[]") ||
-                f.Length is 0 or > Rules.MaxImageBytes || f.ContentType is not ("image/jpeg" or "image/png")))
+                f.Length is 0 or > 31457280 || !ImageProcessing.InputFormats.Supports(f.ContentType)))
             throw new ExtractionException("invalid_request");
         var images = new List<ExtractionImage>();
         foreach (var file in form.Files)
