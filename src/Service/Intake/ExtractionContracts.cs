@@ -13,6 +13,9 @@ public sealed record ExtractionSource(Guid Id, string Path, string ContentType, 
     public bool OrientationChecked { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PageUploadDigest { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? ImageRevision { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

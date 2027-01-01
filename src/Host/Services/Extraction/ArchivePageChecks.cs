@@ -35,7 +35,7 @@ internal static class ArchivePageChecks
             LIMIT 2
         ) u
         WHERE input.digest IS NULL OR input.digest=(
-            SELECT sha256 FROM worksheet_page WHERE student_id={student} AND id=input.id
+            SELECT coalesce(upload_digest,sha256) FROM worksheet_page WHERE student_id={student} AND id=input.id
         )
         """;
 

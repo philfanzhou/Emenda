@@ -87,7 +87,7 @@ public sealed partial class ExtractionService
             var hash = Payload.HashJson(new { StudentId = student, Images = pages.Select(p => p.Sha256) });
             var originals = pages.Select(p => new ExtractionSource(Guid.NewGuid(),
                 ImageLayout.ExamPage(student, exam, p.ImageId, p.ContentType), p.ContentType, p.Length,
-                p.Sha256, p.Width, p.Height, p.Orientation)).ToList();
+                p.Sha256, p.Width, p.Height, p.Orientation) { PageUploadDigest=p.UploadDigest, OrientationChecked=p.UploadDigest != null }).ToList();
             var now = await NowAsync(db, ct);
             job = new ExtractionJobEntity { Id = id, Caller = owner, SourceKey = key, StudentId = student,
                 PayloadHash = hash, ContentHash = hash, CreatedAt = now, UpdatedAt = now, Status = "AwaitingStart",

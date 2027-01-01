@@ -56,7 +56,7 @@ public sealed partial class ExtractionService
                     };
                     break;
                 }
-                catch (ExtractionException) when (wait < 80) { await Task.Delay(250,ct); }
+                catch (ExtractionException e) when (wait < 80 && e.Status == 503) { await Task.Delay(250,ct); }
             }
         }
         await VerifiedSourceAsync(source, ct);

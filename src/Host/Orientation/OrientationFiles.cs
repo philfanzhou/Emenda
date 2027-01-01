@@ -50,6 +50,14 @@ public sealed class OrientationFiles(MistakeDbContext db, IImageObjectStore obje
     // Existing receipts bind the immutable page digest. Only admit normalized bytes to that store.
     internal async Task<ExtractionImage> PrepareAsync(string scope, ExtractionImage input, CancellationToken ct, Action<int>? recordTurn = null)
     {
+        var (identity,digest) = await EnqueueAsync(scope,input,ct);
+        var handle = Prefix + identity.ToString("N");
+        var bytes = input.Content;
+        return await WaitAsync(handle,digest,bytes,ct,recordTurn);
+    }
+
+    internal async Task<(Guid Id,string Digest)> EnqueueAsync(string scope, ExtractionImage input, CancellationToken ct)
+    {
         var bytes = input.Content;
         var mime = input.ContentType;
         if (bytes.Length is 0 or > 31457280 || !InputFormats.Matches(bytes,mime))
@@ -89,6 +97,22 @@ public sealed class OrientationFiles(MistakeDbContext db, IImageObjectStore obje
                 WHERE image_id={identity} AND orientation_status='writing'
                 """,ct);
         }
+        return (identity,digest);
+    }
+
+    internal async Task<ExtractionImage> CurrentAsync(Guid id, bool preview, CancellationToken ct)
+    {
+        var file = await db.Database.SqlQuery<State>($"""
+            SELECT orientation_status AS "Status",object_key AS "Key",content_sha256 AS "Digest",
+                mime_type AS "Mime",byte_length AS "Length",0 AS "Degrees"
+            FROM image JOIN image_file ON current_file_id=file_id WHERE image.image_id={id}
+            """).SingleAsync(ct);
+        if (!preview && file.Status != "complete") throw new ExtractionException("orientation_pending",503);
+        return new() { ContentType=file.Mime, Content=await ReadAsync(file.Key,file.Digest,checked((int)file.Length),ct) };
+    }
+
+    private async Task<ExtractionImage> WaitAsync(string handle,string digest,byte[] bytes,CancellationToken ct,Action<int>? recordTurn)
+    {
         for (int i = 0; i < 160; i++)
         {
             var state = await db.Database.SqlQuery<State>($"""
@@ -114,6 +138,7 @@ public sealed class OrientationFiles(MistakeDbContext db, IImageObjectStore obje
         var rows = await db.Database.SqlQuery<Guid>($"""
             UPDATE image SET orientation_status='discarded' WHERE image_id IN (
                 SELECT image_id FROM image WHERE starts_with(handle,{Prefix}) AND
+                NOT EXISTS(SELECT FROM worksheet_page WHERE pending_image=image.image_id) AND
                 orientation_status IN ('complete','failed','writing','discarded') AND
                 orientation_started < now()-interval '1 hour' LIMIT 100 FOR UPDATE SKIP LOCKED)
             RETURNING image_id AS "Value"
