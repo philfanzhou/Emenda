@@ -64,6 +64,13 @@ public sealed partial class ExamCandidatesPostgresTests
             Assert.Equal("image/jpeg", variant.ContentType);
             Assert.NotEmpty(variant.Bytes);
         }
+        // The book is immediately visible. Learning evidence waits for the independent audit.
+        Assert.Empty((await f.Data("list_exam_mistakes", new { })).GetProperty("items").EnumerateArray());
+        var audit = await db.Database.SqlQuery<Guid>($"""
+            SELECT id AS "Value" FROM review_task WHERE owner={f.Call.Caller} AND source_id={item.Id}
+                AND state='pending' AND payload->>'category'='mistakeAudit'
+            """).SingleAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE review_task SET state='completed' WHERE id={audit}");
         var results = await f.Data("list_exam_mistakes", new { });
         var confirmed = Assert.Single(results.GetProperty("items").EnumerateArray());
         Assert.Equal(item.Id, confirmed.GetProperty("itemId").GetGuid());

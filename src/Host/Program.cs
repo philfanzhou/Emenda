@@ -15,7 +15,7 @@ using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Health;
 using Emenda.Host;
 using Emenda.Host.Admin;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Authentication;
 using Emenda.Host.Security;
 using Emenda.Service;
@@ -75,25 +75,15 @@ if (builder.Configuration.GetValue<bool>("Oss:MaintenanceMode") && args is not (
 }
 
 builder.Services.AddProductCallerAuthentication(builder.Configuration);
-var gatewayOnly = builder.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
-if (!gatewayOnly) McpPairing.Register(builder.Services, builder.Configuration);
 builder.Services.AddHttpContextAccessor();
-var mcp = builder.Services.AddMcpServer()
-    .WithHttpTransport(options => options.Stateless = true)
-    .WithTools<MistakeTools>();
 builder.Services.AddHostedService<ExamUploadCleanup>();
-if (gatewayOnly)
-{
-    builder.Services.AddScoped<ExamDispatcher>();
-    builder.Services.AddScoped<IExamHandler, ExamArchiveHandler>();
-    builder.Services.AddScoped<IExamHandler, ExamRecordHandler>();
-    builder.Services.AddScoped<IExamHandler, ExamCandidatesHandler>();
-    builder.Services.AddScoped<IExamHandler, ExamReportHandler>();
-    builder.Services.AddScoped<IExamHandler, ExamExportHandler>();
-    builder.Services.AddSingleton(_ => TeachingBundle.LoadEmbedded());
-    builder.Services.AddSingleton<ExamTeaching>();
-    mcp.WithPrivateCatalog();
-}
+builder.Services.AddScoped<ExamDispatcher>();
+builder.Services.AddScoped<IExamHandler, ExamArchiveHandler>();
+builder.Services.AddScoped<IExamHandler, ExamRecordHandler>();
+builder.Services.AddScoped<IExamHandler, ExamCandidatesHandler>();
+builder.Services.AddScoped<IExamHandler, ExamReportHandler>();
+builder.Services.AddScoped<IExamHandler, ExamExportHandler>();
+builder.Services.AddScoped<MistakeQueries>();
 // Admin console (OpenID Connect + caller management). Registers
 // the OIDC slice only when Emenda:Admin:Oidc is fully configured; a missing
 // configuration leaves the public API running and the console answers 503.
@@ -305,7 +295,6 @@ if (args.FirstOrDefault() == "orient-extraction")
 // Product callers present a per-caller credential; health, contract and
 // root endpoints stay anonymous.
 app.UseMiddleware<ProductCallerAuthenticationMiddleware>();
-app.UseMiddleware<McpAccessMiddleware>();
 // Admin console session boundary (fixed 401/403 before the console API).
 app.UseMiddleware<AdminConsoleSessionMiddleware>();
 app.Use(async (http, next) =>
@@ -328,16 +317,7 @@ app.Use(async (http, next) =>
             message = "题图已退役，请重新读取当前错题。" }, http.RequestAborted);
     }
 });
-if (gatewayOnly)
-{
-    app.MapMcp("/api/mcp").WithMetadata(new McpAccessRequired(true));
-}
-else
-{
-    app.MapGet("/setup", McpSetupPage.Get);
-    app.Services.GetService<McpPairing>()?.Map(app);
-    app.MapMcp("/mcp").WithMetadata(new McpAccessRequired(false));
-}
+app.MapPost(LearningOperations.Route, LearningOperations.InvokeAsync).ExcludeFromDescription();
 app.MapMistakeHttpEndpoints();
 // Admin console page, hosted-login protocol endpoints and the caller management API.
 app.MapAdminConsole();

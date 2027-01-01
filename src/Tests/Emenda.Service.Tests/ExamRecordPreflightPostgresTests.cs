@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Emenda.Database;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Service.Records;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -16,10 +16,29 @@ public sealed class ExamRecordPreflightPostgresTests
         await using var database = await PostgresTestDatabase.CreateAsync();
         await using var db = database.CreateContext();
         var (handler, call, _, baseline, _) = await PrepareAsync(db);
-        var guide = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,
-            "Mcp", "Skills", "emenda-exam-records", "references", "capture.md"));
         var page = Assert.Single(baseline.Pages);
-        var example = guide.Split("```json")[1].Split("```")[0]
+        // Wire fixture. The published example is separately verified by Automation.
+        var example = """
+            {
+              "evidence": [{
+                "id": "ev", "pageId": "<pageId>", "sourceVersion": "<sourceVersion>",
+                "sourceDigest": "<digest>", "locator": { "kind": "page" }
+              }],
+              "questions": [{
+                "ref": "q1",
+                "paperSection": { "value": "A", "origin": "transcription", "evidence": ["ev"] },
+                "printedNumber": { "value": "1", "origin": "transcription", "evidence": ["ev"] },
+                "responsePositions": [{
+                  "ref": "p1",
+                  "printedLabel": { "value": "a", "origin": "transcription", "evidence": ["ev"] },
+                  "response": {
+                    "state": { "value": "answered", "origin": "transcription", "evidence": ["ev"] },
+                    "finalAnswer": { "value": "3 m", "origin": "transcription", "evidence": ["ev"] }
+                  }
+                }]
+              }]
+            }
+            """
             .Replace("<pageId>", page.PageId.ToString("D"))
             .Replace("<sourceVersion>", page.SourceVersion)
             .Replace("<digest>", page.Digest);

@@ -64,21 +64,7 @@ public static class AdminConsoleEndpoints
             });
         api.MapGet("/students/search", (string? q, int? page, AdminStudentDirectory directory, CancellationToken ct) =>
             directory.SearchAsync(q, page, ct));
-        var gatewayOnly = app.Configuration.GetValue<bool>("Emenda:Mcp:GatewayOnly");
-        api.MapGet("/callers", (CallerRegistry registry, CancellationToken ct) => ListCallers(registry, gatewayOnly, ct));
-        if (!gatewayOnly) api.MapPost("/mcp-keys", IssueMcpKey);
-        if (!gatewayOnly) api.MapPost("/mcp-keys/{id:guid}/rotate", async (Guid id, CallerRegistry registry, HttpContext http, CancellationToken ct) =>
-        {
-            if (registry.DynamicStore is not { } dynamicStore) return StoreUnavailable();
-            var token = await dynamicStore.RotateMcpKeyAsync(id, Actor(http), ct);
-            return token == null ? Results.NotFound() : Results.Json(new { success = true, data = new { id, token } });
-        });
-        api.MapDelete("/mcp-keys/{id:guid}", async (Guid id, CallerRegistry registry, HttpContext http, CancellationToken ct) =>
-        {
-            if (registry.DynamicStore is not { } store) return StoreUnavailable();
-            return await store.RevokeMcpKeyAsync(id, Actor(http), ct)
-                ? Results.NoContent() : Results.NotFound(new { message = "MCP 密钥不存在。" });
-        });
+        api.MapGet("/callers", ListCallers);
         api.MapPost("/callers", CreateCaller);
         api.MapGet("/callers/{name}/secret", RevealSecret);
         api.MapPost("/callers/{name}/rotate", RotateCaller);
@@ -94,34 +80,15 @@ public static class AdminConsoleEndpoints
 
     // ---- callers management ----
 
-    private static async Task<IResult> IssueMcpKey(CallerRegistry registry, HttpContext http, CancellationToken ct)
-    {
-        if (registry.DynamicStore is not { } store) return StoreUnavailable();
-        using var body = await ReadJsonBody(http, ct);
-        if (body?.RootElement.ValueKind != JsonValueKind.Object || BodyString(body, "caller") is not { } name)
-            return Results.BadRequest(new { message = "请选择调用方。" });
-        var caller = await FindCallerAsync(registry, name, ct);
-        if (caller is not { IsActiveProduct: true }) return CallerNotFound();
-        try
-        {
-            var (key, token) = await store.IssueMcpKeyAsync(caller.Name, BodyString(body, "studentId")?.Trim() ?? "",
-                BodyString(body, "label")?.Trim() ?? "", Actor(http), ct);
-            return Results.Ok(new { success = true, data = new { key.Id, token } });
-        }
-        catch (ArgumentException error) { return Results.BadRequest(new { message = error.Message }); }
-    }
-
-    private static async Task<IResult> ListCallers(CallerRegistry registry, bool gatewayOnly, CancellationToken ct)
+    private static async Task<IResult> ListCallers(CallerRegistry registry, CancellationToken ct)
     {
         var entries = await registry.ListAsync(ct).ConfigureAwait(false);
-        var keys = !gatewayOnly && registry.DynamicStore is { } store ? await store.ListMcpKeysAsync(ct) : [];
         return Results.Json(new
         {
             success = true,
             data = entries.Select(entry => new
             {
                 name = entry.Name,
-                mcpKeys = gatewayOnly || registry.DynamicStore is null ? null : keys.Where(k => k.Caller == entry.Name).Select(k => new { k.Id, k.Label, k.StudentId, k.CreatedAt }),
                 maskedKey = Mask(entry.ApiKey),
                 source = entry.Source == CallerEntrySource.Configuration ? "configuration" : "dynamic",
                 enabled = entry.Enabled,

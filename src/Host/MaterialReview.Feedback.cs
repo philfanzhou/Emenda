@@ -105,6 +105,7 @@ internal sealed partial class MaterialReview
                 Details = JsonSerializer.Serialize(new { operation = "feedback_rejected", actor = q.Actor,
                     task = row.Id, returnReason = work.Reason }) });
             await db.SaveChangesAsync(ct);
+            await ExtractionService.CloseWithdrawnWorkAsync(db, caller, student, item.Id, located?.Job.Version ?? 0, row.Id, ct);
             if (located?.Job.Status == "Succeeded")
                 await ExtractionService.ArchiveIfEmptyAsync(db, located.Job, ct);
             return new { item.Id, record.WithdrawnAt, verified = true };

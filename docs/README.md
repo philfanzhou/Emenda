@@ -9,7 +9,7 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 
 ## Exam analysis design
 
-- [Current MCP access](./Integration/MCP.md)
+- [Private learning operations](./Integration/MCP.md)
 - [Target paper workflow, Markdown revisions and complete PDF](./design/ExamAnalysis.md)
 - [Proposed provider operations, permissions and teaching skills](./Integration/ExamAnalysisProvider.md)
 - [Historical exam capture rehearsal and recovery decisions](./Integration/ExamRecordHistoricalCapture.md)

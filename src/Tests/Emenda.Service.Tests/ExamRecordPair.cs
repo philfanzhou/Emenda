@@ -13,7 +13,7 @@ internal static class ExamRecordPair
         var size = physics ? PaperRecordDocuments.TypicalLarge : PaperRecordDocuments.TypicalSmall;
         var body = PaperRecordDocuments.Document(size);
         body["rules"] = Clean()["rules"]!.DeepClone();
-        body["guidance"] = Emenda.Host.Mcp.ExamRecordWire.Guidance;
+        body["guidance"] = Emenda.Host.Learning.ExamRecordWire.Guidance;
         var source = body["source"]!;
         source["times"] = new JsonObject { ["examDate"] = "2026-05-01" };
         var context = source["recordContext"]!.AsObject();

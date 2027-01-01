@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Services.Extraction;
 using Microsoft.EntityFrameworkCore;
 
@@ -73,12 +73,6 @@ public sealed partial class ExamArchivePostgresTests
     [Fact]
     public async Task HistoricalCaptureResumesFromEvidenceAndNeverReplaysAnotherActorsReceipt()
     {
-        foreach (var name in new[] { "emenda-exam-records", "emenda-exam-analysis", "emenda-mistake-analysis" })
-        {
-            var release = Assert.Single(ExamTeaching.Releases.Where(r => r.Name == name));
-            Assert.Equal(name == "emenda-mistake-analysis" ? "1.4.0" : "1.2.0", release.PackageVersion);
-            Assert.True(TeachingBundle.LoadEmbedded(release).Available);
-        }
         await using var database = await PostgresTestDatabase.CreateAsync();
         var f = new ExamMcpFixture(database, configured: false);
         await SeedArchiveAsync(f);
@@ -105,13 +99,22 @@ public sealed partial class ExamArchivePostgresTests
         Assert.Equal(7, context.GetProperty("exam").GetProperty("score").GetProperty("earned").GetInt32());
         foreach (var page in context.GetProperty("exam").GetProperty("pages").EnumerateArray())
             Assert.Equal(0, page.GetProperty("markCount").GetInt32());
+        Assert.Empty((await f.Data("list_exam_mistakes", new { })).GetProperty("items").EnumerateArray());
+        Assert.Equal(3, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE review_task SET state='completed'
+            WHERE owner={f.Call.Caller} AND student_id={f.Call.Student} AND kind='mistake'
+                AND payload->>'category'='mistakeAudit' AND state='pending'
+            """));
+        // Learning eligibility is part of the context. Compare record writes against
+        // the same post-audit baseline on both sides.
+        context = await f.Data("get_exam_analysis_context", new { });
         var confirmed = await f.Data("list_exam_mistakes", new { });
         Assert.Equal(3, confirmed.GetProperty("items").GetArrayLength());
         var none = await Summary(f.Call with { Exam = missing });
         Assert.Empty(none.GetProperty("evidenceBaseline").GetProperty("pages").EnumerateArray());
         var empty = await Summary(f.Call);
         Assert.Equal("empty", empty.GetProperty("recordState").GetString());
-        Assert.Equal(ExamTeaching.RecordGuide.Digest,
+        Assert.Equal(ExamRecordWire.Guidance["digest"]!.ToString(),
             empty.GetProperty("versions").GetProperty("guidanceBundle").GetProperty("digest").GetString());
         var actual = Assert.Single(confirmed.GetProperty("items").EnumerateArray()
             .Where(c => c.GetProperty("statement").GetString()!.StartsWith("Q1.", StringComparison.Ordinal)));

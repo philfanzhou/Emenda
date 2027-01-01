@@ -19,3 +19,7 @@ A [post-admission audit](../modules/review-signals.md) uses an independent `mist
 | Withdrawn, rejected or other status | Hidden with a withdrawal timestamp from the prior decision, update or creation time |
 
 The migration keeps historical receipts and logs. The down migration reconstructs visibility as confirmed or rejected, losing the old distinction between pending and confirmed and the reviewer details. Restore the pre-upgrade backup for exact rollback.
+
+## Direct admission and independent verification
+
+User Portal authorizes the learner. Automation hosts the Skill providers. Emenda owns validated HTTP APIs, item identity and audit leases. All first caller-owned admissions, including direct extraction and exam submissions, produce a visible item and one independent mistakeAudit in the same transaction. Verification gates learning eligibility. Replays, synchronization and recrops preserve identity. Withdrawal closes open work. Existing data is not rescanned. No additional migration follows schema 56.

@@ -67,16 +67,16 @@ public sealed class PortalStudentAssertionTests
         using var signer = RSA.Create(2048);
         var trust = Trust(signer);
         var claims = Claims();
-        claims["route"] = "/api/mcp";
+        claims["route"] = "/api/learning/operations";
         var request = Request(Sign(signer, claims));
-        request.Request.Path = "/api/mcp";
-        Assert.False(PortalStudentAssertion.TryResolveMcpStudent(request, trust, out _));
-        claims["purpose"] = "mcp-read";
+        request.Request.Path = "/api/learning/operations";
+        Assert.False(PortalStudentAssertion.TryResolveMcpRead(request, trust, "list_mistakes", out _));
+        claims["purpose"] = "mcp-read:list_mistakes";
         request.Request.Headers[PortalStudentAssertion.HeaderName] = Sign(signer, claims);
-        Assert.True(PortalStudentAssertion.TryResolveMcpStudent(request, trust, out var student));
+        Assert.True(PortalStudentAssertion.TryResolveMcpRead(request, trust, "list_mistakes", out var student));
         Assert.Equal(Student, student);
         request.Items.Clear();
-        Assert.False(PortalStudentAssertion.TryResolveMcpStudent(request, trust, out _));
+        Assert.False(PortalStudentAssertion.TryResolveMcpRead(request, trust, "list_mistakes", out _));
     }
 
     [Fact]

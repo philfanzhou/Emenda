@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Emenda.Host.Mcp;
+using Emenda.Host.Learning;
 using Emenda.Host.Services.Records;
 
 namespace Emenda.Service.Tests;

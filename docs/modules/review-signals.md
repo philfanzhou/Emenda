@@ -11,3 +11,7 @@ First admission also sends the existing transactional review notification for a 
 ## Admission identity
 
 The material review adapter recognizes questions already attached through the owning archive's extraction or its immutable recovery evidence. Lookup requires the same caller, student, material, subject scope and question ID. A stale attempt to collect such a question returns a conflict before staging a new extraction, preserving the original item and its learning history. A new marking admission still uses its regular idempotent receipt. Worksheet saves cannot create, drop or replace page recovery provenance.
+
+## Direct admission and independent verification
+
+User Portal authorizes the learner. Automation hosts the Skill providers. Emenda owns validated HTTP APIs, item identity and audit leases. All first caller-owned admissions, including direct extraction and exam submissions, produce a visible item and one independent mistakeAudit in the same transaction. Verification gates learning eligibility. Replays, synchronization and recrops preserve identity. Withdrawal closes open work. Existing data is not rescanned. No additional migration follows schema 56.
