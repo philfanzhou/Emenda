@@ -1,4 +1,5 @@
 using Emenda.Database;
+using Emenda.Host.Services.Extraction;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 
@@ -37,7 +38,11 @@ public sealed class ImageReferencePostgresTests
             """).SingleAsync();
         Assert.Equal(local.Replace("mistakes/extractions/", "emenda/analysis-jobs/"), key);
         var projected = (await db.ExtractionJobs.SingleAsync()).SourcesJson;
-        Assert.True(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(input),
+        var receipt = new StudentOriginalReference("student", job, true, image).Receipt;
+        Assert.Equal(image, StudentOriginalReference.From(receipt)!.Image);
+        Assert.DoesNotContain("student-originals/", projected);
+        var expected = JsonSerializer.Serialize(new[] { new { path = local }, new { path = receipt }, new { path = local } });
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(expected),
             JsonSerializer.Deserialize<JsonElement>(projected)));
         Assert.False((await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded);
     }

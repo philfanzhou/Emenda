@@ -40,7 +40,15 @@ internal static class ImageReferences
         """;
 
     // Leave user text and unrecognized non-storage fields untouched.
-    internal const string Translate = """
+    private const string StudiaReceipt = """
+                  address := '{"provider":"Studia","jobId":'||(v->'jobId')::text||
+                    ',"studentId":'||(v->'studentId')::text||',"role":'||(v->'role')::text||
+                    ',"imageId":'||(v->'imageId')::text||'}';
+        """;
+
+    internal static readonly string Translate = Translator(false);
+
+    private static string Translator(bool downgrade) => """
         DECLARE part record; v jsonb; result jsonb; address text; pieces text[];
         BEGIN
           IF input IS NULL THEN RETURN NULL; END IF;
@@ -56,7 +64,9 @@ internal static class ImageReferences
             IF part.key IN ('path','sourceImagePath','previousPath') THEN
               IF encode_ids AND jsonb_typeof(v)='string' THEN
                 address := input->>part.key;
-                IF starts_with(address,'student-originals/') THEN
+                IF starts_with(address,'{"provider":"Studia",') THEN
+                  v := address::jsonb;
+                ELSIF starts_with(address,'student-originals/') THEN
                   pieces := string_to_array(address,'/');
                   IF array_length(pieces,1)<>5 OR pieces[4] NOT IN ('originals','supplements') THEN
                     RAISE EXCEPTION 'invalid_student_reference';
@@ -71,8 +81,7 @@ internal static class ImageReferences
                 IF v->>'provider'='Emenda' THEN
                   SELECT handle INTO STRICT address FROM image WHERE image_id=(v->>'imageId')::uuid;
                 ELSIF v->>'provider'='Studia' THEN
-                  address := 'student-originals/'||replace(v->>'jobId','-','')||'/'||(v->>'studentId')||'/'||
-                    (v->>'role')||'/'||replace(v->>'imageId','-','');
+                  /* STUDIA_RECEIPT */
                 ELSE RAISE EXCEPTION 'unknown_image_provider';
                 END IF;
                 IF address IS NULL THEN RAISE EXCEPTION 'incomplete_image_reference'; END IF;
@@ -87,7 +96,7 @@ internal static class ImageReferences
           END LOOP;
           RETURN result;
         END
-        """;
+        """.Replace("/* STUDIA_RECEIPT */", downgrade ? "address := legacy_studia_ref(v);" : StudiaReceipt);
 
     internal const string Bind = """
         BEGIN
@@ -115,6 +124,9 @@ internal static class ImageReferences
     internal static string Install => $"""
         CREATE FUNCTION register_image(address text) RETURNS uuid LANGUAGE plpgsql AS $f$ {Register} $f$;
         CREATE FUNCTION image_document(input jsonb, encode_ids boolean) RETURNS jsonb LANGUAGE plpgsql AS $f$ {Translate} $f$;
+        UPDATE extraction_object SET path=image_document(
+            image_document(jsonb_build_object('path',path),true),false)->>'path'
+            WHERE starts_with(path,'student-originals/');
         CREATE FUNCTION bind_images() RETURNS trigger LANGUAGE plpgsql AS $f$ {Bind} $f$;
         CREATE OR REPLACE FUNCTION guard_extraction_object_reference() RETURNS trigger LANGUAGE plpgsql AS $f$ {ItemGuard} $f$;
         CREATE OR REPLACE FUNCTION guard_managed_legacy_image() RETURNS trigger LANGUAGE plpgsql AS $f$ {LegacyGuard} $f$;
@@ -133,7 +145,14 @@ internal static class ImageReferences
         CREATE TRIGGER zz_bind_images BEFORE INSERT OR UPDATE ON {d.Key} FOR EACH ROW EXECUTE FUNCTION bind_images();
         """));
 
-    internal static string Uninstall => string.Join("\n", Documents.Select(d => $"""
+    // Reconstruct the previous reader's reference only during a downgrade.
+    internal static string Uninstall => """
+        CREATE FUNCTION legacy_studia_ref(v jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+          SELECT 'student-originals/'||replace(v->>'jobId','-','')||'/'||(v->>'studentId')||'/'||
+            (v->>'role')||'/'||replace(v->>'imageId','-','')
+        $$;
+        UPDATE extraction_object SET path=legacy_studia_ref(path::jsonb) WHERE starts_with(path,'{"provider":"Studia",');
+        """ + $"CREATE OR REPLACE FUNCTION image_document(input jsonb, encode_ids boolean) RETURNS jsonb LANGUAGE plpgsql AS $f$ {Translator(true)} $f$;" + string.Join("\n", Documents.Select(d => $"""
         DROP VIEW {d.Key}_images;
         DROP TRIGGER zz_bind_images ON {d.Key};
         ALTER TABLE {d.Key} DISABLE TRIGGER USER;
@@ -142,6 +161,6 @@ internal static class ImageReferences
         """)) + $"""
         CREATE OR REPLACE FUNCTION guard_extraction_object_reference() RETURNS trigger LANGUAGE plpgsql AS $f$ {PracticeRemovalSchema.ItemGuard} $f$;
         CREATE OR REPLACE FUNCTION guard_managed_legacy_image() RETURNS trigger LANGUAGE plpgsql AS $f$ {ManagedLegacyImageSchema.Guard} $f$;
-        DROP FUNCTION bind_images(),image_document(jsonb,boolean),register_image(text);
+        DROP FUNCTION legacy_studia_ref(jsonb),bind_images(),image_document(jsonb,boolean),register_image(text);
         """;
 }

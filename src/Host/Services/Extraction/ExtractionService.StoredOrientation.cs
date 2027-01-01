@@ -117,7 +117,7 @@ public sealed partial class ExtractionService
                         }
                     }
                     var fileId = Payload.Identity($"{id:N}:{old.Id:N}:{old.Sha256}:orientation");
-                    var directory = IsWorksheetPath(old.Path) ? JobStoragePrefix(id) + "originals" : old.Path[..old.Path.LastIndexOf('/')];
+                    var directory = shared != null ? "" : IsWorksheetPath(old.Path) ? JobStoragePrefix(id) + "originals" : old.Path[..old.Path.LastIndexOf('/')];
                     string Destination(string type) => shared is null
                         ? $"{directory}/{fileId:N}.{(type == "image/png" ? "png" : "jpg")}"
                         : old.Path;
@@ -178,6 +178,9 @@ public sealed partial class ExtractionService
                     foreach (var row in supplements)
                         row.SourcesJson = Payload.Serialize(Replace(Sources(job, row.SourcesJson)));
                     var oldPaths = replacements.Values.Select(s => s.UploadRotation!.PreviousPath).OfType<string>().Where(p => !IsWorksheetPath(p)).Distinct().ToArray();
+                    foreach (var page in replacements.Values)
+                        if (page.UploadRotation?.PreviousPath is { } previous && IsJobObjectPath(id, previous))
+                            await Images.ImageFiles.PublishCorrectionAsync(db, previous, page.Path, ct);
                     await RegisterJobObjectsAsync(db, id, oldPaths, ct);
                     await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE extraction_object SET legacy=false,pending=true,next_attempt=clock_timestamp() WHERE job_id={id} AND path=ANY({oldPaths})", ct);
                     var currentPaths = replacements.Values.Select(s => s.Path).ToArray();

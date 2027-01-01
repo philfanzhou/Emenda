@@ -328,6 +328,10 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         var original = Assert.Single(job.Sources);
         var question = Assert.Single(job.Questions);
         var oldCrop = question.Picture();
+        await using var catalog = database.CreateContext();
+        var imageId = await catalog.Database.SqlQuery<Guid>($"""
+            SELECT image_id AS "Value" FROM image WHERE handle={original.Path}
+            """).SingleAsync();
         await service.ReadSourceAsync(Caller, job.Id, original.Id, "small");
         await using (var db = database.CreateContext())
         {
@@ -361,6 +365,9 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         var confirmed = await check.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
         Assert.Null(confirmed.WithdrawnAt);
         Assert.Equal(recrop.Path, Assert.Single(confirmed.SourceRegions).SourceImagePath);
+        Assert.Equal(imageId, await check.Database.SqlQuery<Guid>($"""
+            SELECT image_id AS "Value" FROM image WHERE handle={page.Path} AND revision=2
+            """).SingleAsync());
     }
 
     [Fact]

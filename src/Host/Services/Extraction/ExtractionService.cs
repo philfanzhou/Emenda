@@ -176,7 +176,7 @@ public sealed partial class ExtractionService(
                     }
                     // Only the assertion-verified images route can enroll a shared original.
                     string PathFor(Guid sourceId, string type) => grade is null && studentOriginals?.Enrolled(studentId) == true
-                        ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Path
+                        ? new StudentOriginalReference(studentId, jobId, false, Guid.Empty).Receipt
                         : $"mistakes/extractions/{jobId:N}/originals/{sourceId:N}.{(type == "image/png" ? "png" : "jpg")}";
                     originals.Add(DescribeUpload(images[i], input.Hash, PathFor));
                 }

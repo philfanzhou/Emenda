@@ -35,8 +35,15 @@ def reconcile(db, files):
         raise ValueError("Existing digest does not match the verified inventory")
     # Physical inventory alone must never create a task, student association or release authority.
     db.execute("""
-        SELECT register_image(a.k) FROM verified_asset a
-        WHERE a.parent IS NULL AND NOT EXISTS(SELECT FROM image_file WHERE object_key=a.k)
+        WITH unclaimed AS MATERIALIZED (
+          SELECT gen_random_uuid() AS iid, gen_random_uuid() AS fid, a.k FROM verified_asset a
+          WHERE a.parent IS NULL AND NOT EXISTS(SELECT FROM image_file WHERE object_key=a.k)
+        ), owners AS (
+          INSERT INTO image(image_id,handle,current_file_id)
+          SELECT iid,'inventory:'||iid,fid FROM unclaimed RETURNING image_id
+        )
+        INSERT INTO image_file(file_id,image_id,object_key)
+        SELECT fid,iid,k FROM unclaimed JOIN owners ON image_id=iid
         """)
     db.execute("""
         UPDATE image_file f SET content_sha256=a.digest,byte_length=a.size,mime_type=a.mime

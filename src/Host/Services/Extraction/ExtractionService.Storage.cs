@@ -38,7 +38,7 @@ public sealed partial class ExtractionService
         {
             var image = await SharedOriginals.AttachAsync(shared.Student, shared.Job, source, bytes, ct);
             if (image == Guid.Empty) throw StudentOriginalReference.Invalid();
-            source = source with {Path = (shared with {Image=image}).Path, ImageRevision = 1};
+            source = source with {Path = (shared with {Image=image}).Receipt, ImageRevision = 1};
         }
         await VerifiedSourceAsync(source, ct);
         return source;
