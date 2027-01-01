@@ -13,21 +13,31 @@ internal static class ManagedLegacyImageUpload
         MistakeDbContext db, ManagedLegacyImageStore store, CancellationToken ct)
     {
         if (store.Identity is null) return Results.StatusCode(503);
-        if (request.ContentLength > Limit) return Results.StatusCode(413);
+        var processor = request.HttpContext.RequestServices?.GetService<ImageProcessing.OrientationFiles>();
+        var limit = processor == null ? Limit : 30 * 1024 * 1024;
+        if (request.ContentLength > limit) return Results.StatusCode(413);
         var mime = request.ContentType;
-        if (mime is not ("image/jpeg" or "image/png")) return Results.StatusCode(415);
+        if (mime == null || (processor == null ? mime is not ("image/jpeg" or "image/png") : !ImageProcessing.InputFormats.Supports(mime))) return Results.StatusCode(415);
         if (index < 0) return Results.NotFound();
         if (!await store.BucketAvailableAsync(ct)) return Results.StatusCode(503);
 
         byte[]? bytes;
-        try { bytes = await ImageBytes.ReadAsync(request.Body, Limit, ct, request.ContentLength); }
+        try { bytes = await ImageBytes.ReadAsync(request.Body, limit, ct, request.ContentLength); }
         catch (EndOfStreamException) { return Results.BadRequest(); }
         if (bytes == null) return Results.StatusCode(413);
         try
         {
+            if (processor != null)
+            {
+                var normalized = await processor.PrepareAsync($"legacy:{id:N}:{index}",
+                    new Emenda.Service.Intake.ExtractionImage { ContentType = mime, Content = bytes },ct);
+                bytes = normalized.Content;
+                mime = normalized.ContentType;
+            }
             QuestionImage.Inspect(bytes, mime);
             await ImageVariants.RenderAsync(bytes, ct);
         }
+        catch (Emenda.Service.Intake.ExtractionException failure) { return Results.StatusCode(failure.Status); }
         catch (Exception ex) when (ex is ArgumentException or ImageMagick.MagickException or InvalidDataException)
         {
             return Results.BadRequest();

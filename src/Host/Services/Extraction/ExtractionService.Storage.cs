@@ -40,6 +40,25 @@ public sealed partial class ExtractionService
             if (image == Guid.Empty) throw StudentOriginalReference.Invalid();
             source = source with {Path = (shared with {Image=image}).Receipt, ImageRevision = 1};
         }
+        if (orientation != null && !source.OrientationChecked)
+        {
+            var image = StudentOriginalReference.From(source.Path)!.Image;
+            for (int wait = 0; ; wait++)
+            {
+                try
+                {
+                    var current = await SharedOriginals.CurrentAsync(shared.Student,shared.Job,image,ct);
+                    source = new ExtractionSource(source.Id,source.Path,current.MimeType,current.ByteLength,current.ContentSha256,
+                        current.Width,current.Height,null)
+                    {
+                        OrientationChecked = true, ImageRevision = current.Revision,
+                        UploadRotation = source.Sha256 == current.ContentSha256 ? null : new(source.Sha256,source.ContentType,0)
+                    };
+                    break;
+                }
+                catch (ExtractionException) when (wait < 80) { await Task.Delay(250,ct); }
+            }
+        }
         await VerifiedSourceAsync(source, ct);
         return source;
     }

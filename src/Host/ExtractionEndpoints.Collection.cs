@@ -97,11 +97,11 @@ public static partial class ExtractionEndpoints
                 throw new ExtractionException("student_assertion_invalid", 403);
             return await next(context);
         });
-        var policy = WorksheetUploadPolicy.Current;
+        var policy = new WorksheetUploadPolicy(app.Configuration.GetValue<bool>("Orientation:Enabled"));
         group.MapGet("/worksheet-pages/policy", () => Ok(policy));
         group.MapPut("/worksheet-pages", async (string student, HttpRequest request, ExtractionService service, CancellationToken ct) =>
         {
-            if (request.ContentType is not ("image/jpeg" or "image/png")) throw new ExtractionException("unsupported_image", 415);
+            if (!ImageProcessing.InputFormats.Supports(request.ContentType)) throw new ExtractionException("unsupported_image", 415);
             byte[] bytes;
             try
             {
@@ -109,7 +109,7 @@ public static partial class ExtractionEndpoints
                     ?? throw new ExtractionException("image_too_large", 413);
             }
             catch (EndOfStreamException) { throw new ExtractionException("invalid_image", 400); }
-            var imageId = await service.UploadPageAsync(student, new() { Content = bytes, ContentType = request.ContentType }, ct);
+            var imageId = await service.UploadPageAsync(student, new() { Content = bytes, ContentType = request.ContentType! }, ct);
             return Ok(new { imageId });
         }).WithMetadata(new RequestSizeLimitAttribute(policy.MaxUploadBytes));
         group.MapPost("/worksheet-pages/check", async (HttpContext http, string student, CheckPages input,

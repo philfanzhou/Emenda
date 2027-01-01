@@ -464,3 +464,10 @@ Schema v52 adds review_task and data_feedback. See [material feedback](../Integr
 ## Schema 54 (20261231010000_MaterialOnlySignals)
 
 Replace the review signal function to remove initial review dispatch for mistake items. Preserve change notifications, exam and worksheet dispatch, extraction wakeups and existing feedback. Downgrade restores the schema 53 function. No table or column is added. See [admission](../Integration/Marking.md).
+
+## Schema 58 — owner-published image normalization
+
+The additive migration 20270102010000_ImageOrientation verifies deferred current-file
+references from the preceding upgrade before changing the table. It records status,
+operation, attempt, expiry, retry deadline, error class, result and file retirement.
+No existing handles are scheduled. See [the operating guide](../operations/image-orientation.md).

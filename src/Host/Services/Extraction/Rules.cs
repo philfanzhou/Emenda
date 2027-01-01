@@ -169,8 +169,8 @@ internal static class Rules
     internal static void ValidateImages(List<ExtractionImage> images)
     {
         if (images is null || images.Count is < 1 or > MaxSources ||
-            images.Any(i => i is null || i.Content is null || i.Content.Length is 0 or > MaxImageBytes ||
-                i.ContentType is not ("image/jpeg" or "image/png")))
+            images.Any(i => i is null || i.Content is null || i.Content.Length is 0 or > 31457280 ||
+                !ImageProcessing.InputFormats.Supports(i.ContentType)))
             throw new ExtractionException("invalid_request");
     }
 

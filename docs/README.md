@@ -34,6 +34,7 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 | [SECURITY.md](../SECURITY.md) | Reporting a vulnerability and deployment security expectations |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Local build/test workflow and pull-request expectations |
 | [Deployment](./development/Deployment.md) | Container deployment, required configuration, health checks and API examples |
+| [Image normalization](./operations/image-orientation.md) | StructaDoc integration and staged image recovery |
 | [Automation and releases](./development/Automation.md) | CI/CodeQL/Dependabot workflows, GHCR image tags and the release process |
 | [Direct admission](./database/DirectMistakes.md) | Schema 56 upgrade, item visibility and rollback |
 | [Lifecycle contract](./Integration/mistake-http-v16.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
