@@ -480,3 +480,7 @@ publication recovery. student_exam and student_worksheet retain review_pending
 until the last required page is published. The updated ruoyu_signal routine
 queues only complete material and invalidates obsolete initial work.
 Drain pending uploads before downgrade. See [operations](../operations/image-orientation.md).
+
+## Schema 60 — mistake analysis fields
+
+Migration 20270102030000_MistakeAnalysisFields adds three nullable jsonb columns to mistake_item: review_verdict (analysis verdict: verdict/expected/observed/reason/decision/decided_at/decided_by/source/note), crop_verdict (crop quality: ok/issues/note/needs_recrop/checked_by/checked_at) and crop_recipe (composed crop parts: version/unit/parts/imageId/rect/source). Each column is NULL until analyzed and carries a JSON-object check constraint. The upgrade is additive and backfills nothing; existing rows and HTTP contracts are unchanged. Down drops the three columns (their contents are lost). Backfill scripts and field shapes are described in [mistake analysis fields](../operations/mistake-analysis-fields.md).

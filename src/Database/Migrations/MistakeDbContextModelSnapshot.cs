@@ -441,6 +441,18 @@ namespace Emenda.Database.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("withdrawn_at");
 
+                    b.Property<string>("ReviewVerdict")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("review_verdict");
+
+                    b.Property<string>("CropVerdict")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("crop_verdict");
+
+                    b.Property<string>("CropRecipe")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("crop_recipe");
+
                     b.Property<string>("RootCause")
                         .HasColumnType("text")
                         .HasColumnName("root_cause");
