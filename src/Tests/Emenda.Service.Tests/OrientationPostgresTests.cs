@@ -12,6 +12,44 @@ namespace Emenda.Service.Tests;
 public sealed class OrientationPostgresTests
 {
     [Fact]
+    public async Task ConcurrentEnqueueReusesOneImageAndOneFile()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var input = new ExtractionImage { Content = ExtractionTestImages.Png(), ContentType = "image/png" };
+        var config = new ConfigurationBuilder().Build();
+        // Object storage permits concurrent PUTs of identical bytes. Avoid file-system sharing locks.
+        var objects = new Moq.Mock<IImageObjectStore>(Moq.MockBehavior.Strict);
+        objects.Setup(o => o.UploadAsync(Moq.It.IsAny<byte[]>(), Moq.It.IsAny<string>(), "image/png",
+                OssBucket.Emenda, "orientation"))
+            .Returns((byte[] bytes, string name, string mime, OssBucket bucket, string folder) =>
+                Task.FromResult("emenda/orientation/" + name));
+
+        async Task<Guid> Enqueue(string scope)
+        {
+            await using var writer = database.CreateContext();
+            var files = new OrientationFiles(writer, objects.Object, new OssOptions(), config);
+            return (await files.EnqueueAsync(scope, input, ct)).Id;
+        }
+
+        const int groups = 8;
+        for (var i = 0; i < groups; i++)
+        {
+            var scope = $"page:{i}";
+            var ids = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Enqueue(scope)));
+            Assert.Single(ids.Distinct());
+        }
+        Assert.Equal(groups, await db.Database.SqlQueryRaw<int>("""
+            SELECT 1 AS "Value" FROM image WHERE orientation_status='pending'
+            """).CountAsync(ct));
+        Assert.Equal(groups, await db.Database.SqlQueryRaw<int>("""
+            SELECT 1 AS "Value" FROM image_file
+            """).CountAsync(ct));
+    }
+
+    [Fact]
     public async Task WorksheetWaitsForAllPagesAndReleasesOneTaskAfterPublication()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
