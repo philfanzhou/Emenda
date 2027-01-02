@@ -290,7 +290,7 @@ public sealed class BackupRestorePostgresTests
             """);
         var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(source);
         Assert.Equal(49, upgrade.FromVersion);
-        Assert.Equal(59, upgrade.ToVersion);
+        Assert.Equal(60, upgrade.ToVersion);
 
         var first = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 0);
         var correction = PaperRecordDocuments.Build(PaperRecordDocuments.TypicalSmall, 1);
@@ -329,7 +329,7 @@ public sealed class BackupRestorePostgresTests
             """));
         await using var restored = drill.Context(target);
         var verified = await DatabaseInitializer.UpgradeToTargetAsync(restored);
-        Assert.Equal(59, verified.ToVersion);
+        Assert.Equal(60, verified.ToVersion);
         Assert.False(verified.Upgraded);
     }
 

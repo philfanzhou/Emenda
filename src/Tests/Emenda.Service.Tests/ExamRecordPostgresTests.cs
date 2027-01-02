@@ -118,7 +118,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             SELECT score::int AS "Value" FROM student_exam WHERE id={emptyExam}
             """));
         var unchanged = await DatabaseInitializer.UpgradeToTargetAsync(db);
-        Assert.Equal(59, unchanged.ToVersion);
+        Assert.Equal(60, unchanged.ToVersion);
         Assert.False(unchanged.Upgraded);
 
         // The only row identity is the scope and revision columns.
@@ -327,7 +327,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             var before = await PublishedAsync(db, seeded);
             var upgrade = await DatabaseInitializer.UpgradeToTargetAsync(db);
             Assert.Equal(49, upgrade.FromVersion);
-            Assert.Equal(59, upgrade.ToVersion);
+            Assert.Equal(60, upgrade.ToVersion);
             Assert.True(upgrade.Upgraded);
             Assert.Equal(before, await PublishedAsync(db, seeded));
             Assert.Equal(0, await TotalRevisionCountAsync(db));
@@ -335,7 +335,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 SELECT COALESCE(to_regclass('public.paper_record_revision')::text,'') AS "Value"
                 """));
             var repeated = await DatabaseInitializer.UpgradeToTargetAsync(db);
-            Assert.Equal(59, repeated.ToVersion);
+            Assert.Equal(60, repeated.ToVersion);
             Assert.False(repeated.Upgraded);
 
             await WriteAsync(db, Student, seeded.Exam, Guid.NewGuid(),
@@ -360,7 +360,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
             await db.GetService<IMigrator>().MigrateAsync(Schema49);
             var seeded = await SeedPublishedArchiveAsync(db);
             var before = await PublishedAsync(db, seeded);
-            Assert.Equal(59, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+            Assert.Equal(60, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
             Assert.Equal(0, await TotalRevisionCountAsync(db));
 
             // An empty table rolls back cleanly; scores, mistake references and published reports survive.
@@ -370,7 +370,7 @@ public sealed class ExamRecordPostgresTests(ITestOutputHelper output)
                 """));
             Assert.Equal(before, await PublishedAsync(db, seeded));
             var reapplied = await DatabaseInitializer.UpgradeToTargetAsync(db);
-            Assert.Equal(59, reapplied.ToVersion);
+            Assert.Equal(60, reapplied.ToVersion);
             Assert.True(reapplied.Upgraded);
             Assert.Equal(0, await TotalRevisionCountAsync(db));
         }
