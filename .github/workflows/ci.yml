@@ -20,20 +20,16 @@ env:
   DOTNET_NOLOGO: true
 
 jobs:
-  build-and-test:
-    name: Backend build and tests
+  # Build once, discover every compiled test with the real toolchain, generate
+  # dynamic PostgreSQL shards from verifiable source evidence, and run Domain
+  # tests against the same generated plan. Test jobs download these artifacts
+  # instead of restoring and building the solution again.
+  build-and-plan:
+    name: Build and generate test plan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_PASSWORD: emenda-fixture
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd pg_isready --health-interval 2s
-          --health-timeout 5s --health-retries 20
+    timeout-minutes: 25
+    outputs:
+      postgres-suites: ${{ steps.plan.outputs['postgres-suites'] }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,9 +53,6 @@ jobs:
           cache: true
           cache-dependency-path: '**/*.csproj'
 
-      - name: Install PDF font
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core
-
       - name: Restore dependencies
         run: dotnet restore src/Emenda.sln
 
@@ -69,49 +62,51 @@ jobs:
       - name: Deployment script checks
         run: bash script/verification/start-script.sh
 
-      - name: Domain tests
-        run: >-
-          dotnet test
-          src/Tests/Emenda.Domain.Tests/Emenda.Domain.Tests.csproj
-          --configuration Release --no-build
+      - name: Generate test plan from compiled discovery
+        id: plan
+        run: |
+          python3 script/verification/test_plan.py plan \
+            --repo-root . --configuration Release \
+            --output test-results/plan/test-plan.json \
+            --github-output "$GITHUB_OUTPUT"
 
-      - name: PostgreSQL 15 backup and restore drills
-        env:
-          MISTAKE_BACKUP_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
-          MISTAKE_BACKUP_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: >-
-          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
-          --configuration Release --no-build --filter FullyQualifiedName~BackupRestorePostgresTests
+      - name: Run domain suite from generated plan
+        run: |
+          python3 script/verification/test_plan.py run-suite \
+            --plan test-results/plan/test-plan.json --suite domain \
+            --results-dir test-results --repo-root .
 
-      - name: Remote MCP, image relocation, re-practice and analysis task deletion
-        env:
-          MISTAKE_MIGRATION_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
-        run: >-
-          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
-          --configuration Release --no-build
-          --filter "FullyQualifiedName~ImageReconciliationPostgresTests|FullyQualifiedName~ExamReportActionPostgresTests|FullyQualifiedName~ExamReviewPostgresTests|FullyQualifiedName~ExamCandidatesPostgresTests|FullyQualifiedName~LegacyExamImportPostgresTests|FullyQualifiedName~ExamExportPostgresTests|FullyQualifiedName~ExamArchivePostgresTests|FullyQualifiedName~ExamOperationPostgresTests|FullyQualifiedName~ExamRecordPostgresTests|FullyQualifiedName~ExamRecordMatcherPostgresTests|FullyQualifiedName~ExamRecordReadPostgresTests|FullyQualifiedName~ExamRecordPreflightPostgresTests|FullyQualifiedName~ExamRecordCommitPostgresTests|FullyQualifiedName~ExamRecordPairPostgresTests|FullyQualifiedName~ExamRecordRevisionPostgresTests|FullyQualifiedName~ExamReportPostgresTests|FullyQualifiedName~McpPostgresTests|FullyQualifiedName~CallerRegistryPostgresTests|FullyQualifiedName~RepracticeSourcePostgresTests|FullyQualifiedName~ImageLayoutPostgresTests|FullyQualifiedName~ObsoleteOptInCannotSweepLegacyCrops|FullyQualifiedName~CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions|FullyQualifiedName~ExtractionDeletionPostgresTests|FullyQualifiedName~OneQuestionStoresOnePictureThatReviewArchiveAndDeletionKeep"
+      - name: Upload generated test plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-plan
+          path: test-results/plan/test-plan.json
+          if-no-files-found: error
 
-      - name: Paper record storage sizing measurements
-        env:
-          MISTAKE_MIGRATION_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture
-        run: >-
-          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
-          --configuration Release --no-build
-          --filter FullyQualifiedName~StorageSizingStaysWithinTheReviewThresholdAcrossCaptureNoOpsAndCorrections
-          --logger "console;verbosity=detailed"
+      - name: Upload built test and host outputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-build
+          path: |
+            src/Tests/Emenda.Domain.Tests/bin/Release
+            src/Tests/Emenda.Service.Tests/bin/Release
+            src/Host/bin/Release
+          if-no-files-found: error
 
-      # Native decoder policy must take effect before any test fixture initializes ImageMagick.
-      - name: Compose a cross-page picture in a fresh process
-        run: >-
-          dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
-          --configuration Release --no-build
-          --filter FullyQualifiedName~CrossPageCompositionFlattensTransparentRegionsOntoWhite
-
+      - name: Upload domain test report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trx-domain
+          path: |
+            test-results/domain.trx
+            test-results/proofs/domain.proof.json
+          if-no-files-found: error
 
   service-tests-without-postgres:
     name: Backend service tests without PostgreSQL
+    needs: build-and-plan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,24 +115,169 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
-          cache: true
-          cache-dependency-path: '**/*.csproj'
 
       - name: Install PDF font
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core
 
-      - name: Restore dependencies
-        run: dotnet restore src/Emenda.sln
+      - name: Download generated test plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-plan
+          path: test-results/plan
 
-      - name: Build
-        run: dotnet build src/Emenda.sln --configuration Release --no-restore
+      - name: Download built test and host outputs
+        # The uploaded artifact is rooted at src/ (the least common ancestor of
+        # the three Release directories), so extracting it to src/ restores the
+        # original src/Tests/... and src/Host/... layout expected by run-suite.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-build
+          path: src
 
-      - name: Service tests without PostgreSQL
-        run: >-
-          dotnet test
-          src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj
-          --configuration Release --no-build
-          --filter "FullyQualifiedName!~PostgresTests"
+      # 必须在同一进程初始化 ImageMagick 之前单独执行；每个 run-suite 都是新的 vstest 进程。
+      - name: Run fresh-process suite
+        run: |
+          python3 script/verification/test_plan.py run-suite \
+            --plan test-results/plan/test-plan.json --suite service-fresh-process \
+            --results-dir test-results --repo-root .
+
+      - name: Run non-database service suite
+        run: |
+          python3 script/verification/test_plan.py run-suite \
+            --plan test-results/plan/test-plan.json --suite service-portable \
+            --results-dir test-results --repo-root .
+
+      - name: Upload service test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trx-service
+          path: |
+            test-results/*.trx
+            test-results/proofs/
+          if-no-files-found: warn
+
+  # Every PostgreSQL suite runs in its own disposable postgres:15 service
+  # container. The shard list and filters are generated by test_plan.py; there
+  # is no hand-maintained FullyQualifiedName list in this workflow. Backup and
+  # restore tests also receive the service container id for pg_dump/pg_restore.
+  postgres-tests:
+    name: PostgreSQL tests (${{ matrix.suite.title }})
+    needs: build-and-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs['build-and-plan'].outputs['postgres-suites']) }}
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: emenda-fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install PDF font
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core
+
+      - name: Download generated test plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-plan
+          path: test-results/plan
+
+      - name: Download built test and host outputs
+        # The uploaded artifact is rooted at src/ (the least common ancestor of
+        # the three Release directories), so extracting it to src/ restores the
+        # original src/Tests/... and src/Host/... layout expected by run-suite.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-build
+          path: src
+
+      - name: Run planned PostgreSQL suite
+        # The job and services contexts are only valid inside steps, so the
+        # PostgreSQL connection settings live on this step rather than job env.
+        env:
+          MISTAKE_MIGRATION_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_READONLY_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_LEGACY_GUARD_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_BACKUP_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_BACKUP_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          python3 script/verification/test_plan.py run-suite \
+            --plan test-results/plan/test-plan.json --suite ${{ matrix.suite.id }} \
+            --results-dir test-results --repo-root .
+
+      - name: Upload PostgreSQL test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trx-${{ matrix.suite.id }}
+          path: |
+            test-results/*.trx
+            test-results/proofs/
+          if-no-files-found: warn
+
+  # Stable aggregate gate. Its name stays "Backend build and tests" so the
+  # existing branch protection keeps applying, and it now covers the ordinary
+  # Service suite and every PostgreSQL suite as well. The final step compares
+  # every TRX report against the independent expected test set generated by the
+  # build job, rejecting missing or duplicate tests, missing shards, failed or
+  # unexpectedly skipped tests, stale reports and mismatched build artifacts.
+  gate:
+    name: Backend build and tests
+    needs: [build-and-plan, service-tests-without-postgres, postgres-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fail when a required test job did not succeed
+        run: |
+          set -euo pipefail
+          for result in "${{ needs['build-and-plan'].result }}" "${{ needs['service-tests-without-postgres'].result }}" "${{ needs['postgres-tests'].result }}"; do
+            if [ "$result" != "success" ]; then
+              echo "Required test job did not succeed: $result" >&2
+              exit 1
+            fi
+          done
+
+      - name: Check out repository
+        if: success()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download generated test plan
+        if: success()
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-plan
+          path: test-results/plan
+
+      - name: Download all verified test reports
+        if: success()
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: trx-*
+          path: test-results
+          merge-multiple: true
+
+      - name: Verify complete run against generated plan
+        if: success()
+        run: |
+          python3 script/verification/test_plan.py verify-run \
+            --plan test-results/plan/test-plan.json --results-dir test-results
 
   container-build:
     name: Container image build

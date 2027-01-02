@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import zlib
 
 LABEL = "io.emenda.standalone-verification.owner"
@@ -28,6 +29,13 @@ ROOT = Path(__file__).resolve().parents[2] if len(Path(__file__).resolve().paren
 IMAGES = {"pg": "postgres:15-alpine", "s3": "chrislusf/seaweedfs:3.85",
           "vl": "python:3.13-alpine", "host": "mcr.microsoft.com/dotnet/aspnet:10.0"}
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+# Error codes that may be printed by the redacted runner. Anything else is suppressed.
+SAFE_ERROR_CODES = {"invalid_request", "source_conflict", "source_in_progress", "job_deleted",
+                    "job_archived", "extraction_disabled", "analysis_provider_unavailable",
+                    "layout_runtimeunavailable", "layout_upstreamtimeout", "processing_failed",
+                    "storage_unavailable", "database_unavailable", "not_found", "version_conflict",
+                    "review_conflict", "extraction_read_endpoint_required", "invalid_size"}
 
 
 class Failure(Exception):
@@ -150,7 +158,8 @@ def prepare(args):
                "created": [], "status": "preparing", "images": IMAGES,
                "pg_password": secrets.token_urlsafe(32), "s3_access_key": secrets.token_hex(12),
                "s3_secret_key": secrets.token_urlsafe(32), "api_keys": [secrets.token_urlsafe(40), secrets.token_urlsafe(40)],
-               "vl_key": secrets.token_urlsafe(32), "bucket": owner,
+               "vl_key": secrets.token_urlsafe(32), "tutor_api_key": secrets.token_urlsafe(32),
+               "layout_api_key": secrets.token_urlsafe(32), "bucket": owner,
                "ports": {"pg": port(), "s3": port(), "host": port()},
                "owned_profile": False, "colima_profile": args.colima_profile}
     if args.docker_host:
@@ -192,8 +201,10 @@ def create_dependencies(path, fixture):
                      "server", "-dir=/data", "-ip=127.0.0.1", "-ip.bind=0.0.0.0", "-volume.max=8", "-master.volumeSizeLimitMB=64", "-s3", "-s3.port=8333", "-s3.config=/etc/verification-s3.json"]
             container_env = {}
         else:
-            argv += ["--env", "VL_CONTROL_KEY", IMAGES[role], "python", "/verification.py", "serve-vl"]
-            container_env = {"VL_CONTROL_KEY": fixture["vl_key"]}
+            argv += ["--env", "VL_CONTROL_KEY", "--env", "TUTOR_API_KEY", "--env", "LAYOUT_API_KEY",
+                     IMAGES[role], "python", "/verification.py", "serve-vl"]
+            container_env = {"VL_CONTROL_KEY": fixture["vl_key"], "TUTOR_API_KEY": fixture["tutor_api_key"],
+                             "LAYOUT_API_KEY": fixture["layout_api_key"]}
         # docker --env NAME reads from this subprocess environment, never argv secrets.
         env = {**os.environ, **container_env, "DOCKER_HOST": fixture["docker_host"]}
         env.pop("DOCKER_CONTEXT", None)
@@ -236,13 +247,13 @@ def png(color):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 32, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def multipart(student, key, images):
+def multipart(student, grade, key, images):
     boundary = "emenda" + secrets.token_hex(16)
     parts = []
-    for field, value in (("studentId", student), ("sourceKey", key)):
+    for field, value in (("studentId", student), ("grade", str(grade)), ("sourceKey", key)):
         parts.append(("--" + boundary + '\r\nContent-Disposition: form-data; name="' + field + '"\r\n\r\n' + value + "\r\n").encode())
-    for index, image in enumerate(images):
-        parts += [("--" + boundary + '\r\nContent-Disposition: form-data; name="images"; filename="page-' + str(index) + '.png"\r\nContent-Type: image/png\r\n\r\n').encode(), image, b"\r\n"]
+    for index, (image, media_type) in enumerate(images):
+        parts += [("--" + boundary + '\r\nContent-Disposition: form-data; name="images"; filename="page-' + str(index) + '.png"\r\nContent-Type: ' + media_type + "\r\n\r\n").encode(), image, b"\r\n"]
     parts.append(("--" + boundary + "--\r\n").encode())
     return b"".join(parts), "multipart/form-data; boundary=" + boundary
 
@@ -267,53 +278,105 @@ def api(fixture, route, method="GET", data=None, caller=0, raw=None, content_typ
     return request("http://127.0.0.1:" + str(fixture["ports"]["host"]) + route, method, body, headers, timeout=120)
 
 
-def upload(fixture, student, key, images, caller=0):
-    body, content_type = multipart(student, key, images)
-    status, body = api(fixture, "/api/intake/uploads", "POST", caller=caller, raw=body, content_type=content_type)
-    return status, json_body(body)
-
-
-def upload_retry(fixture, student, key, images, caller=0):
-    deadline = time.monotonic() + 120
-    while True:
-        result = upload(fixture, student, key, images, caller)
-        if result[0] != 409 or result[1].get("errorCode") != "source_in_progress":
-            return result
-        require(time.monotonic() < deadline, "Concurrent upload remained source_in_progress")
-        time.sleep(0.25)
-
-
-def completed(result, expected_items, expected_images):
-    status, body = result
-    code = body.get("errorCode")
-    safe_code = code if code in {"invalid_request", "source_conflict", "source_in_progress", "vl_failed", "processing_failed"} else "unclassified"
-    require(status == 200 and body.get("success") is True,
-            "Upload did not fully succeed (HTTP " + str(status) + ", errorCode=" + safe_code + ")")
-    require(isinstance(body.get("sourceId"), str) and bool(body["sourceId"]), "Upload missing opaque sourceId")
-    items = body.get("items", [])
-    require(len(items) == expected_items, "Upload item count mismatch")
-    require(len({item["id"] for item in items}) == expected_items, "Duplicate item IDs")
-    require(sum(len(item.get("imagePaths", [])) for item in items) == expected_images, "Upload did not cover the entire image batch")
-    return body
-
-
-def identity(body):
-    return body["sourceId"], sorted(item["id"] for item in body["items"])
-
-
 def envelope(result):
     status, raw = result
     body = json_body(raw)
-    require(status == 200 and body.get("success") is True and "data" in body, "Business envelope failed")
+    require(status == 200 and body.get("success") is True and "data" in body, "Business envelope failed (HTTP " + str(status) + ")")
     return body["data"]
 
 
+def submit(fixture, student, grade, key, images, caller=0):
+    body, content_type = multipart(student, grade, key, images)
+    status, raw = api(fixture, "/api/intake/extractions", "POST", caller=caller, raw=body, content_type=content_type)
+    return status, json_body(raw)
+
+
+def admitted(result):
+    status, body = result
+    safe = body.get("errorCode") if body.get("errorCode") in SAFE_ERROR_CODES else "unclassified"
+    require(status == 202 and body.get("success") is True and isinstance(body.get("data"), dict),
+            "Extraction admission did not succeed (HTTP " + str(status) + ", errorCode=" + str(safe) + ")")
+    return body["data"]
+
+
+def safe_code(value):
+    return value if value in SAFE_ERROR_CODES else "unclassified"
+
+
+def poll_job(fixture, job_id, caller=0, seconds=120):
+    end = time.monotonic() + seconds
+    while True:
+        status, raw = api(fixture, "/api/intake/extractions/" + str(job_id), caller=caller)
+        require(status == 200, "Extraction job read failed (HTTP " + str(status) + ")")
+        body = json_body(raw)
+        require(body.get("success") is True and isinstance(body.get("data"), dict), "Extraction job envelope invalid")
+        data = body["data"]
+        if data.get("status") in ("Succeeded", "Failed"):
+            return data
+        require(time.monotonic() < end, "Extraction job did not reach a terminal state")
+        time.sleep(0.25)
+
+
+def wait_completed(fixture, job_id, expected_items, expected_sources, caller=0):
+    job = poll_job(fixture, job_id, caller)
+    require(job.get("status") == "Succeeded",
+            "Extraction job did not succeed (status=" + str(job.get("status")) + ", errorCode=" + safe_code(job.get("errorCode")) + ")")
+    questions = job.get("questions") or []
+    sources = job.get("sources") or []
+    require(len(sources) == expected_sources, "Extraction source count mismatch")
+    require(len(questions) == expected_items, "Extraction question count mismatch")
+    items = [q for q in questions if q.get("itemId")]
+    require(len(items) == expected_items, "Extraction collected item count mismatch")
+    require(len({str(q["itemId"]) for q in items}) == expected_items, "Duplicate extraction item IDs")
+    source_ids = {str(s["id"]) for s in sources}
+    for question in questions:
+        require(isinstance(question.get("primaryImage"), dict) and bool(question["primaryImage"].get("path")),
+                "Collected question missing its one primary picture")
+        regions = (question.get("question") or {}).get("regions") or []
+        require(len(regions) > 0 and all(str(r.get("sourceId")) in source_ids for r in regions),
+                "Question regions do not reference stored sources")
+    return job
+
+
+def submit_completed(fixture, student, grade, key, images, caller=0):
+    job = admitted(submit(fixture, student, grade, key, images, caller=caller))
+    return wait_completed(fixture, job["id"], len(images), len(images), caller=caller)
+
+
+def identity(job):
+    questions = job.get("questions") or []
+    return (str(job["id"]),
+            tuple(sorted(str(q["itemId"]) for q in questions if q.get("itemId"))),
+            tuple(sorted(str((q.get("question") or {}).get("id")) for q in questions)))
+
+
+def retry_job(fixture, job_id, caller=0):
+    request_key = str(uuid.uuid4())
+    status, raw = api(fixture, "/api/intake/extractions/" + str(job_id) + "/retry", "POST",
+                      {"requestKey": request_key}, caller=caller)
+    body = json_body(raw)
+    require(status == 200 and body.get("success") is True and isinstance(body.get("data"), dict),
+            "Extraction retry admission failed (HTTP " + str(status) + ")")
+    return body["data"], request_key
+
+
+def count_rows(fixture, table):
+    require(table in ("mistake_item", "extraction_job", "process_log"), "Unknown table")
+    return int(sql(fixture, "SELECT count(*) FROM " + table + ";"))
+
+
 def host_env(fixture):
+    provider = "http://" + fixture["containers"]["vl"] + ":8080"
     return {"ConnectionStrings__Emenda": "Host=" + fixture["containers"]["pg"] + ";Port=5432;Database=emenda;Username=emenda;Password=" + fixture["pg_password"],
             "Emenda__Security__Callers__0__Name": "verification-a", "Emenda__Security__Callers__0__ApiKey": fixture["api_keys"][0],
             "Emenda__Security__Callers__1__Name": "verification-b", "Emenda__Security__Callers__1__ApiKey": fixture["api_keys"][1],
             "Emenda__Security__DynamicCallers__Path": "/tmp/emenda-verification-callers.json",
             "Mistake__Http__Port": "5007",
+            "Emenda__Extraction__TutorBaseUrl": provider,
+            "Emenda__Extraction__TutorApiKey": fixture["tutor_api_key"],
+            "Emenda__Extraction__OperationTimeoutSeconds": "120",
+            "Mistake__Layout__BaseUrl": provider,
+            "Mistake__Layout__ApiKey": fixture["layout_api_key"],
             "Oss__InternalEndpoint": "http://" + fixture["containers"]["s3"] + ":8333",
             "Oss__AccessKey": fixture["s3_access_key"], "Oss__SecretKey": fixture["s3_secret_key"], "Oss__BucketName": fixture["bucket"],
             "Oss__PublicBaseUrl": "http://" + fixture["s3_endpoint"]}
@@ -357,13 +420,11 @@ def control_vl(fixture, mode):
     docker(fixture, "exec", fixture["containers"]["vl"], "python", "-c", code)
 
 
-def count_items(fixture):
-    return int(sql(fixture, "SELECT count(*) FROM mistake_item;"))
-
-
 def run(args):
     path, fixture = load_fixture(args.fixture)
     require(fixture["status"] == "ready", "Fixture is not prepared or was already used; prepare a fresh fixture")
+    require(bool(fixture.get("tutor_api_key")) and bool(fixture.get("layout_api_key")),
+            "Fixture was prepared before the extraction provider migration; prepare a fresh fixture")
     host_dir = Path(args.host_dir).expanduser().resolve()
     require(all((host_dir / name).is_file() for name in ("Emenda.Host.dll", "Emenda.Host.runtimeconfig.json", "Emenda.Host.deps.json")),
             "--host-dir must contain a prebuilt runnable Host (publish output recommended)")
@@ -371,7 +432,8 @@ def run(args):
     require(results_path != path, "Results must not overwrite the private fixture")
     results = {"owner": fixture["owner"], "startedUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                "mode": "Standalone/Own", "database": "PostgreSQL 15", "storage": "real SeaweedFS/private S3",
-               "vision": "deterministic local protocol fixture, not a real model", "checks": [], "success": False}
+               "providers": "deterministic local StructaDoc layout and AI Tutor protocol fixture, not a real model",
+               "checks": [], "success": False}
     def passed(name, **evidence):
         results["checks"].append({"name": name, "passed": True, **evidence})
         private_json(results_path, results)
@@ -379,118 +441,188 @@ def run(args):
     fixture["status"] = "running"
     private_json(path, fixture)
     try:
-        require(sql(fixture, "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';") == "0", "Own startup requires a genuinely empty database")
+        require(sql(fixture, "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';") == "0",
+                "Own startup requires a genuinely empty database")
         start_host(path, fixture, host_dir)
-        require(sql(fixture, "SELECT to_regclass('public.product_intake_request') IS NOT NULL;") == "t", "Own startup did not apply the product intake migration")
+        require(sql(fixture, "SELECT to_regclass('public.extraction_job') IS NOT NULL AND to_regclass('public.extraction_question') IS NOT NULL AND to_regclass('public.extraction_revision') IS NOT NULL AND to_regclass('public.mistake_item') IS NOT NULL;") == "t",
+                "Own startup did not apply the extraction schema")
+        require(int(sql(fixture, 'SELECT count(*) FROM "__EFMigrationsHistory";')) > 0,
+                "Own startup recorded no applied migrations")
         passed("empty_database_own_startup_liveness_readiness")
-        require(api(fixture, "/api/mistakes?page=1&size=10", caller=None)[0] == 401, "Missing caller key must return 401")
+        require(api(fixture, "/api/mistakes?page=1&size=10", caller=None)[0] == 401,
+                "Missing caller key must return 401")
+        require(api(fixture, "/api/intake/extractions", caller=None)[0] == 401,
+                "Extraction route without caller key must return 401")
         passed("missing_caller_key_401")
-        contract_status, contract_bytes = api(fixture, "/contracts/emenda-intake-v1.json", caller=None)
-        require(contract_status == 200, "Product intake contract is not published")
+        contract_status, contract_bytes = api(fixture, "/contracts/emenda-extraction-v27.json", caller=None)
+        require(contract_status == 200, "Published extraction contract is unavailable")
         contract = json_body(contract_bytes)
-        require("/api/intake/uploads" in contract["paths"], "Published contract missing product intake")
+        require("/api/intake/extractions" in contract.get("paths", {}) and "/api/intake/uploads" not in contract.get("paths", {}),
+                "Published extraction contract does not describe the current intake route")
+        mistake_status, mistake_bytes = api(fixture, "/contracts/mistake-http-v15.json", caller=None)
+        require(mistake_status == 200 and "/api/mistakes/presigned-url" in json_body(mistake_bytes).get("paths", {}),
+                "Published mistake contract is unavailable")
         passed("published_http_contract")
         student = secrets.token_hex(18)  # exactly 36 chars, the accepted boundary
+        grade = 7
         key = "acceptance-" + secrets.token_hex(8)
-        images = [png((218, 232, 255)), png((255, 229, 211))]
-        first = completed(upload_retry(fixture, student, key, images), 2, 2)
-        baseline = count_items(fixture)
-        require(baseline == 2, "First batch created unexpected database rows")
+        images = [(png((218, 232, 255)), "image/png"), (png((255, 229, 211)), "image/png")]
+        admitted_first = admitted(submit(fixture, student, grade, key, images))
+        first = wait_completed(fixture, admitted_first["id"], 2, 2)
+        baseline = count_rows(fixture, "mistake_item")
+        jobs_baseline = count_rows(fixture, "extraction_job")
+        require(baseline == 2 and jobs_baseline == 1, "First batch created unexpected database rows")
         passed("real_png_batch_upload_student_id_36", items=2, images=2)
-        too_long = upload(fixture, student + "x", key + "-long", images)
+        too_long = submit(fixture, student + "x", grade, key + "-long", images)
         require(too_long[0] == 400 and too_long[1].get("success") is False, "studentId >36 must fail validation")
+        require(count_rows(fixture, "mistake_item") == baseline and count_rows(fixture, "extraction_job") == jobs_baseline,
+                "Rejected studentId created database rows")
         passed("student_id_37_rejected")
-        for item in first["items"]:
-            signed = envelope(api(fixture, "/api/mistakes/presigned-url", "POST", {"objectPath": item["imagePaths"][0], "expirySeconds": 60, "size": "full"}))
-            url = signed["url"]
-            parsed = urllib.parse.urlsplit(url)
-            require(parsed.scheme == "http" and parsed.netloc == fixture["s3_endpoint"], "Signed read escaped the isolated S3 endpoint")
-            require("X-Amz-Signature" in urllib.parse.parse_qs(parsed.query), "Signed URL has no S3 signature")
-            code, content = request(url)
-            require(code == 200 and content in images, "Signed S3 read did not return the uploaded PNG bytes")
-            unsigned = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
-            require(request(unsigned)[0] == 403, "S3 bucket must not allow anonymous object reads")
-        passed("private_real_s3_signed_reads", objects=2)
-        require(identity(completed(upload_retry(fixture, student, key, images), 2, 2)) == identity(first), "Same-key replay changed identity")
-        require(count_items(fixture) == baseline, "Replay created duplicate database items")
+        uploaded_by_sha = {hashlib.sha256(data).hexdigest(): data for data, _media in images}
+        for source in first["sources"]:
+            require(source["sha256"] in uploaded_by_sha, "Stored source digest does not match an uploaded PNG")
+            source_status, source_bytes = api(fixture, "/api/intake/extractions/" + str(first["id"]) + "/sources/" + str(source["id"]))
+            require(source_status == 200 and source_bytes == uploaded_by_sha[source["sha256"]],
+                    "Authenticated source read did not return the original uploaded PNG through real S3")
+            unsigned = "http://" + fixture["s3_endpoint"] + "/" + fixture["bucket"] + "/" + urllib.parse.quote(source["path"], safe="/")
+            require(request(unsigned)[0] == 403, "Private S3 bucket allowed an anonymous source read")
+        for question in first["questions"]:
+            item_id = question["itemId"]
+            primary = question["primaryImage"]
+            image_status, image_bytes = api(fixture, "/api/mistakes/" + str(item_id) + "/images/0")
+            require(image_status == 200 and hashlib.sha256(image_bytes).hexdigest() == primary["sha256"],
+                    "Mistake image read did not return the stored picture bytes")
+            unsigned = "http://" + fixture["s3_endpoint"] + "/" + fixture["bucket"] + "/" + urllib.parse.quote(primary["path"], safe="/")
+            require(request(unsigned)[0] == 403, "Private S3 bucket allowed an anonymous crop read")
+        legacy_signer = api(fixture, "/api/mistakes/presigned-url", "POST",
+                            {"objectPath": first["sources"][0]["path"], "expirySeconds": 60, "size": "full"})
+        require(legacy_signer[0] == 403 and json_body(legacy_signer[1]).get("errorCode") == "extraction_read_endpoint_required",
+                "Legacy signer must reject extraction originals")
+        passed("private_real_s3_reads", objects=len(first["sources"]))
+        replay = admitted(submit(fixture, student, grade, key, images))
+        require(replay["id"] == first["id"] and identity(replay) == identity(first), "Same-key replay changed job identity")
+        require(count_rows(fixture, "mistake_item") == baseline and count_rows(fixture, "extraction_job") == jobs_baseline,
+                "Replay created duplicate database rows")
         passed("same_key_identical_replay")
-        for changed_student, changed_images in ((student, [images[1], images[0]]), (student, [images[0], png((177, 221, 188))]), (secrets.token_hex(18), images)):
-            conflict = upload(fixture, changed_student, key, changed_images)
-            require(conflict[0] == 409 and conflict[1].get("success") is False and conflict[1].get("errorCode") == "source_conflict", "Changed content/student under the same key must return 409 source_conflict")
-        changed_type, multipart_type = multipart(student, key, images)
-        changed_type = changed_type.replace(b"Content-Type: image/png", b"Content-Type: image/jpeg")
-        conflict_status, conflict_raw = api(fixture, "/api/intake/uploads", "POST", raw=changed_type, content_type=multipart_type)
-        require(conflict_status == 409 and json_body(conflict_raw).get("errorCode") == "source_conflict", "Changed image media type under the same key must return 409 source_conflict")
-        require(count_items(fixture) == baseline, "Conflicting replay changed database items")
+        conflicts = [
+            (secrets.token_hex(18), grade, key, images),
+            (student, grade + 1, key, images),
+            (student, grade, key, [images[1], images[0]]),
+            (student, grade, key, [images[0], (png((177, 221, 188)), "image/png")]),
+            (student, grade, key, [(images[0][0], "image/jpeg"), images[1]]),
+        ]
+        for changed_student, changed_grade, changed_key, changed_images in conflicts:
+            conflict = submit(fixture, changed_student, changed_grade, changed_key, changed_images)
+            require(conflict[0] == 409 and conflict[1].get("success") is False and conflict[1].get("errorCode") == "source_conflict",
+                    "Changed student/grade/content/media type under the same key must return 409 source_conflict")
+        require(count_rows(fixture, "mistake_item") == baseline and count_rows(fixture, "extraction_job") == jobs_baseline,
+                "Conflicting replay changed database rows")
         passed("same_key_different_student_or_content_409")
-        second_caller = completed(upload_retry(fixture, student, key, images, caller=1), 2, 2)
-        require(identity(second_caller) != identity(first), "Source key was not scoped to caller identity")
-        require(count_items(fixture) == baseline + 2, "Second caller should own an independent intake")
+        second_caller_job = admitted(submit(fixture, student, grade, key, images, caller=1))
+        require(second_caller_job["id"] != first["id"], "Source key was not scoped to caller identity")
+        second_caller_job = wait_completed(fixture, second_caller_job["id"], 2, 2, caller=1)
+        require(identity(second_caller_job) != identity(first), "Second caller reused first caller item identity")
+        require(count_rows(fixture, "mistake_item") == baseline + 2 and count_rows(fixture, "extraction_job") == jobs_baseline + 1,
+                "Second caller should own an independent extraction")
         passed("source_key_scoped_to_trusted_backend_caller")
         parallel_key = key + "-parallel"
-        before = count_items(fixture)
+        before_items = count_rows(fixture, "mistake_item")
+        before_jobs = count_rows(fixture, "extraction_job")
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            futures = [pool.submit(upload_retry, fixture, student, parallel_key, images) for _ in range(6)]
-            parallel = [completed(future.result(), 2, 2) for future in futures]
-        require(all(identity(body) == identity(parallel[0]) for body in parallel), "Concurrent identical requests diverged")
-        require(count_items(fixture) == before + 2, "Concurrent identical requests created duplicates")
+            futures = [pool.submit(submit, fixture, student, grade, parallel_key, images) for _ in range(6)]
+            concurrent_results = [future.result() for future in futures]
+        require(all(result[0] == 202 for result in concurrent_results), "A concurrent identical request was not admitted as 202")
+        concurrent_ids = {admitted(result)["id"] for result in concurrent_results}
+        require(len(concurrent_ids) == 1, "Concurrent identical requests created different jobs")
+        parallel_job = wait_completed(fixture, concurrent_ids.pop(), 2, 2)
+        require(count_rows(fixture, "mistake_item") == before_items + 2 and count_rows(fixture, "extraction_job") == before_jobs + 1,
+                "Concurrent identical requests created duplicates")
+        require(identity(admitted(submit(fixture, student, grade, parallel_key, images))) == identity(parallel_job),
+                "Concurrent intake replay changed identity")
         passed("six_concurrent_identical_requests", callers=6, uniqueItems=2)
-        item = first["items"][0]
-        reviewed = envelope(api(fixture, "/api/mistakes/" + item["id"] + "/review", "POST",
-                               {"reviewStatus": 2, "reviewerId": "verification-reviewer", "rootCause": "验收确认", "grade": 7, "subject": 2}))
-        require(reviewed.get("success") is True, "Review inner success must be true")
-        passed("review_existing_http_contract")
-        before = count_items(fixture)
+        target = first["questions"][0]
+        review_status, review_raw = api(fixture,
+            "/api/intake/extractions/" + str(first["id"]) + "/questions/" + str(target["question"]["id"]) + "/review", "POST",
+            {"expectedVersion": first["version"], "itemId": target["itemId"], "reviewStatus": 2,
+             "reviewerId": "verification-reviewer", "returnReason": None})
+        reviewed = envelope((review_status, review_raw))
+        require(reviewed.get("success") is True and reviewed.get("jobArchived") is False,
+                "Review of one of two pending items did not preserve the open job")
+        require(reviewed.get("sourceUploadId") == "extract:" + str(first["id"]).replace("-", ""),
+                "Review receipt has an unexpected source binding")
+        item_data = envelope(api(fixture, "/api/mistakes/" + str(target["itemId"])))
+        require(str(item_data.get("reviewStatus")) in ("2", "Confirmed") and item_data.get("reviewerId") == "verification-reviewer",
+                "Reviewed mistake item did not retain the confirmation")
+        passed("review_extraction_question_contract")
+        before_items = count_rows(fixture, "mistake_item")
+        before_jobs = count_rows(fixture, "extraction_job")
         owned(fixture, fixture["containers"]["host"])
         docker(fixture, "restart", fixture["containers"]["host"])
         wait_until(lambda: api(fixture, "/health/ready", caller=None)[0] == 200, "Host restart readiness", seconds=120)
-        require(identity(completed(upload_retry(fixture, student, key, images), 2, 2)) == identity(first), "Restart lost first intake identity")
-        require(identity(completed(upload_retry(fixture, student, parallel_key, images), 2, 2)) == identity(parallel[0]), "Restart lost concurrent intake identity")
-        require(count_items(fixture) == before, "Restart/replay duplicated persisted items")
+        require(identity(admitted(submit(fixture, student, grade, key, images))) == identity(first),
+                "Restart lost first intake identity")
+        require(identity(admitted(submit(fixture, student, grade, parallel_key, images))) == identity(parallel_job),
+                "Restart lost concurrent intake identity")
+        require(count_rows(fixture, "mistake_item") == before_items and count_rows(fixture, "extraction_job") == before_jobs,
+                "Restart/replay created or removed database rows")
+        item_after_restart = envelope(api(fixture, "/api/mistakes/" + str(target["itemId"])))
+        require(str(item_after_restart.get("reviewStatus")) in ("2", "Confirmed"),
+                "Restart lost the confirmed review state")
         passed("host_restart_persisted_identity")
         recovery_key = key + "-s3-recovery"
-        before = count_items(fixture)
+        before_items = count_rows(fixture, "mistake_item")
         owned(fixture, fixture["containers"]["s3"])
         docker(fixture, "stop", fixture["containers"]["s3"])
         try:
-            failed = upload(fixture, student, recovery_key, images)
+            failed = submit(fixture, student, grade, recovery_key, images)
             require(failed[0] >= 400 and failed[1].get("success") is False, "Storage outage was reported as success")
-            require(count_items(fixture) == before, "Failed storage upload created mistake items")
+            require(count_rows(fixture, "mistake_item") == before_items, "Failed storage upload created mistake items")
         finally:
             docker(fixture, "start", fixture["containers"]["s3"])
         wait_until(lambda: request("http://" + fixture["s3_endpoint"])[0] == 403, "S3 recovery")
-        recovered = completed(upload_retry(fixture, student, recovery_key, images), 2, 2)
-        require(identity(completed(upload_retry(fixture, student, recovery_key, images), 2, 2)) == identity(recovered), "Recovered upload did not remain idempotent")
-        require(count_items(fixture) == before + 2, "S3 recovery created duplicate items")
+        recovered = admitted(submit(fixture, student, grade, recovery_key, images))
+        recovered = wait_completed(fixture, recovered["id"], 2, 2)
+        require(identity(admitted(submit(fixture, student, grade, recovery_key, images))) == identity(recovered),
+                "Recovered upload did not remain idempotent")
+        require(count_rows(fixture, "mistake_item") == before_items + 2, "S3 recovery created duplicate or missing items")
         passed("real_s3_outage_same_key_same_content_recovery")
-        recovery_key = key + "-vl-recovery"
-        before = count_items(fixture)
+        analysis_key = key + "-analysis-recovery"
+        before_items = count_rows(fixture, "mistake_item")
         control_vl(fixture, "fail")
         try:
-            failed = upload(fixture, student, recovery_key, images)
-            require(failed[0] >= 400 and failed[1].get("success") is False, "VL failure was reported as success")
-            require(count_items(fixture) == before, "Failed analysis created mistake items")
+            failed_job = admitted(submit(fixture, student, grade, analysis_key, images))
+            failed_result = poll_job(fixture, failed_job["id"])
+            require(failed_result.get("status") == "Failed" and failed_result.get("errorCode") == "analysis_provider_unavailable",
+                    "Analysis failure was not recorded as a failed provider job")
+            require(count_rows(fixture, "mistake_item") == before_items, "Failed analysis created mistake items")
         finally:
             control_vl(fixture, "ok")
-        completed(upload_retry(fixture, student, recovery_key, images), 2, 2)
-        require(count_items(fixture) == before + 2, "Analysis recovery did not create the complete batch exactly once")
+        retried, _request_key = retry_job(fixture, failed_job["id"])
+        recovered = wait_completed(fixture, retried["id"], 2, 2)
+        require(identity(admitted(submit(fixture, student, grade, analysis_key, images))) == identity(recovered),
+                "Analysis recovery replay changed identity")
+        require(count_rows(fixture, "mistake_item") == before_items + 2, "Analysis recovery did not create the complete batch exactly once")
         passed("analysis_failure_same_key_same_content_recovery")
         # Inject a deterministic second-group persistence failure only into this owned database.
         # A nontransactional sequence makes this work even when the Host correctly uses one transaction.
-        before = count_items(fixture)
-        logs_before = int(sql(fixture, "SELECT count(*) FROM process_log;"))
+        before_items = count_rows(fixture, "mistake_item")
+        logs_before = count_rows(fixture, "process_log")
         sql(fixture, "CREATE SEQUENCE verification_insert_attempt; CREATE FUNCTION verification_fail_second() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('verification_insert_attempt')=2 THEN RAISE EXCEPTION 'isolated verification fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER verification_fail_second BEFORE INSERT ON mistake_item FOR EACH ROW EXECUTE FUNCTION verification_fail_second();")
         recovery_key = key + "-batch-recovery"
         try:
-            failed = upload(fixture, student, recovery_key, images)
-            require(failed[0] >= 400 and failed[1].get("success") is False, "Partial batch persistence was reported as success")
-            require(count_items(fixture) == before, "Failed batch partially committed mistake items")
-            require(int(sql(fixture, "SELECT count(*) FROM process_log;")) == logs_before, "Failed batch partially committed process logs")
+            failed_job = admitted(submit(fixture, student, grade, recovery_key, images))
+            failed_result = poll_job(fixture, failed_job["id"])
+            require(failed_result.get("status") == "Failed" and failed_result.get("errorCode") == "processing_failed",
+                    "Partial batch persistence failure was not recorded as a failed job")
+            require(count_rows(fixture, "mistake_item") == before_items, "Failed batch partially committed mistake items")
+            require(count_rows(fixture, "process_log") == logs_before, "Failed batch partially committed process logs")
         finally:
             sql(fixture, "DROP TRIGGER verification_fail_second ON mistake_item; DROP FUNCTION verification_fail_second(); DROP SEQUENCE verification_insert_attempt;")
-        recovered = completed(upload_retry(fixture, student, recovery_key, images), 2, 2)
-        require(count_items(fixture) == before + 2, "Partial batch recovery duplicated or omitted items")
-        require(identity(completed(upload_retry(fixture, student, recovery_key, images), 2, 2)) == identity(recovered), "Partial batch recovery was not stable on replay")
+        retried, _request_key = retry_job(fixture, failed_job["id"])
+        recovered = wait_completed(fixture, retried["id"], 2, 2)
+        require(count_rows(fixture, "mistake_item") == before_items + 2, "Partial batch recovery duplicated or omitted items")
+        require(identity(admitted(submit(fixture, student, grade, recovery_key, images))) == identity(recovered),
+                "Partial batch recovery was not stable on replay")
         passed("partial_batch_failure_not_success_and_same_key_recovery", recoveredItems=2)
         results["success"] = True
         fixture["status"] = "verified"
@@ -541,8 +673,18 @@ def cleanup(args):
     print("Owned resources cleaned; private fixture retained: " + str(path))
 
 
+def png_size(data):
+    signature = b"\x89PNG\r\n\x1a\n"
+    index = data.find(signature)
+    if index >= 0 and len(data) >= index + 24:
+        width, height = struct.unpack(">II", data[index + 16:index + 24])
+        if width > 0 and height > 0:
+            return width, height
+    raise Failure("Deterministic provider fixture requires a PNG image")
+
+
 def serve_vl():
-    """Explicit deterministic provider fixture; no model-quality claim is made."""
+    """Deterministic StructaDoc layout + AI Tutor protocol fixture; no model-quality claim is made."""
     state = {"fail": False}
     lock = threading.Lock()
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -570,37 +712,70 @@ def serve_vl():
                     raise ValueError("Invalid chunk framing")
                 chunks.append(chunk)
         def do_GET(self):
-            self.reply(200, {"fixture": "deterministic-vl"})
+            self.reply(200, {"fixture": "deterministic-extraction-provider"})
         def do_POST(self):
-            if self.headers.get("Authorization") != "Bearer " + os.environ["VL_CONTROL_KEY"]:
-                self.reply(401, {"error": "unauthorized"})
-                return
-            try:
-                body = self.read_body()
-            except ValueError:
-                self.reply(400, {"error": "invalid provider fixture framing"})
-                return
             if self.path == "/control":
+                if self.headers.get("Authorization") != "Bearer " + os.environ["VL_CONTROL_KEY"]:
+                    self.reply(401, {"error": "unauthorized"})
+                    return
+                try:
+                    body = self.read_body()
+                except ValueError:
+                    self.reply(400, {"error": "invalid provider fixture framing"})
+                    return
                 with lock:
                     state["fail"] = body == b"fail"
                 self.reply(200, {"ok": True})
                 return
-            if self.path != "/v1/chat/completions":
-                self.reply(404, {"error": "unknown fixture path"})
+            if self.path == "/api/v1/layout/detect":
+                if self.headers.get("Authorization") != "ApiKey " + os.environ["LAYOUT_API_KEY"]:
+                    self.reply(401, {"code": "layout-unauthorized"})
+                    return
+                try:
+                    body = self.read_body()
+                    width, height = png_size(body)
+                except (ValueError, Failure):
+                    self.reply(400, {"error": "invalid layout fixture request"})
+                    return
+                self.reply(200, {"requestId": "deterministic-layout", "width": width, "height": height,
+                                 "coordinateFrame": "top-left-origin-normalized",
+                                 "regions": [{"id": 0, "label": "question", "x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 1.0}]})
                 return
-            with lock:
-                fail = state["fail"]
-            if fail:
-                self.reply(503, {"error": {"message": "isolated acceptance fault"}})
+            if self.path == "/api/v1/problems/analyze-images":
+                if self.headers.get("X-Emenda-Analysis-Key") != os.environ["TUTOR_API_KEY"]:
+                    self.reply(401, {"error": {"code": "INVALID_ANALYSIS_KEY"}})
+                    return
+                if not self.headers.get("Content-Type", "").lower().startswith("application/x-ndjson"):
+                    self.reply(400, {"error": {"code": "INVALID_ANALYSIS_REQUEST"}})
+                    return
+                with lock:
+                    fail = state["fail"]
+                if fail:
+                    self.reply(503, {"error": {"message": "isolated acceptance fault"}})
+                    return
+                try:
+                    body = self.read_body()
+                    lines = [line for line in body.decode("utf-8").splitlines() if line.strip()]
+                    manifest = json.loads(lines[0])
+                    pages = [json.loads(line) for line in lines[1:]]
+                    require(len(pages) > 0 and all(page.get("sourceId") for page in pages),
+                            "Analysis fixture requires actual page source ids")
+                    grade = manifest.get("grade") if isinstance(manifest.get("grade"), int) and 1 <= manifest["grade"] <= 12 else 7
+                    questions = []
+                    for index, page in enumerate(pages):
+                        questions.append({
+                            "subject": 2, "grade": grade, "statement": "Question " + str(index + 1),
+                            "studentAnswer": "Wrong answer " + str(index + 1),
+                            "referenceAnswer": "Correct answer " + str(index + 1),
+                            "explanation": "Deterministic acceptance explanation",
+                            "evidence": "Deterministic acceptance evidence", "outcome": "incorrect",
+                            "regions": [{"sourceId": page["sourceId"], "x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 1.0}],
+                        })
+                    self.reply(200, {"model": "deterministic-acceptance-model", "questions": questions})
+                except (KeyError, ValueError, TypeError, Failure, IndexError):
+                    self.reply(400, {"error": {"code": "INVALID_ANALYSIS_REQUEST"}})
                 return
-            try:
-                data = json.loads(body)
-                count = sum(part.get("type") == "image_url" for message in data["messages"] for part in message["content"])
-                require(count > 0, "VL fixture requires actual image parts")
-                groups = [{"imageIndices": [index], "subject": 2, "grade": 7, "rootCause": "验收固定分析"} for index in range(count)]
-                self.reply(200, {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(groups, ensure_ascii=False)}}]})
-            except (KeyError, ValueError, TypeError, Failure):
-                self.reply(400, {"error": "invalid provider fixture request"})
+            self.reply(404, {"error": "unknown fixture path"})
     http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 
 
@@ -608,12 +783,12 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    p = sub.add_parser("prepare", help="Prepare a new owned PG15 + private real S3 fixture; no Host/build/test")
+    p = sub.add_parser("prepare", help="Prepare a new owned PG15 + private real S3 + provider fixture; no Host/build/test")
     p.add_argument("--fixture", required=True)
     transport = p.add_mutually_exclusive_group()
     transport.add_argument("--docker-host", help="Explicit Docker daemon endpoint (no global context mutation)")
     transport.add_argument("--colima-profile", help="Reuse a separately created task-owned profile; never started/stopped/deleted here")
-    p = sub.add_parser("run", help="Run acceptance against a prebuilt actual dotnet Host")
+    p = sub.add_parser("run", help="Run extraction acceptance against a prebuilt actual dotnet Host")
     p.add_argument("--fixture", required=True)
     p.add_argument("--host-dir", required=True)
     p.add_argument("--results")

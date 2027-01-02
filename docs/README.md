@@ -33,11 +33,12 @@ extracted from the Ruoyu.Study platform and now an independent open-source produ
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Local build/test workflow and pull-request expectations |
 | [Deployment](./development/Deployment.md) | Container deployment, required configuration, health checks and API examples |
 | [Automation and releases](./development/Automation.md) | CI/CodeQL/Dependabot workflows, GHCR image tags and the release process |
+| [Test verification](./development/TestVerification.md) | 真实测试发现、PostgreSQL 自动分类与动态分片、TRX 完整性校验与反例自测 |
 | [Lifecycle contract](./Integration/mistake-http-v15.json) | Current `/api/mistakes` lifecycle wire (read, update, delete, presigned and sized image reads) |
 | [Private paper record revision storage, reads, writes and sizing](./database/paper-record-revision.md) | Scoped JSONB snapshots, indexes, migration, retention, rollback, immutable revision reads, compare-and-save writes, receipts, staging and measurement for formatVersion 1 private exam records |
 | [Extraction image reconciliation](./operations/extraction-image-reconciliation.md) | Daily audit, conditional cleanup and recovery |
 | [Display sizes](./Integration/ImageVariants.md) | Image kinds, thumbnail sizes, generation, automatic backfill and cleanup with task deletion |
-| [Standalone verification](./development/StandaloneVerification.md) | Task-owned PostgreSQL/S3 acceptance entry point (still targets the removed `/api/intake/uploads`; needs porting to extraction) |
+| [Standalone verification](./development/StandaloneVerification.md) | 任务自有的 PostgreSQL 15、真实 S3 与确定性提取上游验收入口，已迁移到自动提取流程；需在独立 Docker 环境重新执行并记录 |
 | [Local acceptance record](./development/StandaloneVerificationResult.md) | Observed checks, runtime versions, tested binary hashes and unverified boundaries |
 | [Automatic extraction](./modules/AutomaticExtraction.md) | Multi-image grouping, AI judgment, asynchronous intake, admin correction and retained history |
 | [Extraction HTTP contract](./Integration/emenda-extraction-v27.json) | Asynchronous intake with optional manual start, one stored picture per question, caller-scoped revisions, and administrative review |
