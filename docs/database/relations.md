@@ -45,6 +45,6 @@
 ## 表详细文档
 
 - [mistake_item](./tables/mistake_item.md)
-- [mistake_practice](./tables/mistake_practice.md)
+- 历史表 `mistake_practice` 已由[退役迁移](../../src/Database/Migrations/20261201000000_RetireMistakePractice.cs)删除，不再作为错题的关联表。当前[错题重练](https://github.com/philfanzhou/Exercita/blob/main/docs/modules/Homework/Repractice.md)由 Exercita 管理，Emenda 提供[错题来源](../../src/Host/RepracticeSources.cs)。
 - [process_log](./tables/process_log.md)
 - layout_job / layout_job_image / layout_result / layout_result_region / layout_request

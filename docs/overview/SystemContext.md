@@ -1,8 +1,8 @@
 # ruoyu.mistake 系统上下文
 
-ruoyu.mistake 是 Ruoyu.Study 教育平台的错题本 gRPC 微服务，负责错题记录的全生命周期管理——轮询采集学生上传的错题图片、VL 视觉语言分析、自动创建待审核错题、教师逐条审核确认/退回、审核完成后触发 OSS 图片迁移，到错因分析。本服务是错题业务域的唯一数据权威，通过轮询 ruoyu.student 获取已分类的上传记录，并通过 gRPC 对外暴露能力。
+Emenda 是独立的错题管理服务。当前服务边界见[领域说明](../../CONTEXT.md)，调用约定见[版本化 HTTP 合同](../Integration/MachineHttpContract.md)。
 
-> **停用说明（2026-11-07）**：下图与下文中的 Ruoyu.Admin 已按 [ADR-0030](../../../../../docs/adr/0030-portal-hosted-administration.md) 停用。管理员对 Mistake 的调用改由 User Portal 管理端（上传分配）与 Teacher Portal 管理端（错题查看与修改）发出，均携带管理员自己的访问令牌。
+> **历史架构。** 下图及后文保留迁出前的服务名和 gRPC 调用关系。Ruoyu.Admin 已按 [ADR-0030](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/adr/0030-portal-hosted-administration.md) 停用。当前[教师门户管理端](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/src/teacher_portal/docs/modules/AdminConsole.md#mistake-items)通过服务凭据访问 Emenda，[学生门户管理端](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/src/user_portal/docs/modules/AdminConsole.md)向 Studia 查询上传记录。
 
 ## 系统上下文图
 
