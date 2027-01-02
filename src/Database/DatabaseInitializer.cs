@@ -80,6 +80,7 @@ public static partial class DatabaseInitializer
         ImageIdentity.MigrationId,
         ImageOrientation.MigrationId,
         ArchiveReadiness.MigrationId,
+        MistakeAnalysisFields.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -540,6 +541,7 @@ public static partial class DatabaseInitializer
         if (version >= 58) expectedColumns.UnionWith(ImageOrientation.Columns);
         if (version >= 59) expectedColumns.UnionWith(["worksheet_page|pending_image|uuid|Y", "worksheet_page|upload_digest|text|Y",
             "student_exam|review_pending|timestamp with time zone|Y", "student_worksheet|review_pending|timestamp with time zone|Y"]);
+        if (version >= 60) expectedColumns.UnionWith(MistakeAnalysisFields.Columns);
         if (version >= 57) expectedColumns.UnionWith(ImageIdentity.Columns);
         if (version >= 38) expectedColumns.UnionWith(ImageLayoutMigration.Columns);
         if (version >= 36) expectedColumns.UnionWith(WorksheetArchive.Columns);
@@ -750,6 +752,10 @@ public static partial class DatabaseInitializer
         if (version >= 50) expectedConstraints.UnionWith(PaperRecordRevisions.Constraints);
         if (version >= 52) expectedConstraints.UnionWith(ReviewQueueSchema.Constraints);
         if (version >= 55) expectedConstraints.Add("mistake_material_complete|c|material_kind,material_id,material_question_id|-|-|-|V");
+        if (version >= 60) expectedConstraints.UnionWith([
+            "mistake_review_verdict_object|c|review_verdict|-|-|-|V",
+            "mistake_crop_verdict_object|c|crop_verdict|-|-|-|V",
+            "mistake_crop_recipe_object|c|crop_recipe|-|-|-|V"]);
         if (version >= 51) expectedConstraints.UnionWith(MaterialAnnotations.Constraints);
         if (version >= 48) expectedConstraints.UnionWith([
             "exam_operation_pkey|p|caller,request_id|-|-|-|V",

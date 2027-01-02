@@ -21,7 +21,7 @@ public sealed class MistakeListPostgresTests
             SELECT gen_random_uuid(),'learner',2,7,'source','[]'::jsonb,n,'actor',now(),now(),'legacy',
                 jsonb_build_object('version',1,'images','[]'::jsonb), n::text FROM generate_series(0,3) n
             """);
-        Assert.Equal(59, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
+        Assert.Equal(60, (await DatabaseInitializer.UpgradeToTargetAsync(db)).ToVersion);
         Assert.False((await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded);
         Assert.Equal(4, await db.MistakeItems.CountAsync());
         var repository = new MistakeItemRepository(db);

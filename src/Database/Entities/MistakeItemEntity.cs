@@ -43,6 +43,18 @@ public class MistakeItemEntity
     [Column("withdrawn_at")]
     public DateTimeOffset? WithdrawnAt { get; set; }
 
+    /// <summary>Analysis verdict JSON (review_verdict, schema v60). NULL until analyzed.</summary>
+    [Column("review_verdict", TypeName = "jsonb")]
+    public string? ReviewVerdict { get; set; }
+
+    /// <summary>Crop quality verdict JSON (crop_verdict, schema v60). NULL until checked.</summary>
+    [Column("crop_verdict", TypeName = "jsonb")]
+    public string? CropVerdict { get; set; }
+
+    /// <summary>Crop recipe JSON (crop_recipe, schema v60).</summary>
+    [Column("crop_recipe", TypeName = "jsonb")]
+    public string? CropRecipe { get; set; }
+
     [Column("root_cause")]
     public string? RootCause { get; set; }
 

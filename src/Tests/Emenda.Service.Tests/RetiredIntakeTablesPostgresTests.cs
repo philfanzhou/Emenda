@@ -36,12 +36,12 @@ public sealed class RetiredIntakeTablesPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(27, upgraded.FromVersion);
-        Assert.Equal(59, upgraded.ToVersion);
+        Assert.Equal(60, upgraded.ToVersion);
         Assert.False(await TableAsync(db, "reanalyze_job"));
         Assert.False(await TableAsync(db, "product_intake_request"));
         Assert.Equal(jobs, await ArchivedAsync(db, "reanalyze_job", RetiredIntakeTablesSchema.ReanalyzeReason));
         Assert.Equal(receipts, await ArchivedAsync(db, "product_intake_request", RetiredIntakeTablesSchema.IntakeReason));
-        Assert.Equal(items, await RowsAsync(db, "SELECT (to_jsonb(t)-'source_exam_id'-'material_kind'-'material_id'-'material_question_id')::text AS \"Value\" FROM mistake_item_images t ORDER BY id"));
+        Assert.Equal(items, await RowsAsync(db, "SELECT (to_jsonb(t)-'source_exam_id'-'material_kind'-'material_id'-'material_question_id'-'review_verdict'-'crop_verdict'-'crop_recipe')::text AS \"Value\" FROM mistake_item_images t ORDER BY id"));
         Assert.False(db.Database.HasPendingModelChanges());
         Assert.False((await DatabaseInitializer.UpgradeToTargetAsync(db)).Upgraded);
 

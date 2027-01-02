@@ -50,7 +50,7 @@ public sealed class UnifiedSourceContractionPostgresTests
 
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(25, upgraded.FromVersion);
-        Assert.Equal(59, upgraded.ToVersion);
+        Assert.Equal(60, upgraded.ToVersion);
         Assert.Equal(before, await db.Database.SqlQueryRaw<string>("""
             SELECT jsonb_build_object('id',id,'kind',source_kind,'caller',source_caller,'content',content,'detail',source_detail,
                 'updated',updated_at)::text AS "Value" FROM mistake_item_images ORDER BY id
@@ -127,7 +127,7 @@ public sealed class UnifiedSourceContractionPostgresTests
         Assert.Contains("unified_mistake_contraction_irreversible", exception.ToString());
         var upgraded = await DatabaseInitializer.UpgradeToTargetAsync(db);
         Assert.Equal(26, upgraded.FromVersion);
-        Assert.Equal(59, upgraded.ToVersion);
+        Assert.Equal(60, upgraded.ToVersion);
     }
 
     private static void AssertJson(string expected, string? actual)
