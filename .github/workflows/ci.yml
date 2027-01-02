@@ -126,10 +126,13 @@ jobs:
           path: test-results/plan
 
       - name: Download built test and host outputs
+        # The uploaded artifact is rooted at src/ (the least common ancestor of
+        # the three Release directories), so extracting it to src/ restores the
+        # original src/Tests/... and src/Host/... layout expected by run-suite.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: test-build
-          path: .
+          path: src
 
       # 必须在同一进程初始化 ImageMagick 之前单独执行；每个 run-suite 都是新的 vstest 进程。
       - name: Run fresh-process suite
@@ -196,10 +199,13 @@ jobs:
           path: test-results/plan
 
       - name: Download built test and host outputs
+        # The uploaded artifact is rooted at src/ (the least common ancestor of
+        # the three Release directories), so extracting it to src/ restores the
+        # original src/Tests/... and src/Host/... layout expected by run-suite.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: test-build
-          path: .
+          path: src
 
       - name: Run planned PostgreSQL suite
         # The job and services contexts are only valid inside steps, so the
