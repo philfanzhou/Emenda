@@ -106,6 +106,10 @@ Use the same validation service for agents and portals. Recheck invariants on pu
 
 ## Printing and historical papers
 
+学生打印件使用横向或纵向 A4 纸，左右各留 8 mm。左上角为书本标识和“若愚智库”，右上角显示已知学科及“试卷分析”或“原卷与批注”。标题下方的正文从距页顶 28 mm 处开始。分析页显示考试日期（如有），原卷页显示上传序号。页脚保留版本标记及整份 PDF 的页码和总页数。草稿、汇编和已发布版本沿用各自的标记。
+
+分析页以浅色成绩栏开头，跨页表格重复表头。原卷照片与批注等比缩放，图下预留最多四行短评，较长的批注在标有原卷序号的续页上接排。每张原卷只出现一次，续页不改变原卷顺序或书签。
+
 **Standard annotated PDF** remains the portal's browser-rendered snapshot of the current saved paper and marks. Emenda continues serving the authorized sources. No report, provider extension or new renderer is required.
 
 **Complete analysis PDF** is rendered privately by Emenda for the requested published revision. Portal and MCP consumers use the same generation operation. Keep the render boundary inside Emenda and verify available rendering dependencies and font licensing before choosing a library. Preserve searchable report text, embedded CJK fonts, equations, print-safe margins and a heading outline. Repeat table headers across page breaks. Keep headings with content, wrap long corrections and avoid clipped formulas. Provide links or clear page labels between questions and originals.

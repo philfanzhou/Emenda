@@ -95,6 +95,14 @@ public sealed class ExamPdfTests
         var photos = bookmarks.Roots.OfType<DocumentBookmarkNode>().Where(b => b.Title.StartsWith("原卷 ")).ToArray();
         Assert.Equal(pages, photos.Length);
         var first = doc.GetPage(1);
+        Assert.Contains(subject == 5 ? "化学" : "物理", first.Text);
+        Assert.Contains("试卷分析", first.Text);
+        Assert.All(doc.GetPages(), p =>
+        {
+            Assert.Contains("若愚智库", p.Text);
+            Assert.Contains(edition.Label, p.Text);
+            Assert.Contains($"{p.Number} / {doc.NumberOfPages}", p.Text);
+        });
         Assert.Contains(total, first.Text);
         Assert.Contains("整卷评语", first.Text);
         int red = 0;
@@ -103,6 +111,7 @@ public sealed class ExamPdfTests
             var page = doc.GetPage(photos[i].PageNumber);
             Assert.Equal(i % 2 == 1, page.Width > page.Height);
             Assert.Equal(1, page.NumberOfImages);
+            Assert.Contains("原卷与批注", page.Text);
             Assert.Contains($"原卷 {i + 1:D2}", page.Text);
             Assert.Contains(answer.Replace(" ", ""), page.Text.Replace(" ", ""));
             Assert.Contains(page.Letters, l => l.Color?.ToRGBValues() == (1, 0, 0));
@@ -125,7 +134,31 @@ public sealed class ExamPdfTests
         using var doc = PdfDocument.Open(bytes);
         Assert.True(doc.GetPages().Count(p => p.Text.Contains("题号")) > 2);
         Assert.Equal(4500, doc.GetPages().Sum(p => p.Text.Count(c => c == '验')));
-        Assert.All(doc.GetPages().SelectMany(p => p.Letters), c => Assert.InRange(c.Location.X, 36, 560));
+        Assert.All(doc.GetPages(), p => Assert.All(p.Letters, c => Assert.InRange(c.Location.X, 22, p.Width - 22)));
+    }
+
+    [Fact]
+    public async Task LongTitleAndShortCommentsFitWithoutLosingTheExamDateOrOriginal()
+    {
+        var (edition, files) = Paper(1, 2, 4);
+        var source = edition.Sources with { Title = new string('测', 65), Date = new(2026, 12, 18) };
+        var comments = Enumerable.Range(1, 4).Select(i => new { id = $"t{i}", type = "text", batchId = "a",
+            color = "#2378ae", width = .002, fontSize = .01, x = .05, y = i * .1, text = $"短评 {i}" });
+        source.Originals[0] = source.Originals[0] with
+        {
+            Annotations = JsonSerializer.SerializeToElement(new { version = 1, marks = comments })
+        };
+        var body = new string('字', 49) + "。";
+        var document = source.Resolve(body, new("test", "fixture", 4, Guid.NewGuid()));
+        var bytes = await ExamPdf.RenderAsync(edition with { Sources = source, Document = document },
+            (id, _) => Task.FromResult((files[id], "image/png")), _ => Task.CompletedTask, default);
+        using var doc = PdfDocument.Open(bytes);
+        Assert.Equal(2, doc.NumberOfPages);
+        var first = doc.GetPage(1);
+        Assert.Contains("2026 年 12 月 18 日", first.Text.Normalize(System.Text.NormalizationForm.FormKC));
+        Assert.Equal(65, first.Text.Count(c => c == '测'));
+        Assert.True(first.Letters.Single(c => c.Value == "。").Location.X > 30);
+        Assert.Contains("短评 4", doc.GetPage(2).Text);
     }
 
     [Fact]

@@ -10,6 +10,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
 {
     // Match the persisted Portal/Student subject IDs, not a model-provided ordering.
     private static readonly string[] Subjects = ["语文", "数学", "英语", "物理", "化学", "生物", "历史", "地理", "政治"];
+    internal static string SubjectName(int id) => id > 0 && id <= Subjects.Length ? Subjects[id - 1] : "";
 
     public static ResultSummary From(ExtractionJobView job, ExtractionImageResponses images)
     {
@@ -30,7 +31,7 @@ internal sealed record ResultSummary(Guid Id, string Status, int Version, string
                         q.Question.IncludedByRequest))
                     .ToArray();
                 return new ResultGroup(new ResultCounts(group.Key.Subject,
-                    Subjects[group.Key.Subject - 1], group.Key.Grade, group.Count(),
+                    SubjectName(group.Key.Subject), group.Key.Grade, group.Count(),
                     active.Count(q => q.Question.Outcome == "incorrect"), mistakes.Length), mistakes);
             }).ToArray();
         return new(job.Id, job.Status, job.Version, job.ErrorCode, groups);
