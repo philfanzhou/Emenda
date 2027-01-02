@@ -80,6 +80,9 @@ internal static class ArchivePageChecks
         if (!observeOnly)
         {
             var matches = await FindAsync(db, student, owner, exam, ids, reuse ?? [], ct);
+            // A valid stored receipt is sufficient across destinations. Explicit pairs
+            // from older clients must still identify the actual source.
+            if (reuse is not { Length: > 0 }) matches = matches.Where(m => m.Kind != "reuse").ToArray();
             if (matches.Length > 0) throw new DuplicatePagesException(matches);
         }
         var scope = exam ? "exam" : "worksheet:" + owner;

@@ -111,6 +111,20 @@ public class MistakeItemRepository : IMistakeItemRepository
             .GroupBy(m => m.MaterialId!.Value)
             .Select(group => new { Id = group.Key, Count = group.Count() })
             .ToDictionaryAsync(x => x.Id, x => x.Count, ct);
+        if (_dbContext.Database.IsNpgsql() && kind is "exam" or "worksheet")
+        {
+            var links = ids.Distinct().Select(id => System.Text.Json.JsonSerializer.Serialize(
+                new { linkedOrigin = new { kind, id } })).ToArray();
+            var linked = await _dbContext.ActiveMistakes.AsNoTracking()
+                .Where(m => m.StudentId == studentId && m.SourceDetail != null &&
+                    links.Any(link => EF.Functions.JsonContains(m.SourceDetail, link)))
+                .Select(m => m.SourceDetail!).ToListAsync(ct);
+            foreach (var json in linked)
+            {
+                var parent = System.Text.Json.Nodes.JsonNode.Parse(json)!["linkedOrigin"]!["id"]!.GetValue<Guid>();
+                counts[parent] = counts.GetValueOrDefault(parent) + 1;
+            }
+        }
         return ids.Distinct().ToDictionary(id => id, id => counts.GetValueOrDefault(id));
     }
 
@@ -121,7 +135,13 @@ public class MistakeItemRepository : IMistakeItemRepository
 
         if (examId.HasValue) query = query.Where(m => m.SourceExamId == examId);
         if (materialId.HasValue)
-            query = query.Where(m => m.MaterialKind == materialKind && m.MaterialId == materialId);
+        {
+            var link = System.Text.Json.JsonSerializer.Serialize(new { linkedOrigin = new { kind = materialKind, id = materialId } });
+            query = _dbContext.Database.IsNpgsql()
+                ? query.Where(m => m.MaterialKind == materialKind && m.MaterialId == materialId ||
+                    m.SourceDetail != null && EF.Functions.JsonContains(m.SourceDetail, link))
+                : query.Where(m => m.MaterialKind == materialKind && m.MaterialId == materialId);
+        }
         if (subject > 0) query = query.Where(m => m.Subject == subject);
         if (grade > 0) query = query.Where(m => m.Grade == grade);
 
@@ -134,6 +154,16 @@ public class MistakeItemRepository : IMistakeItemRepository
             .Skip((int)offset)
             .Take(size)).ToListAsync();
 
+        if (materialId.HasValue)
+        {
+            foreach (var row in rows.Where(r => r.MaterialId != materialId || r.MaterialKind != materialKind))
+            {
+                var origin = System.Text.Json.Nodes.JsonNode.Parse(row.SourceDetail!)!["linkedOrigin"]!;
+                row.MaterialKind = materialKind;
+                row.MaterialId = materialId;
+                row.MaterialQuestionId = origin["question"]!.GetValue<Guid>();
+            }
+        }
         return (rows.Select(MapToModel).ToList(), totalCount);
     }
 

@@ -170,7 +170,8 @@ public static partial class MistakeMaterializer
                 ["questionId"] = stored["questionId"]?.DeepClone(),
                 ["sourceVersion"] = Field(stored, "sourceVersion").Value?.DeepClone(),
                 ["retainedFiles"] = Field(stored, "retainedFiles").Value?.DeepClone(),
-                ["marking"] = stored["marking"]?.DeepClone()
+                ["marking"] = stored["marking"]?.DeepClone(),
+                ["linkedOrigin"] = stored["linkedOrigin"]?.DeepClone()
             };
             item.SourceDetail = StripNulls(detail)!.ToJsonString();
         }

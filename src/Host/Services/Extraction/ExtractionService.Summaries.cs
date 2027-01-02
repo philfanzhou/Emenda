@@ -26,7 +26,7 @@ public sealed partial class ExtractionService
             CROSS JOIN LATERAL (
                 SELECT count(*)::int AS mistakes
                 FROM mistake_item m
-                WHERE m.source_upload_id = 'extract:' || replace(j.id::text, '-', '')
+                WHERE m.student_id=j.student_id
                   AND m.withdrawn_at IS NULL
                   AND EXISTS (
                       SELECT 1 FROM extraction_question q
