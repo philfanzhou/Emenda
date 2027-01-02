@@ -214,17 +214,17 @@ upgrade, so the first start after upgrading backfills thumbnails without manual 
 |---|---|---|
 | `GET /health/live` | Anonymous | Process liveness |
 | `GET /health/ready` | Anonymous | DB/S3, plus StructaDoc when both analysis upstreams are configured |
-| `GET /contracts/mistake-http-v14.json` | Anonymous | Lifecycle contract |
+| `GET /contracts/mistake-http-v15.json` | Anonymous | Lifecycle contract |
 | `GET /contracts/emenda-extraction-v27.json` | Anonymous | Extraction intake contract |
 | `/api/*` | `X-Emenda-Api-Key` | Trusted backend business requests |
 
 Earlier contracts (`mistake-http-v1`…`v5`, `emenda-intake-v1`) remain available with an
 `X-Emenda-Contract-Status: historical` header and a `Link` to their successor.
 
-Readiness does not prove upload permissions, public signed-image routing or completed
-business processing. [Standalone Verification](StandaloneVerification.md) still exercises
-the removed `/api/intake/uploads` path and must be ported to extraction before it can be
-used again.
+Readiness does not prove upload permissions, image routing or completed business
+processing. [Standalone Verification](StandaloneVerification.md) 已迁移到当前自动提取流程
+（`/api/intake/extractions` 异步提取 + StructaDoc 布局 + AI Tutor 分析契约）；执行整改的机器
+没有 Docker 与 PostgreSQL 15，迁移后的入口尚未重新运行，需在独立环境重新 `prepare`、运行并另记结果。
 
 Schema v29 retires the practice table and practice routes. Roll out Portal clients that only consume mistake analysis and review before upgrading Emenda. Restore the pre-upgrade database and matching service image together for rollback.
 

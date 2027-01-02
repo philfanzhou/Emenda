@@ -8,7 +8,7 @@ Emenda 是供学习平台自托管的错题管理服务。产品行为见 [READM
 
 - .NET 10 SDK
 - PostgreSQL 15（数据库测试）
-- Docker（镜像构建）
+- Docker（镜像构建与独立验收）
 
 <a id="build-and-test"></a>
 
@@ -16,13 +16,37 @@ Emenda 是供学习平台自托管的错题管理服务。产品行为见 [READM
 
 ```bash
 dotnet build src/Emenda.sln -c Release
-dotnet test src/Tests/Emenda.Domain.Tests/Emenda.Domain.Tests.csproj -c Release
-dotnet test src/Tests/Emenda.Service.Tests/Emenda.Service.Tests.csproj -c Release --filter "FullyQualifiedName!~PostgresTests"
 ```
 
-提取与数据库结构测试（含 `RetiredSourceSchemaPostgresTests`）要求 `MISTAKE_MIGRATION_TEST_CONNECTION` 指向任务专用的 PostgreSQL 管理连接，禁止连接业务库。其他 PostgreSQL 测试由各自的 `MISTAKE_*_TEST_CONNECTION` 控制。排除或跳过这些用例时，不能宣称数据库测试全部通过。Host 工厂通过进程环境变量传递配置，因此服务测试程序集串行执行。
+测试计划由已构建程序集的真实发现生成，CI 与本地使用同一入口：
 
-真实 Host、PostgreSQL 和 S3 联合验收见[独立验证指南](docs/development/StandaloneVerification.md)。该流程仍引用已移除的 `/api/intake/uploads`，需先适配提取流程。验收脚本不会编译或发布服务，执行验收前须先构建。
+```bash
+python3 script/verification/test_plan.py plan \
+  --repo-root . --configuration Release \
+  --output /tmp/emenda-test-plan.json
+
+python3 script/verification/test_plan.py run-suite \
+  --plan /tmp/emenda-test-plan.json --suite domain \
+  --results-dir /tmp/emenda-test-results --repo-root .
+
+python3 script/verification/test_plan.py run-suite \
+  --plan /tmp/emenda-test-plan.json --suite service-fresh-process \
+  --results-dir /tmp/emenda-test-results --repo-root .
+
+python3 script/verification/test_plan.py run-suite \
+  --plan /tmp/emenda-test-plan.json --suite service-portable \
+  --results-dir /tmp/emenda-test-results --repo-root .
+```
+
+`run-suite` 只运行生成的过滤器并用 `dotnet vstest` 比较 TRX 与计划预期集合；不再依赖手工维护的 `FullyQualifiedName` 白名单。测试分类判据、分片和完整性校验见[测试验证说明](docs/development/TestVerification.md)。验证器自身的反例测试：
+
+```bash
+python3 -m unittest discover -s script/verification -p "test_test_plan.py" -v
+```
+
+PostgreSQL 套件（`postgres-1` … `postgres-4`、`postgres-backup`）需要任务专用的 PostgreSQL 15 管理连接，禁止连接业务库。运行前必须提供 `MISTAKE_MIGRATION_TEST_CONNECTION`、`MISTAKE_READONLY_TEST_CONNECTION`、`MISTAKE_LEGACY_GUARD_TEST_CONNECTION`、`MISTAKE_BACKUP_TEST_CONNECTION`，以及与 PostgreSQL 服务器主版本匹配的 `pg_dump`/`pg_restore` 容器 id（`MISTAKE_BACKUP_TEST_PG_CONTAINER`，由运行器通过 `docker exec` 使用）。缺少所需变量时 `run-suite` 会以非零状态明确阻塞。排除或跳过这些用例时，不能宣称数据库测试全部通过。Host 工厂通过进程环境变量传递配置，因此服务测试程序集串行执行。
+
+真实 Host、PostgreSQL 和 S3 联合验收见[独立验证指南](docs/development/StandaloneVerification.md)。该入口已迁移到当前自动提取流程，不会编译或发布服务，执行验收前须先构建。本机没有 Docker/PostgreSQL 时该验收记为未执行。
 
 ## 文档影响与验证
 

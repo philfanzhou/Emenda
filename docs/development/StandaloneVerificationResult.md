@@ -1,5 +1,7 @@
 # 独立服务本地验收记录
 
+> 历史记录说明（2027-01-02 整改时补注）：本页记录的是 2026-11-11 针对旧同步上传入口（`/api/intake/uploads`，现已移除）和旧版 `standalone.py` 的本地验收，不代表当前自动提取流程。`standalone.py` 已迁移到 `/api/intake/extractions` 异步提取、StructaDoc 布局与 AI Tutor 分析契约，但执行整改的机器没有 Docker/PostgreSQL 15，迁移后的入口尚未重新运行。需要在新环境重新 `prepare` 并运行后另记结果；在此之前不得把下面的历史结果当作当前入口的通过记录。
+
 ## 范围与身份
 
 - 目标：独立 Emenda 服务供新的可信后端调用方使用；专用数据库与私有 S3，不接管 Ruoyu.Study。
