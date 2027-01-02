@@ -41,6 +41,6 @@ Ruoyu.Study 修复提交 `d525cb1dd07f9a57ea214f682e3464d95c34bd03` 已正常非
 
 主线程独立 PostgreSQL 回读：任务仍为 `Succeeded` / v3，33 个唯一题目绑定；新增题和既有兄弟题的 question/item ID 与先前验收一致，审核状态仍为 2。此次查看未推进版本或修改审核。
 
-机器证据：[history-d525cb1d-readback.json](acceptance-2026-11-22/history-d525cb1d-readback.json)。实际截图：[历史 v2 与原图](/Users/haifeng/.t3/userdata/browser-artifacts/browser-screenshot-192-168-31-5-mwru0xmj-a5b38f31.png)。
+[同次验收的回读记录](acceptance-2026-11-22/history-d525cb1d-readback.json)包含学生端与教师端历史版本的 `userV2`、`teacherV2`，以及原图加载结果 `userOriginal.originalLoaded`。其中 `screenshot` 仅记录当时验收机上的路径，截图未随仓库归档，无法据此复核画面。
 
 原“历史版本查看不可用”问题现已按用户选定的变更记录口径解决。未恢复已退役几何，也未改变历史数据保留规则。生产未操作。
