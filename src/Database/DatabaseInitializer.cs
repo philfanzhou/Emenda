@@ -81,6 +81,7 @@ public static partial class DatabaseInitializer
         ImageOrientation.MigrationId,
         ArchiveReadiness.MigrationId,
         MistakeAnalysisFields.MigrationId,
+        ExamUploadTime.MigrationId,
     ];
 
     private static int TargetVersion => MigrationChain.Length;
@@ -542,6 +543,7 @@ public static partial class DatabaseInitializer
         if (version >= 59) expectedColumns.UnionWith(["worksheet_page|pending_image|uuid|Y", "worksheet_page|upload_digest|text|Y",
             "student_exam|review_pending|timestamp with time zone|Y", "student_worksheet|review_pending|timestamp with time zone|Y"]);
         if (version >= 60) expectedColumns.UnionWith(MistakeAnalysisFields.Columns);
+        if (version >= 61) expectedColumns.UnionWith(ExamUploadTime.Columns);
         if (version >= 57) expectedColumns.UnionWith(ImageIdentity.Columns);
         if (version >= 38) expectedColumns.UnionWith(ImageLayoutMigration.Columns);
         if (version >= 36) expectedColumns.UnionWith(WorksheetArchive.Columns);
@@ -605,6 +607,7 @@ public static partial class DatabaseInitializer
         if (schema.Extractions) expectedDefaults.UnionWith(ExtractionSchema.Defaults);
         if (ConversationRemovalSchema.Present(version)) expectedDefaults.Add("mistake_item|conversation_active|false");
         if (version >= 44) expectedDefaults.Add("student_exam|score_token|gen_random_uuid()");
+        if (version >= 61) expectedDefaults.Add("student_exam|created_at|clock_timestamp()");
         if (version >= 58) expectedDefaults.Add("image|retry_count|0");
         if (version >= 57) expectedDefaults.UnionWith(["image_file|variant|'full'::text", "image|revision|1"]);
         mismatch = Compare("column default", expectedDefaults, defaults);
@@ -683,6 +686,7 @@ public static partial class DatabaseInitializer
         if (version >= 40) expectedIndexes.Add("mistake_item_source_exam_idx|mistake_item|student_id,source_exam_id|N");
         if (version >= 58) expectedIndexes.UnionWith(["image_orientation_due|image|orientation_status,next_retry_at|N","image_orientation_retired|image_file|retired_at|N"]);
         if (version >= 59) expectedIndexes.Add("worksheet_pending|worksheet_page|pending_image|N");
+        if (version >= 61) expectedIndexes.UnionWith(ExamUploadTime.Indexes);
         if (version >= 57) expectedIndexes.UnionWith(ImageIdentity.Indexes);
         if (version >= 38) expectedIndexes.UnionWith(["image_location_pkey|image_location|handle|U", "image_location_due|image_location|next_attempt|N", "image_location_source|image_location|source|N", "image_location_target|image_location|target|N"]);
         if (version >= 36) expectedIndexes.UnionWith(["worksheet_page_pkey|worksheet_page|student_id,id|U", "student_exam_pkey|student_exam|student_id,id|U", "student_exam_date_idx|student_exam|student_id,exam_date,id|N"]);
