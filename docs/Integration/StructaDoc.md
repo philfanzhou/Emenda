@@ -1,6 +1,6 @@
 # StructaDoc 版面检测集成
 
-Mistake 通过专用非归档端点 `POST /api/v1/layout/detect` 调用外部仓库 [StructaDoc](https://github.com/philfanzhou/StructaDoc)（v0.1.13，`6ec800ca729307fd3ac1ccfa8776e6877aef3140`）做学习照片的版面检测，为自动拆题保留区域提案（[ADR-0023](../../../../../docs/adr/0023-mistake-structadoc-layout-detection.md)）。一次调用即一次同步 HTTP 交换：无提交、无轮询、无可再取回的任务资源；StructaDoc 对该路由不归档任何内容。区域是版面提案，不是题目，也不是学生答错的证据。本文是消费侧契约权威；上游行为以其仓库文档为准。
+Mistake 通过专用非归档端点 `POST /api/v1/layout/detect` 调用外部仓库 [StructaDoc](https://github.com/philfanzhou/StructaDoc)（v0.1.13，`6ec800ca729307fd3ac1ccfa8776e6877aef3140`）做学习照片的版面检测，为自动拆题保留区域提案（[ADR-0023](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/docs/adr/0023-mistake-structadoc-layout-detection.md)）。一次调用即一次同步 HTTP 交换：无提交、无轮询、无可再取回的任务资源；StructaDoc 对该路由不归档任何内容。区域是版面提案，不是题目，也不是学生答错的证据。本文是消费侧契约权威；上游行为以其仓库文档为准。
 
 ## 配置
 

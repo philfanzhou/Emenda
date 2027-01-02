@@ -66,7 +66,7 @@ hash 是发布身份，不是业务权限。回滚规格发布不改变原 schem
 各 operation 的参数、请求与 response schema 以及 `x-ruoyu.authorization/semantics` 一起构成合同。请求 schema 描述实际 binding 能接受的字段、nullable/default；业务合法性由相应条件描述，非法值可能得到 400、409 或现有业务失败，不能把 schema 合法当作业务已完成。
 
 - 普通 envelope 的外层 `success=true` 只表示成功适配，内层 `success=false` 仍是业务失败，例如缺失项 DELETE 或 legacy complete-review。
-- 受管 review/handoff 的 202 具有外层 true、内层 false，表示可恢复的 pending；只有 durable Completed 的 200/内层 true 才成功。SourceRetained、targetReady、handoffCompleted 是不同事实。
+- 旧版受管 review/handoff 的 202 具有外层 true、内层 false，表示可恢复的 pending；只有 durable Completed 的 200/内层 true 才成功。SourceRetained、targetReady、handoffCompleted 是不同事实。
 - intake GET/targets/handoff 三个入口在 compatibility/strict/resource 各模式均要求已认证 Admin subject，无匿名兼容窗口；历史 v1 的条件匿名权限不得套用到它们或当前 Rejected 分支。
 - intake GET/targets 使用 raw summary，包含 nullable 安全 receipt 状态，不能按 envelope 解析或公开 canonical payload。
 - 版面检测受管 start/status（`POST`/`GET /api/mistakes/intakes/{sourceId}/{revision}/layout`，IKQA2P additive 登记）沿用 intake 家族授权：始终要求已认证 Admin subject，无匿名兼容窗口。start 携带 UUID `requestKey`：同 caller/action/source 同键重放同一作业与其捕获的非秘密配置，冲突输入 409 `request_payload_conflict`，新键产生下一个独立 retained result revision；排队作业立即返回（接受推理是 durable worker 的工作，不是该次 HTTP 交换）；无 eligible mistake 图像 400 `no_layout_images`、未受管来源 404 `source_not_managed`、能力关闭拒绝新工作 503 `layout_disabled` 而同键精确重放保持可用。status 返回 raw durable 视图（每图状态与有界 attempts、接受结果的 validated regions 与捕获配置）；任何响应不含凭据、凭据值或签名 URL，能力关闭时读取与既有结果保持可用。
@@ -75,7 +75,7 @@ hash 是发布身份，不是业务权限。回滚规格发布不改变原 schem
 - 应用 message 错误与 intake `errorKind/conflictingItemIds` 不统一；framework binding 400、constraint 404、method 405 与 default server/transport 错误可能是 empty、ProblemDetails 或非 JSON。客户端不可据状态码或 DTO 初值猜测成功。
 - presigned URL 是短期 bearer 能力，不记录活 URL；实际 auth、Ordinal 前缀、full-only、size/expiry 与存在性语义按该 operation 的条件执行。
 
-共享 MistakeHttpClient 的 14 个方法按固定版本校验实际 response，并共用 [Portal 安全失败/取消边界](../../../../ruoyu.common/docs/bff-shared/MistakeBff.HttpClients.md)。合法 200/Review 202、空列表、详情实际 404、Delete/legacy complete-review 内层 false 和 managed pending 形状保留。合法应用 400/409 映射到相同 Portal 状态码与固定安全提示；其他认证拒绝、未知状态、ProblemDetails、空/非 JSON 或 schema/type/enum/矛盾 pending、传输未知和非调用方 timeout 映射安全 502。provider 401 不等于 Portal 登录 401，不 retry/fallback，也不把失败包装成成功空列表。
+门户客户端按[当前 HTTP 合同](./mistake-http-v15.json)校验响应，具体转换见[门户失败与取消边界](https://gitee.com/philfanzhou/Ruoyu.Study/blob/master/src/ruoyu.common/docs/bff-shared/MistakeBff.HttpClients.md#失败与取消边界)。合法业务错误 400、409 保留状态码并使用固定提示。上游身份拒绝、响应格式错误及非调用方超时按安全的 502 处理，不能解释为门户登录失效或成功返回空列表。旧版审核接口的 202 语义仅适用于相应的历史合同，见[已退役路由](#legacy-review-and-process-log-routes-retired-mistake-http-v12)。
 
 异常/InnerException、响应与日志不得保留远端 body/message、原异常、URI、token/Cookie 或 signed URL。调用方 CancellationToken / RequestAborted 在预取消、发送与读取阶段透传，停止后续 I/O；未知响应不证明未提交，取消不承诺回滚。真实 wire 对不安全方法验证最多一次发送；DELETE 保持零字节 payload 并避免 bodyless 请求的底层 EOF 重发。所有实际 Portal Mistake action 消费同一分类；聚合页取数失败立即终止完整成功页，后续 Student 写入受前置 Mistake 成功约束。
 
