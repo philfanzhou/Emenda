@@ -59,3 +59,18 @@ Legacy receipts without an orientation field still require valid published dimen
 Deploy the owner before updating consumers. Before rollback, stop intake and drain pending
 pages. Retain the verified database and object backup together. A schema 58 binary cannot
 read schema 59. Do not downgrade with pending pages.
+
+## Terminal image failures
+
+A failed receipt returns HTTP 422 invalid_image. On an archive save the response
+includes one-based positions. Retry and in-flight states still allow immediate
+submission and hold analysis. Exam and worksheet detail and list records include
+imagesPending and an ordered failedPages array. A zero UUID marks a page without
+a terminal error. For a failed page, upload one new image and PUT the existing
+archive with replaceFailed set to the failed receipt UUID and pages containing
+only the new receipt. The owner checks the archive, caller, old receipt, duplicate
+rules and any exam annotation before moving the page claim. Other pages, scores,
+archive time and ID stay unchanged. A stale request gets 409. Refresh the record
+before another attempt. No extraction can start with an unpublished page.
+The collector releases failed receipts older than one hour after all archive
+references are gone. No schema or credential change is required.

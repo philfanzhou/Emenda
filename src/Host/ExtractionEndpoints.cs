@@ -85,6 +85,10 @@ public static partial class ExtractionEndpoints
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             context.HttpContext.Response.Headers.XContentTypeOptions = "nosniff";
             try { return await next(context); }
+            catch (InvalidPagesException error)
+            {
+                return Results.Json(new { success = false, errorCode = "invalid_image", error.Positions }, statusCode: 422);
+            }
             catch (DuplicatePagesException error)
             {
                 return Results.Json(new { success = false, errorCode = "DUPLICATE_PAGES", matches = error.Matches }, statusCode: 409);
