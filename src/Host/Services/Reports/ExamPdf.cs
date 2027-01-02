@@ -8,6 +8,7 @@ using Emenda.Service.Intake;
 using ImageMagick;
 using SkiaSharp;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
 using UglyToad.PdfPig.Outline;
 using UglyToad.PdfPig.Outline.Destinations;
 using UglyToad.PdfPig.Writer;
@@ -27,13 +28,17 @@ internal sealed class ExamPdf : IDisposable
 {
     internal delegate Task<(byte[] Bytes, string ContentType)> ReadOriginal(Guid id, CancellationToken ct);
     private const int MaxBytes = 128 * 1024 * 1024;
-    private const float Margin = 38;
-    private static readonly SKColor Ink = new(30, 46, 65), Teal = new(3, 104, 108), Muted = new(72, 94, 114);
+    private const float Mm = 72 / 25.4f, Margin = 8 * Mm, Top = 28 * Mm;
+    private static readonly SKColor Ink = new(23, 41, 45), Teal = new(21, 88, 81), Muted = new(65, 91, 89);
+    private static readonly SKColor Hairline = new(187, 202, 200);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly List<BookmarkNode> outline = [];
+    private readonly List<float> pageWidths = [];
     private readonly SKTypeface face = SKTypeface.FromFamilyName(OperatingSystem.IsWindows() ? "Noto Sans SC" : "Noto Sans CJK SC");
     private readonly SKPaint paint = new() { IsAntialias = true };
     private readonly SKFont font;
+    private readonly SKTypeface serif = SKTypeface.FromFamilyName(OperatingSystem.IsWindows() ? "Noto Serif SC" : "Noto Serif CJK SC", SKFontStyle.Bold);
+    private readonly SKFont heading;
     private readonly SKTypeface symbols = SKTypeface.FromFamilyName(OperatingSystem.IsWindows() ? "Cambria Math" : "DejaVu Sans");
     private readonly SKFont math;
     private readonly PrintEdition edition;
@@ -44,14 +49,16 @@ internal sealed class ExamPdf : IDisposable
     private int number;
     private float width, height, y;
     private float Right => width - Margin;
-    private float Bottom => height - 48;
-    private string section = "试卷分析";
+    private float Bottom => height - 13 * Mm;
+    private string? section;
+    private bool fullTitleInBody;
 
     private ExamPdf(PrintEdition edition, CancellationToken ct)
     {
         this.edition = edition;
         this.ct = ct;
         font = new SKFont(face, 11) { Subpixel = true, LinearMetrics = true };
+        heading = new SKFont(serif, 18) { Subpixel = true, LinearMetrics = true };
         math = new SKFont(symbols, 11) { Subpixel = true, LinearMetrics = true };
         pdf = SKDocument.CreatePdf(buffer) ?? throw new ExtractionException("renderer_unavailable", 503);
     }
@@ -97,10 +104,15 @@ internal sealed class ExamPdf : IDisposable
         using var rendered = PdfDocument.Open(buffer);
         if (rendered.NumberOfPages != number) throw new ExtractionException("incomplete_pdf", 503);
         using var builder = new PdfDocumentBuilder { Bookmarks = new Bookmarks(outline) };
+        var pagination = builder.AddStandard14Font(Standard14Font.Helvetica);
         for (int p = 1; p <= number; p++)
         {
             ct.ThrowIfCancellationRequested();
-            builder.AddPage(rendered, p);
+            var page = builder.AddPage(rendered, p);
+            var count = $"{p} / {number}";
+            var length = page.MeasureText(count, 8.5, new(0, 0), pagination).Last().EndBaseLine.X;
+            page.SetTextAndFillColor(65, 91, 89);
+            page.AddText(count, 8.5, new(pageWidths[p - 1] - Margin - length, 19), pagination);
         }
         var result = builder.Build();
         if (result.Length > MaxBytes) throw new ExtractionException("pdf_too_large", 422);
@@ -117,15 +129,58 @@ internal sealed class ExamPdf : IDisposable
         if (number >= 400 || buffer.Length > MaxBytes) throw new ExtractionException("pdf_too_large", 422);
         if (number++ > 0) pdf.EndPage();
         (width, height) = wide ? (841.89f, 595.28f) : (595.28f, 841.89f);
+        pageWidths.Add(width);
         canvas = pdf.BeginPage(width, height);
         canvas.Clear(SKColors.White);
-        Rect(Margin, 24, 4, 11, Teal);
-        Text(edition.Label, Margin + 11, 33, 9, Teal);
-        Text(section, Right, 33, 9, Muted, SKTextAlign.Right);
-        Rect(Margin, height - 37, Right - Margin, .55f, new(204, 219, 223));
-        Text("试卷分析    /    原卷序号对应上传顺序", Margin, height - 21, 8, Muted);
-        Text($"PDF    {number:D2}", Right, height - 21, 9, Teal, SKTextAlign.Right);
-        y = 52;
+        Brand();
+        var subject = ResultSummary.SubjectName(edition.Sources.Subject);
+        var kind = section == null ? "试卷分析" : "原卷与批注";
+        Text(subject.Length == 0 ? kind : $"{subject}　·　{kind}", Right, 29, 9.5f, Muted, SKTextAlign.Right);
+        Rect(Margin, 14 * Mm, Right - Margin, .7f, new(64, 115, 108));
+        var meta = section ?? edition.Sources.Date?.ToString("yyyy 年 MM 月 dd 日", CultureInfo.InvariantCulture) ?? "";
+        Text(meta, Right, 63, 9.5f, Muted, SKTextAlign.Right);
+        var space = Right - Margin - font.MeasureText(meta) - 12;
+        var title = edition.Sources.Title?.ReplaceLineEndings(" ").Replace('\t', ' ').Trim();
+        if (string.IsNullOrEmpty(title)) title = "未命名试卷";
+        heading.Size = 18;
+        if (!heading.ContainsGlyphs(title) || heading.MeasureText(title) * 11 / 18 > space)
+        {
+            fullTitleInBody = true;
+            title = kind;
+        }
+        heading.Size = Math.Min(18, 18 * space / heading.MeasureText(title));
+        Display(title, Margin, 60 + heading.Size * .36f, Ink);
+        Rect(Margin, height - 11.6f * Mm, Right - Margin, .45f, Hairline);
+        Text(edition.Label, Margin, height - 19, 8.5f, Muted);
+        y = Top;
+    }
+
+    private void Display(string text, float x, float baseline, SKColor color)
+    {
+        paint.Color = color;
+        if (heading.ContainsGlyphs(text)) Draw(text, x, baseline, heading);
+        else Text(text, x, baseline, heading.Size, color);
+    }
+
+    private void Brand()
+    {
+        using var book = SKPath.ParseSvgPathData("M1 4Q9 3 16 9Q23 3 31 4V22Q23 21 16 26Q9 21 1 22Z");
+        using var lines = SKPath.ParseSvgPathData("M16 10V26M5 10L12 12M5 15L12 17M20 12L27 10M20 17L27 15");
+        canvas.Save();
+        canvas.Translate(Margin, 6.3f * Mm);
+        canvas.Scale(.2f * Mm);
+        paint.Color = new(23, 90, 87);
+        canvas.DrawPath(book, paint);
+        paint.Style = SKPaintStyle.Stroke;
+        paint.StrokeWidth = 1.6f;
+        paint.Color = SKColors.White;
+        canvas.DrawPath(lines, paint);
+        paint.Style = SKPaintStyle.Fill;
+        canvas.Restore();
+        heading.Size = 11.5f;
+        const string brand = "若愚智库";
+        for (int i = 0; i < brand.Length; i++)
+            Display(brand[i].ToString(), Margin + 8.4f * Mm + i * 12.75f, 30, Teal);
     }
 
     private void Rect(float x, float top, float w, float h, SKColor color)
@@ -198,13 +253,31 @@ internal sealed class ExamPdf : IDisposable
         {
             var s = rune.Value == 9 ? "    " : rune.ToString();
             font.Size = math.Size = size;
-            float advance = SelectFont(s).MeasureText(s);
-            if (rune.Value == 10 || (used + advance > space - 1 && line.Length != 0))
+            if (rune.Value == 10)
             {
                 yield return line.ToString();
                 line.Clear();
                 used = 0;
-                if (rune.Value == 10) continue;
+                continue;
+            }
+            float advance = SelectFont(s).MeasureText(s);
+            if (used + advance > space - 1 && line.Length != 0)
+            {
+                // Keep closing punctuation with the preceding character, including surrogate pairs.
+                var carry = "";
+                if ("，。！？：；、）》】”’".Contains(s, StringComparison.Ordinal))
+                {
+                    var last = line.Length - (char.IsLowSurrogate(line[^1]) ? 2 : 1);
+                    if (last > 0 && space >= 2 * size + 1)
+                    {
+                        carry = line.ToString(last, line.Length - last);
+                        line.Length = last;
+                    }
+                }
+                yield return line.ToString();
+                line.Clear().Append(carry);
+                font.Size = math.Size = size;
+                used = carry.Length == 0 ? 0 : SelectFont(carry).MeasureText(carry);
             }
             used += advance;
             line.Append(s);
@@ -218,13 +291,16 @@ internal sealed class ExamPdf : IDisposable
         if (y + space > Bottom) Page();
     }
 
-    private void Paragraph(string text, float size = 11, SKColor? color = null, float indent = 0, float after = 7)
+    private void Paragraph(string text, float size = 11, SKColor? color = null, float indent = 0, float after = 7, bool title = false)
     {
         float step = size * 1.65f;
         foreach (var line in Wrap(text, size, Right - Margin - indent))
         {
             Ensure(step);
-            Text(line, Margin + indent, y + size, size, color ?? Ink);
+            heading.Size = size;
+            if (title && heading.MeasureText(line) <= Right - Margin - indent)
+                Display(line, Margin + indent, y + size, color ?? Ink);
+            else Text(line, Margin + indent, y + size, size, color ?? Ink);
             y += step;
         }
         y += after;
@@ -237,15 +313,19 @@ internal sealed class ExamPdf : IDisposable
         Page();
         Bookmark("试卷分析");
         var s = edition.Sources;
-        Paragraph(string.IsNullOrWhiteSpace(s.Title) ? "试卷分析" : s.Title, 21, Ink);
+        if (fullTitleInBody) Paragraph(s.Title!, 14, Ink);
         var score = s.Score;
         var total = Score(score.Earned, score.Maximum);
         var split = score.A != null || score.B != null || score.MaxA != null || score.MaxB != null
             ? $"     A  {Score(score.A, score.MaxA)}     B  {Score(score.B, score.MaxB)}" : "";
         Ensure(50);
-        Rect(Margin, y, Right - Margin, 36, new(230, 244, 242));
-        y += 8;
-        Paragraph($"成绩   {total}{split}       原卷  {s.Originals.Length} 页     已确认错题  {s.Corrections.Length} 道", 11, Teal, 9, 20);
+        Rect(Margin, y, Right - Margin, 40, new(239, 246, 244));
+        Rect(Margin, y, 2, 40, Teal);
+        heading.Size = 17;
+        Display(total, Margin + 12, y + 26, Teal);
+        Text(split.Trim(), Margin + 24 + heading.MeasureText(total), y + 24, 10, Muted);
+        Text($"原卷  {s.Originals.Length} 页     已确认错题  {s.Corrections.Length} 道", Right - 12, y + 24, 10, Muted, SKTextAlign.Right);
+        y += 51;
         foreach (var block in edition.Document.Blocks) Block(block);
     }
 
@@ -275,7 +355,7 @@ internal sealed class ExamPdf : IDisposable
                 Ensure(Math.Min(680, Wrap(heading, size, Right - Margin).Count() * size * 1.65f + 62));
                 Bookmark(heading);
                 y += 5;
-                Paragraph(heading, size, Teal);
+                Paragraph(heading, size, Teal, title: true);
                 break;
             case "rule":
                 Ensure(10);
@@ -283,7 +363,7 @@ internal sealed class ExamPdf : IDisposable
                 y += 10;
                 break;
             case "page-break":
-                if (y > 52) y = Bottom;
+                if (y > Top) y = Bottom;
                 break;
             case "callout":
                 var label = node.Target switch { "answer" => "参考答案", "suggestion" => "提分建议",
@@ -356,10 +436,11 @@ internal sealed class ExamPdf : IDisposable
         void Row(string[][] lines, int start, int take, bool head)
         {
             var h = take * 16 + 10;
-            Rect(Margin, y, Right - Margin, h, head ? Teal : new(243, 247, 249));
+            if (head) Rect(Margin, y, Right - Margin, h, new(239, 246, 244));
+            Rect(Margin, y + h, Right - Margin, .45f, Hairline);
             for (int col = 0; col < lines.Length; col++)
                 for (int i = start; i < Math.Min(start + take, lines[col].Length); i++)
-                    Text(lines[col][i], Margin + col * cell + 6, y + 15 + 16 * (i - start), 10, head ? SKColors.White : Ink);
+                    Text(lines[col][i], Margin + col * cell + 6, y + 15 + 16 * (i - start), 10, head ? Teal : Ink);
             y += h + 1;
         }
         Ensure(title * 16 + 40);
@@ -393,7 +474,13 @@ internal sealed class ExamPdf : IDisposable
         section = $"原卷 {page.Position:D2}   /   {edition.Sources.Originals.Length:D2}";
         Page(page.Width > page.Height);
         Bookmark($"原卷 {page.Position:D2}");
-        float scale = Math.Min((Right - Margin) / page.Width, (Bottom - y - 64) / page.Height);
+        var marks = page.Annotations?.GetProperty("marks").EnumerateArray().ToArray() ?? [];
+        var notes = marks.Where(m => m.GetProperty("type").ValueEquals("text"))
+            .Select(m => m.GetProperty("text").GetString()!).ToArray();
+        // Reserve up to four short lines. Longer summaries flow onto a labeled continuation.
+        int lines = notes.SelectMany(note => Wrap(note, 10, Right - Margin)).Take(4).Count();
+        float summary = 29 + lines * 18.5f;
+        float scale = Math.Min((Right - Margin) / page.Width, (Bottom - y - summary) / page.Height);
         float w = page.Width * scale, h = page.Height * scale;
         canvas.Save();
         canvas.Translate((width - w) / 2, y);
@@ -406,11 +493,9 @@ internal sealed class ExamPdf : IDisposable
         }
         canvas.Restore();
         y += h + 10;
-        var marks = page.Annotations?.GetProperty("marks").EnumerateArray().ToArray() ?? [];
         section = $"原卷 {page.Position:D2}   /   批注续页";
         Paragraph($"原卷 {page.Position:D2}    ·    批注 {marks.Length} 处", 10, Teal, after: 1);
-        foreach (var mark in marks.Where(m => m.GetProperty("type").ValueEquals("text")))
-            Paragraph(mark.GetProperty("text").GetString()!, 10, Ink, after: 2);
+        foreach (var note in notes) Paragraph(note, 10, Ink, after: 2);
     }
 
     public void Dispose()
@@ -418,6 +503,8 @@ internal sealed class ExamPdf : IDisposable
         pdf.Dispose();
         buffer.Dispose();
         font.Dispose();
+        heading.Dispose();
+        serif.Dispose();
         math.Dispose();
         symbols.Dispose();
         paint.Dispose();
