@@ -31,8 +31,6 @@ public sealed partial class ExtractionService
         request = NormalizeAdjustment(questionId, request);
         var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "adjust", questionId, request });
-        request = request with { ExpectedVersion = await PrepareRevisionPagesAsync(id, request.ExpectedVersion,
-            new(access, request.RequestKey, hash, executing, questionId, request.ItemId), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
         await using (var jobLock = await SerializeJobAsync(id, ct))

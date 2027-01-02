@@ -10,7 +10,7 @@ namespace Emenda.Host.Services.Extraction;
 public sealed partial class ExtractionService
 {
     private static ExtractionSupplementView SupplementView(ExtractionSupplementEntity row) =>
-        // The public receipt describes acceptance. Orientation is a separate internal queue step.
+        // Keep the original acceptance response for receipts from older writers.
         new(row.Id, row.QuestionId, row.ItemId, row.Status == "Queued" ? "Completed" : row.Status, row.Note, row.AcceptedVersion ?? row.ExpectedVersion,
             Payload.Read<List<ExtractionSource>>(row.SourcesJson));
 
@@ -87,13 +87,18 @@ public sealed partial class ExtractionService
         if (orientation != null)
         {
             await using var lookup = Open();
-            var parentJob = await FindAsync(lookup,access,id,ct);
-            if (!Sources(parentJob).Any(s => StudentOriginalReference.From(s.Path) is not null))
+            var parentJob = await FindAsync(lookup, access, id, ct);
+            var published = Sources(parentJob);
+            if (!published.Any(s => StudentOriginalReference.From(s.Path) is not null))
+            {
                 foreach (var image in request.Images)
                 {
                     var key = Payload.HashBytes(image.Content);
-                    prepared[key] = await orientation.PrepareAsync($"supplement:{id}",image,ct,d => turns[key] = d);
+                    if (prepared.ContainsKey(key) || published.Any(s => MatchesInput(s, key, image.ContentType)))
+                        continue;
+                    prepared[key] = await orientation.PrepareAsync($"supplement:{id}", image, ct, d => turns[key] = d);
                 }
+            }
         }
         await using var jobLock = await SerializeJobAsync(id, ct);
         ExtractionSupplementEntity staged;
@@ -169,8 +174,9 @@ public sealed partial class ExtractionService
         Target(snapshotNow, questionId, request.ItemId);
         var accepted = await publish.ExtractionSupplements.SingleAsync(r => r.Id == staged.Id, ct);
         var added = Sources(current, accepted.SourcesJson);
-        var priorIds = Sources(current).Select(s => s.Id).ToHashSet();
-        accepted.Status = added.Any(s => !priorIds.Contains(s.Id)) ? "Queued" : "Completed";
+        // New pages have already gone through their owner's upload pipeline.
+        RequirePublishedSources(added);
+        accepted.Status = "Completed";
         accepted.AcceptedVersion = current.Version + 1;
         pending.Status = "Fulfilled";
         current.SourcesJson = Payload.Serialize(Sources(current).Concat(added).DistinctBy(s => s.Id).ToList());

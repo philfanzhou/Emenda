@@ -6,7 +6,7 @@ optional admin console uses standard OIDC with SignaCore or another configured i
 runs in the default `Production` ASP.NET Core environment and imports the legacy caller registry once from
 `/app/data/emenda-callers.json`.
 
-The runtime image includes the Tesseract CLI and its `osd` language data for worksheet orientation. For a non-container installation, install both on the host and make `tesseract` available on the service process's PATH. PostgreSQL advisory locks limit simultaneous page checks and rotations to two across Emenda processes using the same database. See [Automatic extraction](../modules/AutomaticExtraction.md) for the fallback and image format rules.
+New images use the [owner-published orientation pipeline](../operations/image-orientation.md). The extraction runtime needs no Tesseract or OSD installation. Keep font packages for printing.
 
 ## Configuration
 
@@ -52,12 +52,12 @@ Remove obsolete keys from the environment and appsettings before deploying. Revi
 |---|---|
 | `Emenda:Extraction:Enabled` and `Mistake:Layout:Enabled` | Set both base URLs and both API keys together. For a deployment without analysis, remove all four values and the optional layout budget. Queries and storage cleanup remain available. |
 | `Emenda:SharedOriginals:Issuer`, `Audience` and `Subject` | Align Student's `Student:Integration:Mistake` trust settings with the [fixed token claims](#optional-student-managed-originals) before upgrading. |
-| `Emenda:Extraction:CleanupLegacyObjects` | Cleanup skips rows marked `legacy=true`. Explicit job deletion, revisions and orientation repairs can still retire specific objects after reference checks. |
+| `Emenda:Extraction:CleanupLegacyObjects` | Cleanup skips rows marked `legacy=true`. Explicit job deletion and revisions can still retire specific objects after reference checks. |
 | `Emenda:SharedOriginals:Enabled` | Only explicitly listed students enroll. Remove the list to stop new enrollment, retaining credentials for existing jobs. |
 | `Emenda:Security:AllowAnonymous` | Use a caller key even in local development. Health, root and contract endpoints remain public. |
 | `Emenda:Admin:Oidc:Provider` | Remove `EMENDA_ADMIN_OIDC_PROVIDER` from launch environments. Emenda ignores the former `Standard` and `SignaCore` values. Deployments that relied on `Standard` to enforce HTTPS should verify both `Authority` and `RedirectUri` use `https://`. Existing LAN HTTP URLs can stay unchanged. See [admin console configuration](AdminConsole.md). |
 | `Emenda:Admin:Oidc:PostLogoutRedirectUri` | Register `/admin/auth/oidc/logout/return` on the same origin as the login callback with the identity provider. Emenda derives the URL. |
-| `Emenda:Extraction:AutoOrientPages` | Automatic orientation checks run for extractions, supplements and revisions. Check Tesseract availability and image retention before upgrading from an explicit opt-out. |
+| `Emenda:Extraction:AutoOrientPages` | Retired. Configure the upload pipeline under `Orientation`. Reanalysis and question adjustment reuse the published version. |
 | `Emenda:ImageVariants:Enabled` and `BatchSize` | The worker runs in batches of eight. Check the backlog and storage capacity if it was paused. |
 | `Mistake:Layout:MaxResponseBytes` | Fixed 4 MiB maximum, enforced for declared and streamed responses. |
 | `Emenda:WorksheetUpload:MaxUploadBytes`, `MaxInputEdge`, `MaxInputPixels`, `TargetEdge`, `TargetPixels` | Fixed limits are published by [the upload policy endpoint](../modules/AutomaticExtraction.md). Check tighter legacy limits against proxy and memory budgets. |
@@ -72,11 +72,22 @@ Remove `EMENDA_EXTRACTION_CLEANUP_LEGACY_OBJECTS` from launch environments. Even
 `true` value has no effect. Before any separate historical cleanup, review the
 [object inventory](../operations/extraction-crop-inventory.md) and live references.
 
-### Repair a stored worksheet
+### Retiring worksheet rotation
 
-Run `dotnet Emenda.Host.dll orient-extraction <job-id> <expected-version>` with the target environment's normal Emenda configuration. The command handles one idle completed or failed job. It also examines completed supplements. It uses the same confidence threshold, concurrency limit and encoder as the extraction worker. It keeps stable source links, stages corrected objects and thumbnails, then switches metadata and transforms existing question regions in one transaction. It preserves prior judgments and reviewer decisions.
+Before switching writers, finish legacy extraction and supplement work on the previous version. Stop admitting writes during the final check. Inspect counts only. The following queries must return zero outstanding operations before cutover.
 
-For Emenda-owned sources, retirement checks other live references, deletes every S3 version of the old key and its display variants, and verifies removal. Retry the same command after a storage interruption or a pending-cleanup response. Student-owned content uses the owner's attach/release protocol. Other owners' references keep shared bytes alive. The command does not initiate a historical bulk scan.
+```sql
+SELECT count(*) FROM extraction_supplement WHERE status IN ('Staging', 'Queued');
+SELECT count(*) FROM extraction_job AS job
+WHERE EXISTS (
+    SELECT 1 FROM jsonb_array_elements(job.sources_json::jsonb) AS page
+    WHERE coalesce(page->>'pendingTurn', page->>'pendingDigest') IS NOT NULL
+);
+```
+
+Resolve interruptions on the previous release with the existing operation identity. Never clear a pending flag, infer a successful write from an object key or reapply a saved angle. If a stale writer left a queued supplement, the next revision can close that receipt only when its pages match a published, orientation-checked version. Ambiguous receipts block analysis. Normal cleanup continues to protect referenced objects.
+
+The retired `orient-extraction` invocation fails before startup. Reanalysis cannot repair archived images. Do not start a historical sweep during this upgrade. Before rollback, drain writes and stop revision workers. Earlier binaries can rewrite pages during reanalysis, so keep those operations paused until the upload-only version is restored.
 
 ### Optional Student-managed originals
 

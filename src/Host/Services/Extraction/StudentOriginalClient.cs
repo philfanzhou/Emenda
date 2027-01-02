@@ -13,7 +13,6 @@ public interface IStudentOriginals
     Task<Guid> AttachAsync(string student, Guid job, ExtractionSource source, byte[] bytes, CancellationToken ct);
     Task<byte[]> ReadAsync(string student, Guid job, Guid image, ExtractionSource source, CancellationToken ct);
     Task<OriginalContent> CurrentAsync(string student, Guid job, Guid image, CancellationToken ct);
-    Task<OriginalContent> ReplaceAsync(string student, Guid job, Guid image, long expectedRevision, byte[] bytes, string type, CancellationToken ct);
     Task ReleaseAsync(string student, Guid job, Guid image, CancellationToken ct);
 }
 
@@ -74,18 +73,6 @@ public sealed class StudentOriginalClient(HttpClient http, StudentOriginalSettin
     public async Task<OriginalContent> CurrentAsync(string student, Guid job, Guid image, CancellationToken ct) =>
         Content(await ExchangeAsync(HttpMethod.Get, student, job, image, null, null,
             EnvelopeBufferBytes, ct, suffix: "/metadata"), image);
-
-    public async Task<OriginalContent> ReplaceAsync(string student, Guid job, Guid image, long expectedRevision,
-        byte[] bytes, string type, CancellationToken ct)
-    {
-        using var body = new ByteArrayContent(bytes);
-        body.Headers.ContentType = new(type);
-        var result = Content(await ExchangeAsync(HttpMethod.Put, student, job, image, body, null,
-            EnvelopeBufferBytes, ct, suffix: $"/content?expectedRevision={expectedRevision}"), image);
-        if (result.ByteLength != bytes.LongLength || result.ContentSha256 != Payload.HashBytes(bytes)
-            || result.MimeType != type || result.Revision != expectedRevision + 1) throw Invalid();
-        return result;
-    }
 
     public async Task ReleaseAsync(string student, Guid job, Guid image, CancellationToken ct) =>
         Parse(await ExchangeAsync(HttpMethod.Delete,student,job,image,null,null,EnvelopeBufferBytes,ct));

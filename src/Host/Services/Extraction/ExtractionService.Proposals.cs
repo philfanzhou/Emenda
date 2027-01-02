@@ -52,7 +52,7 @@ public sealed partial class ExtractionService
             }
             else await EnsureKeyAvailableAsync(db, id, request.RequestKey, ct);
             if (job.Version != request.ExpectedVersion) throw new ExtractionException("version_conflict", 409);
-            await RequireOrientedSupplementsAsync(db, id, ct);
+            await RequirePublishedPagesAsync(db, job, ct);
             if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
             var snapshot = await CurrentSnapshotAsync(db, job, ct);
             if (request.QuestionIds.Any(q => !snapshot.Questions.Any(v => v.Question.Id == q))) throw new ExtractionException("not_found", 404);

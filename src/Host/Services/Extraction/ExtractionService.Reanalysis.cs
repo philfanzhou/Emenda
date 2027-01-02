@@ -19,8 +19,6 @@ public sealed partial class ExtractionService
         request = NormalizeReanalysis(request);
         var instruction = request.Instruction;
         var hash = Payload.HashJson(new { operation = "reanalyze", request });
-        request = request with { ExpectedVersion = await PrepareRevisionPagesAsync(id, request.ExpectedVersion,
-            new(access, request.RequestKey, hash, executing), ct) };
         ExtractionJobEntity job;
         ExtractionSnapshot snapshot;
         HashSet<Guid> activeItems;

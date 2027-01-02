@@ -24,7 +24,7 @@ public sealed partial class ExtractionService
         await EnsureKeyAvailableAsync(db, id, requestKey, ct);
         if (requiresAnalysis && !options.Value.IsConfigured) throw new ExtractionException("extraction_disabled", 503);
         if (job.Version != expectedVersion) throw new ExtractionException("version_conflict", 409);
-        await RequireOrientedSupplementsAsync(db, id, ct);
+        await RequirePublishedPagesAsync(db, job, ct);
         if (job.Status != "Succeeded") throw new ExtractionException("processing_in_progress", 409);
         return await CurrentSnapshotAsync(db, job, ct);
     }
