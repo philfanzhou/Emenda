@@ -100,7 +100,11 @@ public sealed partial class ExtractionService
             await using var db = Open();
             if (await db.Database.SqlQuery<Guid>($"""
                 SELECT id AS "Value" FROM worksheet_page WHERE student_id={student} AND id={id}
-                """).AnyAsync(ct)) return id;
+                """).AnyAsync(ct))
+            {
+                await ResolvePagesAsync(db, student, [id], ct, preview: true);
+                return id;
+            }
             var stage = await orientation.EnqueueAsync($"page:{student}",input,ct);
             var admitted = await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO worksheet_page(student_id,id,sha256,content_type,length,width,height,pending_image,upload_digest)
@@ -152,9 +156,11 @@ public sealed partial class ExtractionService
         const string locked = select + " ORDER BY id FOR UPDATE";
         var rows = await db.Database.SqlQueryRaw<WorksheetPage>(lockForSave ? locked : select, student, ids)
             .ToDictionaryAsync(p => p.ImageId, ct);
-        if (!lockForSave && !preview && rows.Values.Any(p => p.PendingImage != null))
+        var ordered = ids.Select(id => rows.TryGetValue(id, out var page) ? page : throw new ExtractionException("invalid_page_reference")).ToArray();
+        await CheckPendingAsync(db, ordered, lockForSave, ct);
+        if (!lockForSave && !preview && ordered.Any(p => p.PendingImage != null))
             throw new ExtractionException("orientation_pending",503);
-        return ids.Select(id => rows.TryGetValue(id, out var page) ? page : throw new ExtractionException("invalid_page_reference")).ToArray();
+        return ordered;
     }
 
     internal async Task<(byte[] Bytes, string ContentType)> ReadPageAsync(string student, Guid id, string? size,
@@ -166,9 +172,7 @@ public sealed partial class ExtractionService
         if (page.PendingImage is Guid image && preview != null && orientation != null)
         {
             var current = await orientation.CurrentAsync(image,true,ct);
-            if (!await db.Database.SqlQuery<Guid>($"""
-                SELECT image_id AS "Value" FROM image WHERE image_id={image} AND orientation_status='failed'
-                """).AnyAsync(ct)) preview.Headers["X-Image-Pending"] = "1";
+            preview.Headers["X-Image-Pending"] = "1";
             preview.Headers.CacheControl = "private, no-store";
             return (current.Content,current.ContentType);
         }

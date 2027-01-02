@@ -50,6 +50,51 @@ public sealed class OrientationPostgresTests
     }
 
     [Fact]
+    public async Task InvalidReceiptIsRejectedOrReplaceableAtItsOriginalPosition()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        var queue = new OrientationQueue(database.Connection,90);
+        var files = new OrientationFiles(db,database.Files,new OssOptions(),new ConfigurationBuilder().Build());
+        var options = new ExamMcpFixture(database).Options;
+        var service = new ExtractionService(options,new LayoutObjectStore(options,database.Files),
+            Moq.Mock.Of<IQuestionAnalysisClient>(),Moq.Mock.Of<Emenda.Host.Services.Layout.ILayoutDetectionClient>(),
+            Microsoft.Extensions.Options.Options.Create(TestExtraction.Configured()),
+            NullLogger<ExtractionService>.Instance,orientation:files);
+        var student = Guid.NewGuid().ToString();
+        var worksheet = Guid.NewGuid();
+        const string owner = "caller:study-platform";
+        var bad = await service.UploadPageAsync(student, ExtractionTestImages.Page(1), default);
+        var attempt = Assert.IsType<ImageAttempt>(await queue.ClaimAsync(default));
+        var good = await service.UploadPageAsync(student, ExtractionTestImages.Page(2), default);
+        await ExtractionService.SaveWorksheetAsync(db, student, owner, worksheet, [good, bad], null, default);
+        await queue.FailAsync(attempt, new OrientationError("invalid-image"), default);
+        var rejected = await Assert.ThrowsAsync<InvalidPagesException>(() =>
+            ExtractionService.SaveWorksheetAsync(db, student, owner, Guid.NewGuid(), [good, bad], null, default));
+        Assert.Equal([2], rejected.Positions);
+        Assert.Equal(422, (await Assert.ThrowsAsync<ExtractionException>(() =>
+            service.ReadPageAsync(student, bad, null, default))).Status);
+        var replacement = await service.UploadPageAsync(student, ExtractionTestImages.Page(3), default);
+        await Assert.ThrowsAsync<ExtractionException>(() =>
+            ExtractionService.ReplaceFailedAsync(db, student, owner, worksheet, false, good, [replacement], default));
+        await ExtractionService.ReplaceFailedAsync(db, student, owner, worksheet, false, bad, [replacement], default);
+        await Assert.ThrowsAsync<ExtractionException>(() =>
+            ExtractionService.ReplaceFailedAsync(db, student, owner, worksheet, false, bad, [good], default));
+        Assert.True(await db.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM student_worksheet WHERE id={worksheet} AND pages=ARRAY[{good},{replacement}]
+            """).AnyAsync());
+        for (int n = 0; n < 2; n++)
+        {
+            Assert.Equal(0, await Tasks());
+            var next = Assert.IsType<ImageAttempt>(await queue.ClaimAsync(default));
+            Assert.True(await queue.CompleteAsync(next, new OrientationResult("upright",0,1,1,false,null,null,null),null,default));
+            Assert.True(await service.PublishPageAsync(default));
+        }
+        Assert.Equal(1, await Tasks());
+        Task<int> Tasks() => db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\" FROM review_task").CountAsync();
+    }
+
+    [Fact]
     public async Task WorksheetWaitsForAllPagesAndReleasesOneTaskAfterPublication()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();

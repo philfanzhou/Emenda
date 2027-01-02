@@ -62,7 +62,9 @@ public static partial class ExtractionEndpoints
 
     private sealed record Paper(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore, Guid[] Pages,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        PageReuse[]? Reuse = null);
+        PageReuse[]? Reuse = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        Guid? ReplaceFailed = null);
     private sealed record CheckPages(string Destination, string?[] Hashes);
     private sealed record ExamDetails(string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
         decimal? ScoreA = null, decimal? MaxScoreA = null, decimal? ScoreB = null, decimal? MaxScoreB = null, Guid? ScoreToken = null)
@@ -75,14 +77,20 @@ public static partial class ExtractionEndpoints
 
     internal sealed record Exam(Guid Id, string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
         decimal? ScoreA, decimal? MaxScoreA, decimal? ScoreB, decimal? MaxScoreB, Guid ScoreToken,
-        int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain);
+        int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain, Guid[] FailedPages, bool ImagesPending);
 
     internal static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
         SELECT id AS "Id", title AS "Title", subject AS "Subject", exam_date AS "ExamDate",
           score AS "Score", max_score AS "MaxScore", score_a AS "ScoreA", max_score_a AS "MaxScoreA",
           score_b AS "ScoreB", max_score_b AS "MaxScoreB", score_token AS "ScoreToken",
           cardinality(pages) AS "PageCount", analysis_job AS "AnalysisJob",
-          result_total AS "ResultTotal", result_incorrect AS "ResultIncorrect", result_uncertain AS "ResultUncertain"
+          result_total AS "ResultTotal", result_incorrect AS "ResultIncorrect", result_uncertain AS "ResultUncertain",
+          ARRAY(SELECT CASE WHEN i.orientation_status='failed' THEN p.id ELSE '00000000-0000-0000-0000-000000000000'::uuid END
+                FROM unnest(student_exam.pages) WITH ORDINALITY v(page,n)
+                LEFT JOIN worksheet_page p ON p.id=v.page AND p.student_id=student_exam.student_id
+                LEFT JOIN image i ON i.image_id=p.pending_image ORDER BY v.n) AS "FailedPages",
+          EXISTS(SELECT FROM worksheet_page p JOIN image i ON i.image_id=p.pending_image
+                 WHERE p.student_id=student_exam.student_id AND p.id=ANY(student_exam.pages) AND i.orientation_status<>'failed') AS "ImagesPending"
         FROM student_exam WHERE student_id={student}
         """);
 
@@ -191,6 +199,11 @@ public static partial class ExtractionEndpoints
 
     private static async Task<IResult> SaveExamAsync(HttpContext http, IConfiguration config, string student, Guid id, Paper paper, MistakeDbContext db, CancellationToken ct)
     {
+        if (paper.ReplaceFailed is Guid failed)
+        {
+            await ExtractionService.ReplaceFailedAsync(db, student, WorksheetOwner(http), id, true, failed, paper.Pages, ct);
+            return Ok(new { id });
+        }
         var details = new ExamDetails(paper.Title, paper.Subject, paper.ExamDate, paper.Score, paper.MaxScore);
         var title = details.NormalizedTitle;
         if (id == Guid.Empty || !details.Valid ||

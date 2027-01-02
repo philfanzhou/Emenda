@@ -138,6 +138,18 @@ public sealed class OrientationFiles(MistakeDbContext db, IImageObjectStore obje
 
     internal async Task CollectAsync(CancellationToken ct)
     {
+        // A failed receipt can outlive the transfer or the repair of one of its owners.
+        // Retain it until the last archive reference is gone.
+        await db.Database.ExecuteSqlRawAsync("""
+            DELETE FROM worksheet_page w USING (
+                SELECT p.student_id,p.id FROM worksheet_page p JOIN image i ON i.image_id=p.pending_image
+                WHERE i.orientation_status='failed' AND i.orientation_started<now()-interval '1 hour'
+                  AND NOT EXISTS (SELECT FROM archive_page_use u WHERE u.student_id=p.student_id AND u.page_id=p.id)
+                  AND NOT EXISTS (SELECT FROM student_worksheet a WHERE a.student_id=p.student_id AND p.id=ANY(a.pages))
+                  AND NOT EXISTS (SELECT FROM student_exam a WHERE a.student_id=p.student_id AND p.id=ANY(a.pages))
+                LIMIT 100 FOR UPDATE OF p SKIP LOCKED
+            ) orphan WHERE w.student_id=orphan.student_id AND w.id=orphan.id
+            """, ct);
         var rows = await db.Database.SqlQuery<Guid>($"""
             UPDATE image SET orientation_status='discarded' WHERE image_id IN (
                 SELECT image_id FROM image WHERE starts_with(handle,{Prefix}) AND
