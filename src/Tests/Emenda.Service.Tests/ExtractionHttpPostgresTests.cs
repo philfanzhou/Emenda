@@ -139,6 +139,110 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Empty(list);
     }
 
+    private sealed class SharedAnalysis(bool correctExam) : IQuestionAnalysisClient
+    {
+        public async Task<QuestionAnalysisResult> AnalyzeAsync(QuestionAnalysisRequest request, CancellationToken ct = default)
+        {
+            var result = await new ExtractionHostFixture.ControlledAnalysis().AnalyzeAsync(request, ct);
+            if (request.Images.Count == 1) return result;
+            var question = result.Questions.Single();
+            return result with { Questions = [question with
+            {
+                Outcome = correctExam ? "correct" : "incorrect",
+                Regions = question.Regions.Select(r => r with { X0 = .025 }).ToList()
+            }] };
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SharedPageHasIndependentAnalysesAndAtMostOneMistake(bool examFirst, bool correctExam)
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        using var signer = RSA.Create(2048);
+        using var root = new ExtractionHostFixture(database.Connection, analyzer: new SharedAnalysis(correctExam));
+        const string trust = "Emenda:Security:PortalStudentAssertions:0:";
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [trust + "CallerName"] = "http-tests", [trust + "Issuer"] = "https://portal.example",
+                [trust + "Audience"] = "emenda-images", [trust + "PublicKeyPem"] = signer.ExportSubjectPublicKeyInfoPem()
+            })));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", ExtractionHostFixture.CallerKey);
+        var student = Guid.NewGuid().ToString();
+        var rootPath = "/api/intake/extractions/collection/" + student;
+        var examId = Guid.NewGuid();
+        var examPath = rootPath + "/exams/" + examId;
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, HttpContent? body = null, string? routeClaim = null)
+        {
+            using var request = new HttpRequestMessage(method, path) { Content = body };
+            var claims = PortalStudentAssertionTests.Claims();
+            claims["sub"] = student; claims["caller"] = "http-tests";
+            claims["purpose"] = "worksheet-collection:" + method.Method;
+            claims["route"] = routeClaim ?? path.Split('?')[0];
+            request.Headers.Add(PortalStudentAssertion.HeaderName, PortalStudentAssertionTests.Sign(signer, claims));
+            return await client.SendAsync(request);
+        }
+        var originalBytes = ExtractionTestImages.Png();
+        var page = new ByteArrayContent(originalBytes);
+        page.Headers.ContentType = new("image/png");
+        var receipt = await Data<JsonElement>(await Send(HttpMethod.Put, rootPath + "/worksheet-pages", page));
+        var image = receipt.GetProperty("imageId").GetGuid();
+        var worksheetId = Guid.NewGuid();
+        var sheet = rootPath + "/worksheets/" + worksheetId;
+        using var second = RasterFixture.Solid(ImageMagick.MagickColors.White, 480, 320);
+        using var extra = new ByteArrayContent(second.ToByteArray(ImageMagick.MagickFormat.Png));
+        extra.Headers.ContentType = new("image/png");
+        var next = await Data<JsonElement>(await Send(HttpMethod.Put, rootPath + "/worksheet-pages", extra));
+        var secondId = next.GetProperty("imageId").GetGuid();
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
+        await using var db = database.CreateContext();
+        Guid? original = null;
+        foreach (var path in new[] { examFirst ? examPath : sheet, examFirst ? sheet : examPath })
+        {
+            Guid[] pages = path == sheet ? [image] : [image, secondId];
+            (await Send(HttpMethod.Put, path, JsonContent.Create(new { pages }))).EnsureSuccessStatusCode();
+            var analysis = await Data<JsonElement>(await Send(HttpMethod.Post, path + "/analysis"));
+            var id = analysis.GetProperty("id").GetGuid();
+            (await client.PostAsync($"/api/intake/extractions/{id}/start", null)).EnsureSuccessStatusCode();
+            await service.RunQueuedAsync(default);
+            var job = await db.ExtractionJobs.AsNoTracking().SingleAsync(j => j.Id == id);
+            Assert.Equal("Succeeded", job.Status.ToString());
+            if (correctExam && (examFirst || path == examPath))
+            {
+                Assert.Empty(await db.ActiveMistakes.AsNoTracking().ToListAsync());
+                continue;
+            }
+            var row = Assert.Single(await db.ActiveMistakes.AsNoTracking().ToListAsync());
+            original ??= row.Id;
+            Assert.Equal(original, row.Id);
+        }
+        Assert.Equal(2, await db.ExtractionJobs.CountAsync());
+        if (correctExam) return;
+        var shared = await db.ActiveMistakes.AsNoTracking().SingleAsync();
+        Assert.Equal(examId, shared.MaterialId);
+        var audit = await db.Database.SqlQuery<Guid>($"""
+            SELECT (payload->>'job')::uuid AS "Value" FROM review_task
+            WHERE student_id={student} AND source_id={shared.Id} AND payload->>'category'='mistakeAudit'
+            """).SingleAsync();
+        Assert.Equal(MistakeSource.ExtractionJobId(shared), audit);
+        Assert.Equal(2, await db.ExtractionQuestions.CountAsync(q => q.Active && q.ItemId == shared.Id));
+        var repository = new Database.Repositories.MistakeItemRepository(db);
+        foreach (var (kind, archive) in new[] { ("exam", examId), ("worksheet", worksheetId) })
+        {
+            Assert.Equal(1, (await repository.CountMaterialsAsync(student, kind, [archive], default))[archive]);
+            var list = await repository.GetListAsync(student, 0, 0, 1, 10, materialKind: kind, materialId: archive);
+            var item = Assert.Single(list.Items);
+            Assert.Equal(shared.Id, item.Id);
+            Assert.Equal(archive, item.MaterialId);
+        }
+    }
+
     [Fact]
     public async Task CollectionSavesAndAnalyzesOrderedPagesWithScopedAssertions()
     {
@@ -224,8 +328,7 @@ public sealed class ExtractionHttpPostgresTests
         Assert.Equal(image, match.GetProperty("imageId").GetGuid());
         var sourceArchive = match.GetProperty("archiveId").GetGuid();
         Assert.EndsWith(sourceArchive.ToString(), sheet);
-        var conflict = await Send(HttpMethod.Put, examPath, JsonContent.Create(paper));
-        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        (await Send(HttpMethod.Put, examPath, JsonContent.Create(paper))).EnsureSuccessStatusCode();
         var confirmed = new { paper.pages, reuse = paper.pages.Select(imageId => new { imageId, archiveId = sourceArchive }) };
         (await Send(HttpMethod.Put, examPath, JsonContent.Create(confirmed))).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Put, worksheets + "/" + Guid.NewGuid(),

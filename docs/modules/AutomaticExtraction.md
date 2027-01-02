@@ -171,9 +171,13 @@ Save both archive types with the original ordered receipts and a UUID. A replay 
 
 * `draft` identifies a repeated position in this selection. `position` and `sourcePosition` are one-based.
 * `existing` includes the representative `archiveId` and position in the same destination. Reordering, renaming and a new archive UUID do not bypass the rule.
-* `reuse` includes the other destination’s `archiveId` and `imageId`. After user confirmation, include each pair in an optional `reuse` array alongside `pages`. Emenda rechecks the pair during save. Confirmation does not change admission identity, metadata, subject sharing or analysis. Save request bodies allow 16 KiB.
+* `reuse` includes the other destination’s `archiveId` and `imageId`. Reuse the authorized receipt directly without a confirmation prompt. Older clients can still include the optional `reuse` pairs alongside `pages`. Emenda rechecks supplied pairs. Reuse does not change admission identity, metadata, subject sharing or analysis. Save request bodies allow 16 KiB.
 
-Exactness is defined on stored bytes. Distinct encodings can produce different receipts. No similarity or question matching is performed. See [schema 42 rollout](../development/Deployment.md#archive-page-index).
+The orientation pipeline identifies pages by the original upload digest. A legacy receipt without that field uses its stored digest. No historical receipts are rewritten. A different photo, screenshot or re-encoding does not identify the same page.
+
+Analyze the complete exam independently, including continuation pages. When first publishing an analysis or marking admission, consider only opposite archives of the same caller and student sharing a registered page. On matching published bytes, compare same-subject boxes in normalized upright coordinates on the common pages. Require intersection over union of at least 0.60 and normalized adjacent-character Dice similarity of at least 0.96 (0.90 for overlap of at least 0.85). Numbers, subpart markers and operators must agree. Ambiguous candidates remain separate.
+
+A unique match shares one mistake ID. Keep protected corrections and withdrawals. Otherwise prefer exam evidence, including an explicit correct result over an automatic worksheet mistake. Missing and uncertain exam evidence leave the worksheet mistake intact. Each job retains its own snapshot and crops. An explicit marking admission is a deliberate collection. See [material queries](../Integration/MaterialOrigins.md). See [schema 42 rollout](../development/Deployment.md#archive-page-index).
 
 ## Worksheet page upload policy
 

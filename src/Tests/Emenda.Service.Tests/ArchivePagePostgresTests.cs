@@ -166,9 +166,7 @@ public sealed class ArchivePagePostgresTests(ITestOutputHelper output)
             await Task.Delay(10, timeout.Token);
         }
         await first.CommitAsync();
-        var collision = await Assert.ThrowsAsync<DuplicatePagesException>(() => competing);
-        Assert.Equal(new PageMatch(1, "reuse", 1, worksheet, page), Assert.Single(collision.Matches));
-        await ArchivePageChecks.ClaimAsync(other, Student, Owner, true, exam, [page], [new(page, worksheet)], false, default);
+        Assert.Equal(page, Assert.Single(await competing).ImageId);
         await second.CommitAsync();
     }
 

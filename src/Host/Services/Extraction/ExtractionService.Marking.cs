@@ -249,9 +249,15 @@ public sealed partial class ExtractionService
             };
         var next = op == "sync" ? new ExtractionSnapshot([old! with { Question = draft }]) :
             await BuildSnapshotAsync(job.Id, input.RequestId, [draft], sources, prior, ct);
-        await PublishRevisionAsync(db, job, next, prior, input.RequestId, hash, actor, op, "marking", ct, geometryOnly: old != null);
+        await PublishRevisionAsync(db, job, next, prior, input.RequestId, hash, actor, op, "marking", ct, geometryOnly: old != null,
+            markingOrigin: new Origin(scope.Kind, scope.Id, question.Id, job.Id));
         var current = (await CurrentSnapshotAsync(db, job, ct)).Questions.Single();
         var item = await db.MistakeItems.SingleAsync(m => m.Id == current.ItemId && m.StudentId == student, ct);
+        if (item.SourceUploadId != $"extract:{job.Id:N}")
+        {
+            await tx.CommitAsync(ct);
+            return Receipt(current, false);
+        }
         if (op != "recrop")
         {
             if (old != null)
@@ -274,7 +280,7 @@ public sealed partial class ExtractionService
             item.MaterialId = scope.Id;
             item.MaterialQuestionId = question.Id;
             if (item.Grade == 0 && grade.HasValue) item.Grade = grade.Value;
-            item.SourceExamId = scope.Kind == "exam" ? scope.Id : null;
+            if (scope.Kind == "exam") item.SourceExamId = scope.Id;
             item.UpdatedAt = await NowAsync(db, ct);
             item.WithdrawnAt = eligible ? null : item.UpdatedAt;
         }

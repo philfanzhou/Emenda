@@ -13,6 +13,10 @@ FROM mistake_item GROUP BY 1,2 ORDER BY 1,2;
 
 Install Emenda before updating readers. Run the existing schema upgrade command and verify the schema before accepting writes. The upgrade does not submit reviews. If rollback is needed, stop writes, retain any newer submissions and follow the database restore procedure with the previous image. The previous schema guard rejects a newer catalog.
 
+## Shared exam and worksheet questions
+
+Both active extraction questions may reference one mistake. Its primary tuple and crop follow the preferred analysis. The other archive is recorded as `source_detail.linkedOrigin` with `kind`, `id`, `question` and `job`. This optional field needs no schema change. Keep it when materializing the row. Each material filter returns its own question identity, and each archive counts the mistake once. Unfiltered learning and review use one item ID. A change of preferred source retargets the outstanding audit and invalidates its previous lease. Job cleanup retains an active item. Older readers only see the primary tuple, so keep the updated reader when both origins must remain visible.
+
 ## Material reads
 
 Use the existing product caller credential. Authorize the learner before requesting data. Both reads use the same caller and student scope and only include confirmed records. They never parse source upload tokens.

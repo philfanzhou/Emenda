@@ -113,7 +113,7 @@ public sealed partial class ExtractionService
     private static async Task PublishRevisionAsync(MistakeDbContext db, ExtractionJobEntity job,
         ExtractionSnapshot snapshot, ExtractionSnapshot? prior, Guid requestKey, string payloadHash,
         string actor, string reason, string model, CancellationToken ct, Guid? adjustedQuestionId = null, bool geometryOnly = false,
-        IReadOnlySet<Guid>? retainedQuestions = null, ExtractionQuestionView? withdrawal = null)
+        IReadOnlySet<Guid>? retainedQuestions = null, ExtractionQuestionView? withdrawal = null, Origin? markingOrigin = null)
     {
         var now = await NowAsync(db, ct);
         var current = await db.ExtractionQuestions.Where(q => q.JobId == job.Id).ToListAsync(ct);
@@ -134,6 +134,10 @@ public sealed partial class ExtractionService
             """).SingleOrDefaultAsync(ct);
         if (examId.HasValue && worksheetId.HasValue)
             throw new ExtractionException("question_source_conflict", 409);
+        var materialId = markingOrigin?.Id ?? examId ?? worksheetId;
+        var kind = markingOrigin?.Kind ?? (examId.HasValue ? "exam" : "worksheet");
+        var matches = materialId is Guid material && job.Version == 0
+            ? await SharedMatchesAsync(db, job, snapshot, kind, material, ct) : [];
         var admissions = new List<(Guid Question, MistakeItemEntity Item)>();
         var withdrawn = new List<MistakeItemEntity>();
         var published = new List<ExtractionQuestionView>();
@@ -149,6 +153,12 @@ public sealed partial class ExtractionService
             var changed = old is null || !row.Active || Payload.HashJson(old.Question) != Payload.HashJson(proposed.Question);
             row.Active = true;
             MistakeItemEntity? item = row.ItemId is { } itemId ? items.GetValueOrDefault(itemId) : null;
+            if (item != null && item.SourceUploadId != $"extract:{job.Id:N}")
+            {
+                // A secondary extraction owns its snapshot and crops, never the canonical item.
+                published.Add(proposed with { ItemId = item.Id, ItemDeleted = false });
+                continue;
+            }
             if (geometryOnly && old is not null)
             {
                 // Marking sync updates the educational fields after publishing this revision.
@@ -169,6 +179,43 @@ public sealed partial class ExtractionService
                 continue;
             }
             var collected = Rules.Collected(proposed.Question);
+            if (matches.TryGetValue(row.Id, out var match) && row.ItemId is null)
+            {
+                if (match.Item == null && collected && markingOrigin == null && actor == "automatic")
+                {
+                    // An explicit correct answer in the complete exam takes precedence.
+                    published.Add(proposed with { ItemId = null });
+                    continue;
+                }
+                if (match.Item is { } shared && (collected && proposed.HasImage() ||
+                    kind == "exam" && proposed.Question.Outcome == "correct"))
+                {
+                    var origin = markingOrigin ?? new Origin(kind, materialId!.Value, row.Id, job.Id);
+                    var preferExam = kind == "exam" && !match.Protected;
+                    LinkOrigin(shared, origin, preferExam && collected, proposed, job.Version + 1, now);
+                    if (preferExam && collected)
+                    {
+                        // Retarget the one outstanding audit. A lease for the previous crop
+                        // cannot resolve the new exam evidence.
+                        await db.Database.ExecuteSqlInterpolatedAsync($"""
+                            UPDATE review_task SET state='pending', lease=NULL, holder=NULL, due=now(),
+                                version={requestKey.ToString("N")}, attempts=0, result=NULL,
+                                payload=payload || jsonb_build_object('job',{job.Id},'question',{row.Id},'revision',{job.Version + 1})
+                            WHERE owner={job.Caller["caller:".Length..]} AND student_id={job.StudentId}
+                                AND kind='mistake' AND source_id={shared.Id} AND payload->>'category'='mistakeAudit'
+                                AND state IN ('pending','processing','retrying','waiting_evidence')
+                            """, ct);
+                    }
+                    if (preferExam && !collected)
+                    {
+                        shared.WithdrawnAt = now;
+                        withdrawn.Add(shared);
+                    }
+                    row.ItemId = shared.Id;
+                    published.Add(proposed with { ItemId = shared.Id, ItemDeleted = false });
+                    continue;
+                }
+            }
             if (collected && row.ItemId is null && proposed.HasImage())
             {
                 item = new() { Id = Guid.NewGuid(), StudentId = job.StudentId, Subject = proposed.Question.Subject,
@@ -219,7 +266,7 @@ public sealed partial class ExtractionService
             removed.Active = false;
             if (removed.ItemId is not { } id) continue;
             var item = items.GetValueOrDefault(id);
-            if (item is null) continue;
+            if (item is null || item.SourceUploadId != $"extract:{job.Id:N}") continue;
             RetainBeforeCorrection(db, item, actor, reason, job.Version + 1, now);
             item.SourceRegions = [];
             item.WithdrawnAt = now;
