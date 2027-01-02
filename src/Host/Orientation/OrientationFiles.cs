@@ -70,9 +70,11 @@ public sealed class OrientationFiles(MistakeDbContext db, IImageObjectStore obje
         bool admitted;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
+            // Concurrent replays can conflict on either the primary key or the unique handle.
+            // Verify both identifiers against the committed winner before resuming a write.
             admitted = await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO image(image_id,handle,current_file_id,orientation_started,orientation_status,orientation_operation)
-                VALUES({identity},{handle},{fid},now(),'writing',gen_random_uuid()) ON CONFLICT(handle) DO NOTHING
+                VALUES({identity},{handle},{fid},now(),'writing',gen_random_uuid()) ON CONFLICT DO NOTHING
                 """,ct) == 1;
             if (admitted)
                 await db.Database.ExecuteSqlAsync($"""
@@ -83,10 +85,11 @@ public sealed class OrientationFiles(MistakeDbContext db, IImageObjectStore obje
         }
         if (!admitted)
         {
-            var writing = await db.Database.SqlQuery<string>($"""
-                SELECT object_key AS "Value" FROM image JOIN image_file ON current_file_id=file_id
-                WHERE handle={handle} AND orientation_status='writing'
-                """).SingleOrDefaultAsync(ct);
+            var writing = await db.Database.SqlQuery<string?>($"""
+                SELECT CASE WHEN orientation_status='writing' THEN object_key END AS "Value"
+                FROM image JOIN image_file ON current_file_id=file_id
+                WHERE image.image_id={identity} AND handle={handle} AND image_file.image_id=image.image_id
+                """).SingleAsync(ct);
             if (writing != null) { key = writing; admitted = true; }
         }
         if (admitted)

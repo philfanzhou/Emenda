@@ -40,6 +40,11 @@ in emenda/orientation/. Only the authorized display routes may show temporary by
 They send X-Image-Pending while the viewer should refresh. Consumers must use the
 current content digest for extraction and the original digest for duplicate checks.
 
+Concurrent retries of the same upload in one scope share an image identity and one
+current file. A conflict on either the image ID or the handle requires checking both
+identifiers on the committed row. A retry can resume an unfinished write without
+creating a second image. Verify this with the concurrent enqueue PostgreSQL test.
+
 The archive publisher resumes from worksheet_page.pending_image. It installs the verified
 file metadata and binds archive copies before clearing the last pending page. The database
 queues eligible exams and worksheets once, preserving the time when the trigger first
