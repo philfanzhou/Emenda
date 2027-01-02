@@ -77,7 +77,8 @@ public static partial class ExtractionEndpoints
 
     internal sealed record Exam(Guid Id, string? Title, int? Subject, DateOnly? ExamDate, decimal? Score, decimal? MaxScore,
         decimal? ScoreA, decimal? MaxScoreA, decimal? ScoreB, decimal? MaxScoreB, Guid ScoreToken,
-        int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain, Guid[] FailedPages, bool ImagesPending);
+        int PageCount, Guid? AnalysisJob, int? ResultTotal, int? ResultIncorrect, int? ResultUncertain, Guid[] FailedPages, bool ImagesPending,
+        DateTimeOffset CreatedAt);
 
     internal static IQueryable<Exam> Exams(MistakeDbContext db, string student) => db.Database.SqlQuery<Exam>($"""
         SELECT id AS "Id", title AS "Title", subject AS "Subject", exam_date AS "ExamDate",
@@ -90,7 +91,8 @@ public static partial class ExtractionEndpoints
                 LEFT JOIN worksheet_page p ON p.id=v.page AND p.student_id=student_exam.student_id
                 LEFT JOIN image i ON i.image_id=p.pending_image ORDER BY v.n) AS "FailedPages",
           EXISTS(SELECT FROM worksheet_page p JOIN image i ON i.image_id=p.pending_image
-                 WHERE p.student_id=student_exam.student_id AND p.id=ANY(student_exam.pages) AND i.orientation_status<>'failed') AS "ImagesPending"
+                 WHERE p.student_id=student_exam.student_id AND p.id=ANY(student_exam.pages) AND i.orientation_status<>'failed') AS "ImagesPending",
+          created_at AS "CreatedAt"
         FROM student_exam WHERE student_id={student}
         """);
 
@@ -138,7 +140,7 @@ public static partial class ExtractionEndpoints
             var query = Exams(db, student);
             var subjects = await query.Where(e => e.Subject.HasValue).Select(e => e.Subject!.Value).Distinct().Order().ToListAsync(ct);
             if (subject.HasValue) query = query.Where(e => e.Subject == subject);
-            var rows = await query.OrderByDescending(e => e.ExamDate.HasValue).ThenByDescending(e => e.ExamDate).ThenBy(e => e.Id)
+            var rows = await query.OrderByDescending(e => e.CreatedAt).ThenBy(e => e.Id)
                 .Skip(((page ?? MinExamPage) - 1) * ExamPageSize).Take(ExamPageSize + 1).ToListAsync(ct);
             return Ok(new { items = rows.Take(ExamPageSize), subjects, hasMore = rows.Count > ExamPageSize });
         });
@@ -212,8 +214,8 @@ public static partial class ExtractionEndpoints
         await ExtractionService.ResolvePagesAsync(db,student,paper.Pages,ct,lockForSave:true);
         var hash = Payload.HashJson(paper with { Title = title, Reuse = null });
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,pages,admission_hash)
-            VALUES({student},{id},{title},{paper.Subject},{paper.ExamDate},{paper.Score},{paper.MaxScore},{paper.Pages},{hash})
+            INSERT INTO student_exam(student_id,id,title,subject,exam_date,score,max_score,pages,admission_hash,created_at)
+            VALUES({student},{id},{title},{paper.Subject},{paper.ExamDate},{paper.Score},{paper.MaxScore},{paper.Pages},{hash},clock_timestamp())
             ON CONFLICT (student_id,id) DO NOTHING
             """, ct);
         if (inserted == 0 && !await db.Database.SqlQuery<string>($"""
