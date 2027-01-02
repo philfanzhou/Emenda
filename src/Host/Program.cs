@@ -58,11 +58,15 @@ builder.WebHost.ConfigureKestrel(options =>
     });
 });
 
+// A stale maintenance invocation must never start the normal server or reach a database.
+if (args.FirstOrDefault() == "orient-extraction")
+    throw new ArgumentException("The orient-extraction command is retired. Existing images are read-only during extraction.");
+
 // Start only the HTTP listener. No migrations, background jobs or application routes.
 if (builder.Configuration.GetValue<bool>("Oss:MaintenanceMode") && args is not (["--check-config"] or ["--check-storage"]))
 {
     if (args.Contains("--upgrade-empty-db") || args.Contains("--upgrade-known-db")
-        || args.FirstOrDefault() is "recover-worksheets" or "orient-extraction")
+        || args.FirstOrDefault() is "recover-worksheets")
         throw new InvalidOperationException("Maintenance mode blocks database and image commands.");
     var paused = builder.Build();
     paused.Run(context =>
@@ -280,17 +284,6 @@ if (args.FirstOrDefault() == "recover-worksheets")
     var result = await service.RecoverWorksheetsAsync(args[1] == "apply", CancellationToken.None);
     Console.WriteLine($"Verified {result.Checked}, imported {result.Imported}, skipped with errors {result.Failed}.");
     Environment.ExitCode = result.Failed == 0 ? 0 : 1;
-    return;
-}
-
-if (args.FirstOrDefault() == "orient-extraction")
-{
-    if (args.Length != 3 || !Guid.TryParse(args[1], out var jobId) || !int.TryParse(args[2], out var version) || version < 0)
-        throw new ArgumentException("Usage: orient-extraction <job-id> <expected-version>");
-    using var scope = app.Services.CreateScope();
-    var service = scope.ServiceProvider.GetRequiredService<Emenda.Host.Services.Extraction.ExtractionService>();
-    var count = await service.CorrectStoredOrientationAsync(jobId, version, CancellationToken.None);
-    Console.WriteLine($"Job {jobId:D}: {count} stored page(s) replaced and retired.");
     return;
 }
 

@@ -293,7 +293,7 @@ public sealed class ExtractionReanalysisPostgresTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task QueuedRevisionRechecksStoredPagesAndStopsOnConflictingLayout(bool singleQuestion, bool conflict)
+    public async Task QueuedRevisionReusesPublishedPagesAndStopsOnConflictingLayout(bool singleQuestion, bool conflict)
     {
         await using var db = await PostgresTestDatabase.CreateAsync();
         var analyzer = new Analyzer();
@@ -311,35 +311,27 @@ public sealed class ExtractionReanalysisPostgresTests
                 OrientationChecked = true, UploadRotation = new(first.Sha256, first.ContentType, 90) }));
             await edit.SaveChangesAsync();
         }
-        var checkedPages = new List<string>();
-        service = Service(db, analyzer, layout, (bytes, _) =>
-        {
-            var digest = Payload.HashBytes(bytes);
-            checkedPages.Add(digest);
-            return Task.FromResult(digest == first.Sha256 ? 270 : 0);
-        });
         layout.Calls = 0;
         layout.ReportConflict = conflict;
-        analyzer.Revise = questions => [questions[0] with { Explanation = "Rechecked upright page" }];
+        analyzer.Revise = questions => [questions[0] with { Explanation = "Updated answer" }];
         async Task<string> Submit() => singleQuestion
             ? (await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id,
                 new(key, job.Version, target.ItemId!.Value, "Check this answer."))).Status
             : (await service.QueueReanalysisAsync(Caller, job.Id, new(key, job.Version, "Check this answer.", Math))).Status;
 
         Assert.Equal("Queued", await Submit());
-        Assert.Empty(checkedPages);
         Assert.Equal(0, layout.Calls);
         await service.RunQueuedReanalysisAsync(default);
         var result = await service.GetAsync(Caller, job.Id);
         Assert.Equal(conflict ? "Failed" : "Succeeded", result.ReanalysisStatus);
-        Assert.Equal(job.Sources.Select(s => s.Sha256), checkedPages);
+        Assert.Equal(job.Sources.Select(s => (s.Id, s.Path, s.Sha256, s.Width, s.Height)),
+            result.Sources.Select(s => (s.Id, s.Path, s.Sha256, s.Width, s.Height)));
+        Assert.Equal(job.Version + (conflict ? 0 : 1), result.Version);
+        Assert.True(await db.Files.ObjectExistsAsync(first.Path));
         Assert.Equal(conflict ? 1 : job.Sources.Count, layout.Calls);
-        Assert.Equal((first.Height, first.Width), (result.Sources[0].Width, result.Sources[0].Height));
-        Assert.Equal(job.Sources[1].Sha256, result.Sources[1].Sha256);
-        Assert.False(await db.Files.ObjectExistsAsync(first.Path));
         if (singleQuestion || conflict) Assert.Equal(target.ItemId, result.Questions[0].ItemId);
         else Assert.NotNull(result.Questions[0].ItemId);
-        Assert.Equal(conflict || !singleQuestion ? target.Question.Explanation : "Rechecked upright page", result.Questions[0].Question.Explanation);
+        Assert.Equal(conflict || !singleQuestion ? target.Question.Explanation : "Updated answer", result.Questions[0].Question.Explanation);
         if (conflict)
         {
             Assert.Empty(analyzer.Requests);
@@ -349,7 +341,12 @@ public sealed class ExtractionReanalysisPostgresTests
         else
         {
             var ai = Assert.Single(analyzer.Requests);
-            Assert.Equal((first.Height, first.Width), (ai.Images[0].Width, ai.Images[0].Height));
+            foreach (var image in ai.Images)
+            {
+                var source = job.Sources.Single(s => s.Id == image.SourceId);
+                Assert.Equal((source.Width, source.Height), (image.Width, image.Height));
+                Assert.Equal(source.Sha256, Payload.HashBytes(await image.ReadOriginalAsync(default)));
+            }
             Assert.All(ai.Images, image => Assert.Single(image.Regions));
         }
         Assert.Equal(result.ReanalysisStatus, await Submit());
@@ -364,11 +361,9 @@ public sealed class ExtractionReanalysisPostgresTests
         await context.SaveChangesAsync();
     }
 
-    private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer, LayoutClient? layout = null,
-        Func<byte[], CancellationToken, Task<int>>? detector = null) => new(
+    private static ExtractionService Service(PostgresTestDatabase db, Analyzer analyzer, LayoutClient? layout = null) => new(
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
-        layout ?? new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance)
-        { DetectWorksheetTurnAsync = detector ?? WorksheetOrientation.DetectAsync };
+        layout ?? new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
     private static async Task<ExtractionJobView> Completed(ExtractionService service, int expected = 3)
     {

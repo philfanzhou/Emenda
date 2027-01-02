@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Service.Intake;
@@ -8,8 +7,6 @@ namespace Emenda.Host.Services.Extraction;
 
 public sealed partial class ExtractionService
 {
-    internal Func<byte[], CancellationToken, Task<int>> DetectWorksheetTurnAsync { private get; init; } = WorksheetOrientation.DetectAsync;
-
     private static bool MatchesInput(ExtractionSource source, string hash, string type) =>
         (source.Sha256 == hash && source.ContentType == type) ||
         (source.UploadRotation is { } rotation && rotation.InputSha256 == hash && rotation.InputContentType == type);
@@ -32,24 +29,11 @@ public sealed partial class ExtractionService
             info.DisplayWidth, info.DisplayHeight, info.Orientation);
     }
 
-    private Task<(byte[] Bytes, string Type, int Degrees)?> OrientStoredPageAsync(MistakeDbContext db,
-        ExtractionSource source, bool requireDetector, CancellationToken ct) =>
-        OrientationSlots.RunAsync<(byte[] Bytes, string Type, int Degrees)?>(db, async token =>
-        {
-            var input = await VerifiedSourceAsync(source, token);
-            // Workers may restart on a different host from the one that inspected the upload.
-            QuestionImage.Inspect(input, source.ContentType);
-            int degrees;
-            try { degrees = source.PendingTurn ?? await DetectWorksheetTurnAsync(input, token); }
-            catch (Exception e) when (!token.IsCancellationRequested &&
-                e is Win32Exception or IOException or MagickException or OperationCanceledException)
-            {
-                logger.LogWarning("Orientation detection unavailable for page {SourceId} ({ErrorType})", source.Id, e.GetType().Name);
-                if (requireDetector) throw new ExtractionException("orientation_unavailable", 503);
-                return null;
-            }
-            if (degrees == 0) return null;
-            var (bytes, type) = WorksheetOrientation.Rotate(input, degrees);
-            return (bytes, type, degrees);
-        }, ct);
+    // Old writers recorded their intent before switching files. Never infer a committed
+    // revision from that intent or apply its angle again after an upgrade.
+    private static void RequirePublishedSources(IEnumerable<ExtractionSource> sources)
+    {
+        if (sources.Any(s => s.PendingTurn.HasValue || s.PendingDigest != null))
+            throw new ExtractionException("orientation_pending", 409);
+    }
 }

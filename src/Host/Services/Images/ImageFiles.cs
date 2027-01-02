@@ -34,31 +34,6 @@ internal static class ImageFiles
         await tx.CommitAsync(ct);
     }
 
-    // The job lock protects a private candidate. A separate receipt keeps the retired
-    // file address available to cleanup without changing the source's business UUID.
-    internal static async Task PublishCorrectionAsync(MistakeDbContext db, string previous, string candidate,
-        CancellationToken ct)
-    {
-        if (db.Database.CurrentTransaction == null || previous == candidate)
-            throw new InvalidOperationException("A distinct candidate and publication transaction are required.");
-        var original = await db.Database.SqlQuery<Guid>($"""
-            SELECT image_id AS "Value" FROM image WHERE handle={previous} FOR UPDATE
-            """).SingleAsync(ct);
-        var staged = await db.Database.SqlQuery<Guid>($"""
-            SELECT register_image({candidate}) AS "Value"
-            """).SingleAsync(ct);
-        await db.Database.ExecuteSqlAsync($"""
-            UPDATE image SET handle='retiring:'||image_id WHERE image_id={original};
-            UPDATE image SET handle={previous},current_file_id=(SELECT current_file_id FROM image WHERE image_id={original})
-              WHERE image_id={staged};
-            UPDATE image SET handle={candidate},revision=revision+1,
-              current_file_id=(SELECT file_id FROM image_file WHERE image_id={staged} AND variant='full')
-              WHERE image_id={original};
-            UPDATE image_file SET image_id=CASE WHEN image_id={original} THEN {staged} ELSE {original} END
-              WHERE image_id IN ({original},{staged});
-            """, ct);
-    }
-
     internal static async Task<string?> ResolveAsync(MistakeDbContext db, string handle, CancellationToken ct) =>
         await db.Database.SqlQuery<string>($"""
             SELECT f.object_key AS "Value" FROM image i JOIN image_file f ON i.current_file_id=f.file_id

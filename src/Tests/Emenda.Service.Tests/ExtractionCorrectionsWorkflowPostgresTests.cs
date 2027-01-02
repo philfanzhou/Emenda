@@ -1,7 +1,10 @@
+using Emenda.Common.Oss;
 using Emenda.Database;
 using Emenda.Domain.Models;
 using Emenda.Host.Services.Extraction;
 using Emenda.Host.Services.Layout;
+using ImageProcessing;
+using Microsoft.Extensions.Configuration;
 using Emenda.Service.Intake;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -149,21 +152,12 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         await using (var pending = db.CreateContext())
         {
             var receipt = await pending.ExtractionSupplements.SingleAsync(s => s.Id == result.Id);
-            Assert.Equal("Queued", receipt.Status);
-            var current = await pending.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
-            var pages = Payload.Read<List<ExtractionSource>>(current.SourcesJson);
-            var added = Assert.Single(result.Sources);
-            Assert.False(added.OrientationChecked);
-            current.SourcesJson = Payload.Serialize(pages.Select(s => s.Id == added.Id ? s with { PendingTurn = 270 } : s));
-            await pending.SaveChangesAsync();
+            Assert.Equal("Completed", receipt.Status);
         }
-        await service.RunQueuedSupplementOrientationAsync(default);
-        var oriented = await service.GetSupplementAsync(Caller, job.Id, target.Question.Id, result.Id);
-        var corrected = Assert.Single(oriented.Sources);
+        var stored = await service.GetSupplementAsync(Caller, job.Id, target.Question.Id, result.Id);
         var uploaded = Assert.Single(result.Sources);
-        Assert.Equal((uploaded.Height, uploaded.Width), (corrected.Width, corrected.Height));
-        Assert.Equal(uploaded.Id, corrected.Id);
-        Assert.False(await db.Files.ObjectExistsAsync(uploaded.Path));
+        Assert.Equal(uploaded, Assert.Single(stored.Sources));
+        Assert.True(await db.Files.ObjectExistsAsync(uploaded.Path));
         Assert.Equal(result.Version, (await service.GetAsync(Caller, job.Id)).Version);
         Assert.Equal(result.Id, replay.Id);
         Assert.Equal(result.Version, replay.Version);
@@ -178,6 +172,71 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         Assert.Equal(1, await check.MistakeItems.CountAsync());
         var foreign = await Assert.ThrowsAsync<ExtractionException>(() => service.GetSupplementAsync(new("foreign", "foreign"), job.Id, target.Question.Id, note.Id));
         Assert.Equal(404, foreign.Status);
+    }
+
+    [Fact]
+    public async Task SupplementReusingAnExistingOriginalNeverEnqueuesAnotherOrientation()
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var service = Service(db, new());
+        var original = ExtractionTestImages.Page(1);
+        var job = await Completed(service, original);
+        var target = job.Questions[0];
+        var note = await service.RequestSupplementAsync(Caller, job.Id, target.Question.Id,
+            new(Guid.NewGuid(), job.Version, target.ItemId!.Value, "Reuse the first page"));
+        await using var context = db.CreateContext();
+        var files = new OrientationFiles(context, db.Files, new OssOptions(), new ConfigurationBuilder().Build());
+        var enabled = new ExtractionService(new ExamMcpFixture(db).Options, db.Oss.Object, new Analyzer(),
+            new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance,
+            orientation: files);
+        var request = new ExtractionSupplementUpload(Guid.NewGuid(), note.Version, target.ItemId.Value,
+            [original]);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        for (var i = 0; i < 2; i++)
+        {
+            var receipt = await enabled.AppendSupplementAsync(Caller, job.Id, target.Question.Id, note.Id, request, deadline.Token);
+            Assert.Equal("Completed", receipt.Status);
+            Assert.Equal(job.Sources[0].Id, Assert.Single(receipt.Sources).Id);
+        }
+        Assert.False(await context.Database.SqlQueryRaw<int>(
+            "SELECT 1 AS \"Value\" FROM image WHERE handle LIKE 'emenda/orientation/%'").AnyAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LegacySupplementReceiptRequiresThePublishedVersion(bool matches)
+    {
+        await using var db = await PostgresTestDatabase.CreateAsync();
+        var service = Service(db, new());
+        var job = await Completed(service);
+        var target = job.Questions[0];
+        var note = await service.RequestSupplementAsync(Caller, job.Id, target.Question.Id,
+            new(Guid.NewGuid(), job.Version, target.ItemId!.Value, "Missing page"));
+        var upload = await service.AppendSupplementAsync(Caller, job.Id, target.Question.Id, note.Id,
+            new(Guid.NewGuid(), note.Version, target.ItemId.Value, [ExtractionTestImages.Page(3)]));
+        var added = Assert.Single(upload.Sources);
+        await using (var edit = db.CreateContext())
+        {
+            var row = await edit.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
+            var sources = Payload.Read<List<ExtractionSource>>(row.SourcesJson);
+            row.SourcesJson = Payload.Serialize(sources.Select(s => s.Id == added.Id ? s with { OrientationChecked = true } : s));
+            var receipt = await edit.ExtractionSupplements.SingleAsync(s => s.Id == upload.Id);
+            receipt.Status = "Queued";
+            if (!matches) receipt.SourcesJson = Payload.Serialize(new[] { added with { Sha256 = new string('0', 64) } });
+            await edit.SaveChangesAsync();
+        }
+
+        var request = new ExtractionAdjustmentRequest(Guid.NewGuid(), upload.Version, target.ItemId.Value, "Check answer");
+        if (matches)
+            Assert.Equal("Queued", (await service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id, request)).Status);
+        else
+            Assert.Equal("processing_in_progress", (await Assert.ThrowsAsync<ExtractionException>(() =>
+                service.QueueAdjustmentAsync(Caller, job.Id, target.Question.Id, request))).Code);
+        await using var check = db.CreateContext();
+        Assert.Equal(matches ? "Completed" : "Queued", (await check.ExtractionSupplements.SingleAsync(s => s.Id == upload.Id)).Status);
+        Assert.Equal(upload.Version, (await check.ExtractionJobs.SingleAsync(j => j.Id == job.Id)).Version);
+        Assert.True(await db.Files.ObjectExistsAsync(added.Path));
     }
 
     [Fact]
@@ -336,9 +395,9 @@ public sealed class ExtractionCorrectionsWorkflowPostgresTests
         new DbContextOptionsBuilder<MistakeDbContext>().UseNpgsql(db.Connection).Options, db.Oss.Object, analyzer,
         new LayoutClient(), Options.Create(TestExtraction.Configured()), NullLogger<ExtractionService>.Instance);
 
-    private static async Task<ExtractionJobView> Completed(ExtractionService service)
+    private static async Task<ExtractionJobView> Completed(ExtractionService service, ExtractionImage? firstPage = null)
     {
-        var queued = await service.SubmitAsync(Caller, new("student", 4, "worksheet", [ExtractionTestImages.Page(1), ExtractionTestImages.Page(2)]));
+        var queued = await service.SubmitAsync(Caller, new("student", 4, "worksheet", [firstPage ?? ExtractionTestImages.Page(1), ExtractionTestImages.Page(2)]));
         await service.RunQueuedAsync(default);
         var job = await service.GetAsync(Caller, queued.Id);
         Assert.Equal("Succeeded", job.Status);

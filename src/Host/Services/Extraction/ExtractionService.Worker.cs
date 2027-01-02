@@ -125,14 +125,7 @@ public sealed partial class ExtractionService
         await using (var db = Open()) job = await db.ExtractionJobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == lease.Id, ct)
             ?? throw new ExtractionException("lease_lost", 409);
         var sources = Sources(job);
-        if (sources.Any(s => s.PendingTurn.HasValue || s.UploadRotation?.PreviousPath != null
-            || !s.OrientationChecked && s.UploadRotation == null))
-        {
-            await CorrectStoredOrientationAsync(job.Id, 0, lease, ct);
-            await using var db = Open();
-            job = await db.ExtractionJobs.AsNoTracking().SingleAsync(j => j.Id == lease.Id, ct);
-            sources = Sources(job);
-        }
+        RequirePublishedSources(sources);
         QuestionAnalysisResult analyzed;
         if (job.CandidateJson is not null) analyzed = Payload.Read<QuestionAnalysisResult>(job.CandidateJson);
         else
@@ -257,9 +250,7 @@ public sealed partial class ExtractionService
             var lease = await db.ExtractionJobs.Where(j => j.Status == "Running").MinAsync(j => j.LeaseUntil, ct);
             if (lease.HasValue && (!due.HasValue || lease < due)) due = lease;
             if (await db.ExtractionJobs.AnyAsync(j => j.Status == "Queued", ct) ||
-                await ActiveCorrections(db).AnyAsync(ct) ||
-                await db.ExtractionSupplements.AnyAsync(s => s.Status == "Queued" &&
-                    db.ExtractionJobs.Any(j => j.Id == s.JobId && j.Status != "Archived"), ct))
+                await ActiveCorrections(db).AnyAsync(ct))
                 return DateTimeOffset.UtcNow.AddSeconds(2);
         }
         return due < DateTimeOffset.UtcNow ? DateTimeOffset.UtcNow.AddSeconds(2) : due;
@@ -281,7 +272,6 @@ public sealed class ExtractionHostedService(IServiceProvider services, ILogger<E
                     var service = scope.ServiceProvider.GetRequiredService<ExtractionService>();
                     await service.SubscribeAsync(wake, stoppingToken);
                     await service.RunQueuedAsync(stoppingToken);
-                    await service.RunQueuedSupplementOrientationAsync(stoppingToken);
                     await service.RunQueuedReanalysisAsync(stoppingToken);
                     await service.RunCleanupAsync(stoppingToken);
                     due = await service.NextWakeAsync(stoppingToken);

@@ -22,12 +22,28 @@ public sealed partial class ExtractionService
     private sealed record QueuedInstruction(ExtractionAccess Access, ExtractionReanalysisRequest? Request,
         Guid? QuestionId = null, ExtractionAdjustmentRequest? Adjustment = null);
 
-    private static Task<bool> HasQueuedSupplementAsync(MistakeDbContext db, Guid id, CancellationToken ct) =>
-        db.ExtractionSupplements.AnyAsync(s => s.JobId == id && s.Status == QueuedStatus, ct);
-
-    private static async Task RequireOrientedSupplementsAsync(MistakeDbContext db, Guid id, CancellationToken ct)
+    private static async Task RequirePublishedPagesAsync(MistakeDbContext db, ExtractionJobEntity job, CancellationToken ct)
     {
-        if (await HasQueuedSupplementAsync(db, id, ct)) throw new ExtractionException("processing_in_progress", 409);
+        var pages = Sources(job);
+        RequirePublishedSources(pages);
+
+        // A previous release acknowledged supplements before closing a separate
+        // orientation receipt. Only finish receipts for the exact published pages.
+        var legacy = await db.ExtractionSupplements.AsNoTracking()
+            .Where(s => s.JobId == job.Id && s.Status == QueuedStatus).ToListAsync(ct);
+        if (legacy.Count == 0) return;
+        foreach (var receipt in legacy)
+        {
+            var accepted = Sources(job, receipt.SourcesJson);
+            RequirePublishedSources(accepted);
+            if (accepted.Count == 0 || accepted.Any(s => !pages.Any(p =>
+                p.Id == s.Id && p.Path == s.Path && p.ImageRevision == s.ImageRevision && p.Sha256 == s.Sha256 &&
+                (p.OrientationChecked || p.UploadRotation != null))))
+                throw new ExtractionException("processing_in_progress", 409);
+        }
+        var ids = legacy.Select(s => s.Id).ToArray();
+        await db.ExtractionSupplements.Where(s => s.JobId == job.Id && ids.Contains(s.Id) && s.Status == QueuedStatus)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.Status, "Completed"), ct);
     }
 
     private static async Task RequireIdleAsync(MistakeDbContext db, Guid jobId, CancellationToken ct, Guid? executing = null)
@@ -88,6 +104,7 @@ public sealed partial class ExtractionService
         if (job.Status != SucceededStatus)
             throw new ExtractionException("processing_in_progress", 409);
         if (Sources(job).Count == 0) throw new ExtractionException("sources_missing", 409);
+        await RequirePublishedPagesAsync(db, job, ct);
         if (work.Adjustment is { } target)
         {
             var snapshot = await CurrentSnapshotAsync(db, job, ct);
@@ -123,7 +140,7 @@ public sealed partial class ExtractionService
             var lockKey = Payload.LockKey($"reanalysis-worker:{id:N}");
             if (!await ownership.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock({lockKey}) AS \"Value\"").SingleAsync(ct)) continue;
             var row = await pending.SingleOrDefaultAsync(p => p.Id == id, ct);
-            if (row is null || await HasQueuedSupplementAsync(db, row.JobId, ct)) continue;
+            if (row is null) continue;
             var work = Payload.Read<QueuedInstruction>(row.RequestJson!);
             var prefix = work.QuestionId.HasValue ? AdjustmentPrefix : ReanalysisPrefix;
             row.Status = prefix + RunningStatus;

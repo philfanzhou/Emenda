@@ -284,15 +284,13 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         Assert.Equal("Completed", (await service.GetDeletionAsync(Admin, job.Id)).Status);
     }
 
-    [Fact]
-    public async Task UploadReturnsQueuedWhileBothOrientationSlotsAreBusyAndWorkerCorrectsBeforeLayout()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkerPreservesLegacyPagesAndNeverGuessesAnInterruptedTurn(bool interrupted)
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
         var service = Service(database);
-        await using var busy = new Npgsql.NpgsqlConnection(database.Connection);
-        await busy.OpenAsync();
-        await using var hold = new Npgsql.NpgsqlCommand($"select pg_advisory_lock({OrientationSlots.LockNamespace},0),pg_advisory_lock({OrientationSlots.LockNamespace},1)", busy);
-        await hold.ExecuteNonQueryAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var job = await service.SubmitImagesAsync(Caller, "student",
             [new() { ContentType = "image/png", Content = ExtractionTestImages.Png() }], timeout.Token);
@@ -301,73 +299,29 @@ public sealed class ExtractionLegacyCleanupPostgresTests
         Assert.False(original.OrientationChecked);
         Assert.Null(original.UploadRotation);
         Assert.True(await database.Files.ObjectExistsAsync(original.Path));
-        await using (var db = database.CreateContext())
+        if (interrupted)
         {
+            await using var db = database.CreateContext();
             var row = await db.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
             row.SourcesJson = Payload.Serialize(new[] { original with { PendingTurn = 270, OrientationChecked = false } });
             await db.SaveChangesAsync();
         }
-        await using var release = new Npgsql.NpgsqlCommand("select pg_advisory_unlock_all()", busy);
-        await release.ExecuteNonQueryAsync();
         await service.RunQueuedAsync(default);
         var updated = await service.GetAsync(Caller, job.Id);
-        Assert.Equal("Succeeded", updated.Status);
         var page = Assert.Single(updated.Sources);
-        Assert.Equal((original.Height, original.Width), (page.Width, page.Height));
+        Assert.Equal((original.Path, original.Sha256, original.Width, original.Height),
+            (page.Path, page.Sha256, page.Width, page.Height));
+        Assert.True(await database.Files.ObjectExistsAsync(original.Path));
+        if (interrupted)
+        {
+            Assert.Equal("Failed", updated.Status);
+            Assert.Equal("orientation_pending", updated.ErrorCode);
+            Assert.Empty(updated.Questions);
+            return;
+        }
+        Assert.Equal("Succeeded", updated.Status);
         var crop = Assert.Single(updated.Questions).Picture();
         Assert.Equal((page.Width, page.Height), (crop.Width, crop.Height));
-        Assert.False(await database.Files.ObjectExistsAsync(original.Path));
-    }
-
-    [Fact]
-    public async Task OrientationRepairResumesAfterFailedPurgeWithoutRepublishingOrResettingReview()
-    {
-        await using var database = await PostgresTestDatabase.CreateAsync();
-        var service = Service(database);
-        var job = await SubmitAsync(service);
-        var original = Assert.Single(job.Sources);
-        var question = Assert.Single(job.Questions);
-        var oldCrop = question.Picture();
-        await using var catalog = database.CreateContext();
-        var imageId = await catalog.Database.SqlQuery<Guid>($"""
-            SELECT image_id AS "Value" FROM image WHERE handle={original.Path}
-            """).SingleAsync();
-        await service.ReadSourceAsync(Caller, job.Id, original.Id, "small");
-        await using (var db = database.CreateContext())
-        {
-            var row = await db.ExtractionJobs.SingleAsync(j => j.Id == job.Id);
-            row.SourcesJson = Payload.Serialize(new[] { original with { PendingTurn = 270, OrientationChecked = false } });
-            var item = await db.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
-            await db.SaveChangesAsync();
-        }
-        database.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original.Path)).ReturnsAsync(false);
-        var error = await Assert.ThrowsAsync<ExtractionException>(() =>
-            service.CorrectStoredOrientationAsync(job.Id, job.Version, default));
-        Assert.Equal("source_cleanup_pending", error.Code);
-        database.Oss.Setup(o => o.DeleteExtractionOriginalAsync(original.Path))
-            .Returns(() => database.Files.DeleteExtractionOriginalAsync(original.Path));
-        Assert.Equal(1, await service.CorrectStoredOrientationAsync(job.Id, job.Version, default));
-        var updated = await service.GetAsync(Caller, job.Id);
-        Assert.Equal(job.Version + 1, updated.Version);
-        var page = Assert.Single(updated.Sources);
-        Assert.Equal(original.Id, page.Id);
-        Assert.Equal((original.Height, original.Width), (page.Width, page.Height));
-        Assert.False(await database.Files.ObjectExistsAsync(original.Path));
-        foreach (var size in ImageVariants.Sizes)
-        {
-            Assert.False(await database.Files.ObjectExistsAsync(ImageVariants.PathFor(original.Path, size.Size)));
-            Assert.True(await database.Files.ObjectExistsAsync(ImageVariants.PathFor(page.Path, size.Size)));
-        }
-        var recrop = Assert.Single(updated.Questions).Picture();
-        Assert.NotEqual(oldCrop.Path, recrop.Path);
-        Assert.Equal((oldCrop.Height, oldCrop.Width), (recrop.Width, recrop.Height));
-        await using var check = database.CreateContext();
-        var confirmed = await check.MistakeItems.SingleAsync(i => i.Id == question.ItemId);
-        Assert.Null(confirmed.WithdrawnAt);
-        Assert.Equal(recrop.Path, Assert.Single(confirmed.SourceRegions).SourceImagePath);
-        Assert.Equal(imageId, await check.Database.SqlQuery<Guid>($"""
-            SELECT image_id AS "Value" FROM image WHERE handle={page.Path} AND revision=2
-            """).SingleAsync());
     }
 
     [Fact]

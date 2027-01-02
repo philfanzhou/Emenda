@@ -38,7 +38,7 @@ public sealed partial class ExtractionService
         await TryLockAsync(db, "extraction-storage:" + job.Id, ct);
         await LockAsync(db, job.Id.ToString(), ct);
         await RequireIdleAsync(db, job.Id, ct);
-        await RequireOrientedSupplementsAsync(db, job.Id, ct);
+        await RequirePublishedPagesAsync(db, job, ct);
         if (input.Regions is not { Length: >= 1 and <= 12 } regions ||
             !await db.ExtractionJobs.AsNoTracking().AnyAsync(j => j.Id == job.Id && j.Version == job.Version &&
                 j.Status == job.Status, ct)) throw new WorkConflict("Reload original pages and supply the complete ordered regions.");

@@ -103,7 +103,12 @@ public sealed class ImageReconciliationPostgresTests
         var result = await HostProcess.RunHostAsync([command, argument],
             new Dictionary<string, string?> { ["Oss__MaintenanceMode"] = "true" });
         Assert.NotEqual(0, result.ExitCode);
-        Assert.Contains(command == "--check-storage" ? "Usage:" : "Maintenance mode blocks", result.Output);
+        Assert.Contains(command switch
+        {
+            "--check-storage" => "Usage:",
+            "orient-extraction" => "command is retired",
+            _ => "Maintenance mode blocks"
+        }, result.Output);
         Assert.DoesNotContain("DatabaseConnectionSource", result.Output);
     }
 
