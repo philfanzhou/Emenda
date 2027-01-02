@@ -177,12 +177,6 @@ jobs:
         options: >-
           --health-cmd pg_isready --health-interval 2s
           --health-timeout 5s --health-retries 20
-    env:
-      MISTAKE_MIGRATION_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
-      MISTAKE_READONLY_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
-      MISTAKE_LEGACY_GUARD_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
-      MISTAKE_BACKUP_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
-      MISTAKE_BACKUP_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,6 +202,14 @@ jobs:
           path: .
 
       - name: Run planned PostgreSQL suite
+        # The job and services contexts are only valid inside steps, so the
+        # PostgreSQL connection settings live on this step rather than job env.
+        env:
+          MISTAKE_MIGRATION_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_READONLY_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_LEGACY_GUARD_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_BACKUP_TEST_CONNECTION: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=emenda-fixture"
+          MISTAKE_BACKUP_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           python3 script/verification/test_plan.py run-suite \
             --plan test-results/plan/test-plan.json --suite ${{ matrix.suite.id }} \
